@@ -203,6 +203,8 @@ type harnessShellSeen struct {
 	moreSaidCount int
 	// What it asked of its files (harness_change_heard.go).
 	asks harnessShellAsks
+	// The tables that ur calc wrote (harness_calc_table.go).
+	tables []*HarnessScriptTable
 }
 
 var _ HarnessScriptWatch = (*harnessShellSeen)(nil)
@@ -549,6 +551,7 @@ func (self *harnessShellNoter) notes(ctx context.Context) *harnessShellNotes {
 	}
 	files = append(files, self.olderVersions(ctx)...)
 	files = append(files, self.hints(ctx)...)
+	files = append(files, self.calcTables(ctx)...)
 	notes.files = strings.Join(files, "\n")
 	for _, read := range self.seen.reads {
 		self.memory.lookedIn(self.places.Path(read.place.repoId, ""))

@@ -12,6 +12,7 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/bash"
+	"github.com/urnetwork/sidecar/calc"
 	"github.com/urnetwork/sidecar/urbash"
 )
 
@@ -118,6 +119,7 @@ func (shell) RunScript(ctx context.Context, script *sidecar.HarnessScript) (*sid
 	}
 	status, err := urbash.Run(ctx, &urbash.Args{
 		Watch: watch, Say: script.Say, Opened: opened, ReadsFirst: say, Left: LeftNumbers(script.Left), InNumbers: InNumbers(script.InNumbers), Folders: folders,
+		Printed: printedTables(script.Table),
 		Evs: &Evs{
 			Call: script.Files,
 			Copy: func(ctx context.Context, repoId sidecar.Id) error {
@@ -158,6 +160,16 @@ func LeftNumbers(left func(left *sidecar.HarnessLeftNumber)) func(place *bash.Le
 	return func(place *bash.LeftNumber) {
 		left(&sidecar.HarnessLeftNumber{Name: place.Name, Number: place.Number, Line: string(place.Line), Text: string(place.Line[place.Start:place.End]), Start: place.Start,
 			Instead: string(place.Instead), Command: place.Command})
+	}
+}
+
+// Tells hear of the tables that ur calc wrote, nil for nobody.
+func printedTables(hear func(table *sidecar.HarnessScriptTable)) func(table *calc.Printed) {
+	if hear == nil {
+		return nil
+	}
+	return func(table *calc.Printed) {
+		hear(&sidecar.HarnessScriptTable{Words: table.Words, Files: table.Files, IsPiped: table.IsPiped, Text: table.Text})
 	}
 }
 

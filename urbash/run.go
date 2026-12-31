@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar/bash"
+	"github.com/urnetwork/sidecar/calc"
 )
 
 // What a script of `ur bash` runs with.
@@ -33,6 +34,8 @@ type Args struct {
 	HasUndo bool
 	// Tells a table's header for calc, as sidecar.ToolTableHasHeader. See calc.Args.
 	HasHeader func(rows [][]string) (named bool, told bool)
+	// Hears of the tables that calc wrote, nil for nobody. See calc.Args.
+	Printed func(table *calc.Printed)
 	// Says more of a command there is none of.
 	Missing func(name string) string
 	// Hears what the script looks for and moves, nil for nobody.
@@ -156,7 +159,7 @@ func (self *Args) prepare(stop func(ctx context.Context, err error)) (evsFiles *
 	calc := calcCommand(self.HasHeader, func() string {
 		_, text := ownZone()
 		return text
-	})
+	}, self.Printed)
 	commands := map[string]bash.Command{"calc": calc}
 	for name, command := range self.Commands {
 		if name == "calc" {

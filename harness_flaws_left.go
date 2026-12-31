@@ -40,12 +40,12 @@ func (self *harnessRunMemory) flawsLeft(ctx context.Context, look *harnessOpenLo
 		}
 		now := string(read.content)
 		if fact := harnessTableFlawLeft(&harnessChange{path: file.name, after: &now, sources: sources}, file); fact != "" {
-			facts = append(facts, &harnessEndFact{text: fact})
+			facts = append(facts, &harnessEndFact{text: fact, file: file.name})
 		}
 		if file.before != nil && *file.before != now {
 			if first := harnessTwinLeft(file.name, *file.before, now); 0 <= first {
 				before, after := harnessTextLines(*file.before), harnessTextLines(now)
-				facts = append(facts, &harnessEndFact{isWeighed: len(before) != len(after),
+				facts = append(facts, &harnessEndFact{isWeighed: len(before) != len(after), file: file.name,
 					text: fmt.Sprintf("lines %d and %d of %s are the same now, and weren't before this run", first+1, first+2, file.name)})
 			}
 		}

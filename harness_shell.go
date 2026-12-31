@@ -80,6 +80,8 @@ type HarnessScript struct {
 	Left func(left *HarnessLeftNumber)
 	// Hears what is to be said of a search of those commands that found a number also inside longer ones.
 	InNumbers func(text string)
+	// Hears of a table that ur calc wrote (harness_calc_table.go).
+	Table func(table *HarnessScriptTable)
 	// Hears what we say of its changes, which is no part of its output.
 	Say func(text string)
 	// Hears that a file of the network is open now, and that it is closed again.
@@ -243,6 +245,7 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 		Workspace: workspace, Folders: memory.madeFolders(nil),
 		Text: in.Command, CommandNames: harnessShellCommandNames(), Tunnel: tunnel, Temporary: call.agent.shellTemporary(nil), Now: self.harness.clock.Now, Zone: self.harness.timeZone(),
 		Timeout: settings.ScriptTimeout, OutputByteCount: settings.ScriptOutputByteCount, Watch: seen, Left: seen.left.Add, InNumbers: seen.noteInNumbers,
+		Table: seen.noteTable,
 		// one line, whatever a name in it holds
 		Say: func(text string) { seen.noteSaid(HarnessSanitizeLine(text)) },
 		Opened: func(place EvsPlace, isOpen bool) {

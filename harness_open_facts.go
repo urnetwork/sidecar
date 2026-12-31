@@ -15,7 +15,8 @@
 //	           nothing at all. One whose text it took out of another file at the same time left nothing open
 //	call       each piece of work has the call that does it, where there is one: which way a file is to be changed is seldom
 //	           known, and a call that is offered may be run twice (harness_offered_call.go)
-//	weighed    what the person may have meant just so, apart from the work and with no call: a longer number or word that a
+//	weighed    what the person may have meant just so, apart from the work and with no call, but for the values of a table that
+//	           ur calc made (harness_calc_table.go): a longer number or word that a
 //	           replacement went into, half of a part that came back, a line that is there twice, a replaced text that stands
 //	           where nothing shows that they meant that place too, and a search in vain that left places out. Their own words
 //	           decide, which the model reads and a program doesn't. Where those words name the place that was changed or
@@ -77,6 +78,8 @@ type harnessEndFact struct {
 	text string
 	// The call that does it, which the text leads to, "" where none can be given.
 	call string
+	// The file that it is of, for a flaw of one and for a call that writes one whole, "" for any other.
+	file string
 	// The person may have meant it as it is. Else it is work that is still to be done.
 	isWeighed bool
 	// See harnessOpenChange.
@@ -181,6 +184,7 @@ func (self *harnessRunMemory) startPrompt() {
 	defer self.stateLock.Unlock()
 	self.open, self.standing, self.isTried, self.isPlaceChanged, self.looked, self.written = nil, nil, false, false, nil, nil
 	self.replaced, self.vainPlaces = nil, nil
+	self.calcTables, self.soughtNames = nil, nil
 }
 
 // Closes what was open of a file that is another one now.
@@ -285,7 +289,7 @@ func (self *harnessShellNoter) failed(ctx context.Context) {
 		}
 		how := one.command
 		if how == "" {
-			how = "the script's >"
+			how = harnessOpenRedirect
 		}
 		self.memory.failed(&harnessOpenChange{file: name, how: how, why: one.reason, until: until, isRefused: harnessRefusedPattern().MatchString(one.reason)})
 	}
@@ -296,7 +300,11 @@ func (self *harnessShellNoter) failed(ctx context.Context) {
 	}
 }
 
-const harnessOpenSed = "sed"
+const (
+	harnessOpenSed = "sed"
+	// A redirection.
+	harnessOpenRedirect = "the script's >"
+)
 
 // The reasons of a command that are no slip of the agent's.
 var harnessRefusedPattern = sync.OnceValue(func() *regexp.Regexp {
@@ -409,6 +417,10 @@ func (self *harnessAgent) openFacts(ctx context.Context, answer string) *harness
 		}
 	}
 	for _, fact := range memory.flawsLeft(ctx, look, self.run.plainName) {
+		if harnessIsWrittenAnew(facts.wrong, fact.file) {
+			// the call that writes the file whole mends it
+			continue
+		}
 		if fact.isWeighed {
 			facts.weighed = append(facts.weighed, fact)
 		} else {
@@ -544,32 +556,3 @@ func harnessRefusedFile(result *harnessCallResult, places *EvsPlaces) string {
 	}
 	return places.Path(place.RepoId, place.Path)
 }
-
-// The files in the agent's own folder that its last message names, where nothing of its person's was changed: they get
-// none of them. None where the folder is a checkout, which is where that agent's work belongs.
-func (self *harnessAgent) keptToItself(answer string) []string {
-	memory, workspace := self.runMemory(self.run.runId), self.workspace
-	memory.stateLock.Lock()
-	isPlaceChanged := memory.isPlaceChanged
-	memory.stateLock.Unlock()
-	if isPlaceChanged || workspace == nil || self.harness.network == nil {
-		return nil
-	}
-	names := []string{}
-	for _, name := range harnessShellNamePattern().FindAllString(answer, -1) {
-		name = strings.TrimRight(name, ".,:;")
-		held, ok := harnessShellPath(workspace, name)
-		if !ok || slices.Contains(names, name) || !self.run.plainName(name) {
-			continue
-		}
-		if info, _, err := workspace.Stat(held); err != nil || !info.Mode().IsRegular() || harnessPathInClone(workspace, held) != "" {
-			continue
-		}
-		names = append(names, name)
-	}
-	return names
-}
-
-var harnessShellNamePattern = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(regexp.QuoteMeta(harnessShellFolder) + "/[^\\s'\"`)\\]>*]+")
-})
