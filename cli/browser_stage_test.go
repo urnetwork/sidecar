@@ -130,12 +130,14 @@ func TestStagedBrowserMemberServices(t *testing.T) {
 	}
 	dirClient.Bind(cards, func() sidecar.DirectoryAuthView { return sidecar.NewDirectoryAuthView(config.State()) })
 	const description = "Shared test description"
+	// a directory is of format 2 from its creation, so the announcement is the repo's own file there, pushed by the time
+	// this returns, and no entry of the record
 	announcement, err := dirClient.AnnounceRepo(ctx, &sidecar.DirectoryRepoAnnounceArgs{RepoId: vault, Description: description})
-	if err != nil || announcement == nil || announcement.Entry == nil || announcement.Entry.LogId != directory {
+	if err != nil {
 		t.Fatalf("fixture directory announcement: %v", err)
 	}
-	if err := record.Land(ctx, []*sidecar.RecordEntryRef{announcement.Entry}); err != nil {
-		t.Fatal(err)
+	if announcement.Entry != nil {
+		t.Fatal("the fixture's directory announcement is an entry of the record, not the repo's file")
 	}
 
 	identity := owner.Identity()
