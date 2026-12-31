@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -42,6 +43,8 @@ type testKernel struct {
 	addresses []netip.Addr
 	asked     []string
 	zones     []string
+	nameError error
+	nameCalls int
 	// what it refuses to put on or take off, nil for nothing
 	refuse func(what string) bool
 	// why its tables don't read, nil where they do
@@ -206,6 +209,10 @@ func (self *testKernel) rules() ([]heldRule, error) {
 }
 
 func (self *testKernel) names(index int, zones []string, resolver netip.Addr, mdns bool) error {
+	self.nameCalls++
+	if self.nameError != nil {
+		return self.nameError
+	}
 	self.zones = zones
 	return nil
 }
@@ -795,7 +802,7 @@ func TestMessagesReadBack(t *testing.T) {
 	}
 	for _, want := range []rule{{Priority: mainFirst, Table: unix.RT_TABLE_MAIN}, {Ipv6: true, Priority: ownTableAfter, Table: ownTable}} {
 		body := ruleBody(want)
-		if got := parseRule(body[:ruleHeaderByteCount], parseAttributes(body[ruleHeaderByteCount:])); !got.is(want) || got.all != (want.Table == ownTable) {
+		if got := parseRule(body[:ruleHeaderByteCount], parseAttributes(body[ruleHeaderByteCount:])); !got.is(want) || !got.all {
 			t.Errorf("%v reads back as %v", want, got)
 		}
 	}
@@ -830,7 +837,7 @@ func TestRulesThatTakeAll(t *testing.T) {
 		"of an account":         {more: attribute(unix.FRA_UID_RANGE, append(number(1000), number(1000)...))},
 		"to a port":             {more: attribute(unix.FRA_DPORT_RANGE, []byte{53, 0, 53, 0})},
 		"of a later kernel":     {more: attribute(25, []byte{8})},
-		"but the default route": {more: attribute(unix.FRA_SUPPRESS_PREFIXLEN, number(0))},
+		"but the default route": {more: attribute(unix.FRA_SUPPRESS_PREFIXLEN, number(0)), want: true},
 		"a refusal":             {change: func(body []byte) { body[7] = unix.FR_ACT_UNREACHABLE }},
 	} {
 		body := append(ruleBody(rule{Priority: 1000, Table: 51820}), c.more...)
@@ -944,5 +951,77 @@ func TestSocketSaysWhoseItIs(t *testing.T) {
 		conn.Close()
 		accepted.Close()
 		listener.Close()
+	}
+}
+
+// The resolver might have changed before it reported failure, both on setup and withdrawal.
+func TestRetryFailedResolverReset(t *testing.T) {
+	for _, partial := range []bool{false, true} {
+		h, k := newTestHelper(t, true)
+		link := &tunnel{helper: h, index: testTunnelIndex}
+		if partial {
+			k.nameError = unix.EIO
+		}
+		if link.set(testSet(false)).Names == partial {
+			t.Fatal("wrong setup result")
+		}
+		k.nameError = unix.EIO
+		if link.set(&tunhelper.Set{}).Names {
+			t.Fatal("failed reset acknowledged")
+		}
+		k.nameError = nil
+		if !link.set(&tunhelper.Set{}).Names || k.nameCalls != 3 || len(k.zones) != 0 {
+			t.Fatalf("partial %v, calls %d, zones %v", partial, k.nameCalls, k.zones)
+		}
+	}
+}
+
+// A prefix threshold applies to the route the lookup found, including the equality boundary.
+func TestEarlierRuleSuppressesOnlyShortRoutes(t *testing.T) {
+	for _, threshold := range []uint32{0, 1} {
+		body := append(ruleBody(rule{Priority: 100, Table: 52}), attribute(unix.FRA_SUPPRESS_PREFIXLEN, number(threshold))...)
+		for bits, prefix := range []string{"0.0.0.0/0", "128.0.0.0/1", "192.0.0.0/2"} {
+			h, k := newTestHelper(t, true, testHeld(52, prefix, 7))
+			k.heldRules = []heldRule{parseRule(body[:ruleHeaderByteCount], parseAttributes(body[ruleHeaderByteCount:]))}
+			link := &tunnel{helper: h, index: testTunnelIndex}
+			want := tunhelper.DefaultOn
+			if bits > int(threshold) {
+				want = tunhelper.DefaultHalfInUse
+			}
+			if got := link.set(testSet(true)); got.DefaultTraffic != want {
+				t.Errorf("%s suppress %d, got %+v", prefix, threshold, got)
+			}
+			link.close()
+		}
+	}
+}
+
+// Neither a data row nor a terminator marked interrupted can contribute rows to a successful retry.
+func TestInterruptedDumpDiscardsEveryRow(t *testing.T) {
+	for _, flagged := range []int{-1, 0, 1} {
+		for _, recoverable := range []bool{false, true} {
+			settings := defaultNetlinkSettings()
+			attempts := 0
+			read := func(uint16, uint16, []byte, time.Time) ([]syscall.NetlinkMessage, error) {
+				attempts++
+				rows := []syscall.NetlinkMessage{
+					{Header: syscall.NlMsghdr{Type: unix.RTM_NEWROUTE}, Data: []byte{byte(attempts)}},
+					{Header: syscall.NlMsghdr{Type: unix.NLMSG_DONE}},
+				}
+				if flagged >= 0 && (!recoverable || attempts == 1) {
+					rows[flagged].Header.Flags = unix.NLM_F_DUMP_INTR
+				}
+				return rows, nil
+			}
+			var got []byte
+			err := settings.dump(unix.RTM_GETROUTE, unix.RTM_NEWROUTE, 1, read, func(body []byte, _ map[uint16][]byte) { got = append(got, body[0]) })
+			if flagged >= 0 && !recoverable {
+				if err == nil || len(got) != 0 || attempts != settings.retries+1 {
+					t.Fatalf("flag %d, got %v after %d attempts, %v", flagged, got, attempts, err)
+				}
+			} else if err != nil || !slices.Equal(got, []byte{byte(attempts)}) || (flagged >= 0 && attempts != 2) {
+				t.Fatalf("flag %d, got %v, %v", flagged, got, err)
+			}
+		}
 	}
 }

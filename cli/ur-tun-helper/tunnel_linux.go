@@ -71,6 +71,8 @@ type heldRule struct {
 	protocol uint8
 	// Whether it sends to its table what any program sends, which has no mark and nothing else that sets it apart.
 	all bool
+	// The shortest matching route allowed through this rule, zero without suppression.
+	minBits uint32
 }
 
 // Whether rule is on as this one.
@@ -254,7 +256,7 @@ func (self *tunnel) defaultOfOthers(held []heldRoute, heldRules []heldRule) bool
 			return false
 		}
 		return other.Table == unix.RT_TABLE_MAIN && other.To.Bits() != 0 || slices.ContainsFunc(heldRules, func(rule heldRule) bool {
-			return rule.all && !rule.ours() && rule.Ipv6 == other.To.Addr().Is6() && rule.Table == other.Table && rule.Priority <= ownTableAfter
+			return rule.all && rule.minBits <= uint32(other.To.Bits()) && !rule.ours() && rule.Ipv6 == other.To.Addr().Is6() && rule.Table == other.Table && rule.Priority <= ownTableAfter
 		})
 	})
 }
@@ -395,8 +397,13 @@ func (self *tunnel) setNames(wanted *tunhelper.Set) bool {
 	if !some && !self.named {
 		return true
 	}
+	// Even a partial setup may leave names on the link.
+	self.named = true
+	if self.helper.kernel.names(self.index, wanted.Zones, wanted.Resolver, wanted.Mdns) != nil {
+		return false
+	}
 	self.named = some
-	return self.helper.kernel.names(self.index, wanted.Zones, wanted.Resolver, wanted.Mdns) == nil
+	return true
 }
 
 // Takes off all that is on, the interface too: whoever holds its descriptor may have made it stay.

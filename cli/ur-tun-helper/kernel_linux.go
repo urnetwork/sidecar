@@ -8,12 +8,12 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"math"
 	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -24,8 +24,6 @@ const (
 	clonePath = "/dev/net/tun"
 	// the kernel puts the first free number for %d
 	namePattern = "ur%d"
-	// how long the kernel may take to answer a message, in seconds
-	answerTimeout = 5
 	// struct fib_rule_hdr
 	ruleHeaderByteCount = 12
 	// <linux/ip.h>'s numbers of an interface's accept_redirects and rp_filter, which x/sys doesn't name
@@ -35,6 +33,20 @@ const (
 	noOwnAddress = 1
 )
 
+// A whole table, including retries after a network change, shares one deadline.
+type netlinkSettings struct {
+	// The existing five second kernel response budget. Nonpositive durations expire immediately.
+	timeout time.Duration
+	// Allow two retries during link churn. Zero means one attempt.
+	retries int
+}
+
+// Each exchange owns its budget.
+func defaultNetlinkSettings() *netlinkSettings {
+	return &netlinkSettings{timeout: 5 * time.Second, retries: 2}
+}
+
+// Access to the host network namespace and the system bus.
 type linuxKernel struct {
 	busPath string
 	// /proc/sys/net/ipv6/conf, which isn't there on a computer without IPv6
@@ -189,7 +201,7 @@ func ruleBody(rule rule) []byte {
 
 func (self *linuxKernel) routes() ([]heldRoute, error) {
 	held := []heldRoute{}
-	err := dump(unix.RTM_GETROUTE, unix.RTM_NEWROUTE, unix.SizeofRtMsg, func(body []byte, attributes map[uint16][]byte) {
+	err := defaultNetlinkSettings().dump(unix.RTM_GETROUTE, unix.RTM_NEWROUTE, unix.SizeofRtMsg, exchange, func(body []byte, attributes map[uint16][]byte) {
 		held = append(held, parseRoute(body, attributes)...)
 	})
 	return held, err
@@ -239,7 +251,7 @@ func parseRoute(body []byte, attributes map[uint16][]byte) []heldRoute {
 
 func (self *linuxKernel) rules() ([]heldRule, error) {
 	held := []heldRule{}
-	err := dump(unix.RTM_GETRULE, unix.RTM_NEWRULE, ruleHeaderByteCount, func(body []byte, attributes map[uint16][]byte) {
+	err := defaultNetlinkSettings().dump(unix.RTM_GETRULE, unix.RTM_NEWRULE, ruleHeaderByteCount, exchange, func(body []byte, attributes map[uint16][]byte) {
 		if body[0] == unix.AF_INET || body[0] == unix.AF_INET6 {
 			held = append(held, parseRule(body, attributes))
 		}
@@ -260,7 +272,7 @@ func parseRule(body []byte, attributes map[uint16][]byte) heldRule {
 	}
 	// what sets apart the packets it matches: a range, a service, or one of these. A packet of the computer's own programs
 	// comes from its loopback interface, and has no mark
-	apart, whole := body[1] != 0 || body[2] != 0 || body[3] != 0, true
+	apart := body[1] != 0 || body[2] != 0 || body[3] != 0
 	for kind, value := range attributes {
 		switch kind {
 		case unix.FRA_IIFNAME:
@@ -270,14 +282,17 @@ func parseRule(body []byte, attributes map[uint16][]byte) heldRule {
 		case unix.FRA_OIFNAME, unix.FRA_TUN_ID, unix.FRA_L3MDEV, unix.FRA_UID_RANGE, unix.FRA_IP_PROTO, unix.FRA_SPORT_RANGE:
 			apart = true
 		case unix.FRA_SUPPRESS_PREFIXLEN:
-			whole = bytes.Equal(value, number(math.MaxUint32))
+			if len(value) == 4 {
+				// The kernel encodes no suppression as the largest unsigned number.
+				one.minBits = binary.NativeEndian.Uint32(value) + 1
+			}
 		default:
 			// ports, and what later kernels match by
 			apart = apart || unix.FRA_DPORT_RANGE <= kind
 		}
 	}
 	inverted := binary.NativeEndian.Uint32(body[8:12])&unix.FIB_RULE_INVERT != 0
-	one.all = body[7] == unix.FR_ACT_TO_TBL && whole && apart == inverted
+	one.all = body[7] == unix.FR_ACT_TO_TBL && apart == inverted
 	return one
 }
 
@@ -285,23 +300,38 @@ func (self *linuxKernel) names(index int, zones []string, resolver netip.Addr, m
 	return setResolved(self.busPath, index, zones, resolver, mdns)
 }
 
-// Reads all that the kernel has of one kind.
-func dump(ask int, kind uint16, headerByteCount int, each func(body []byte, attributes map[uint16][]byte)) error {
-	wire, err := syscall.NetlinkRIB(ask, unix.AF_UNSPEC)
-	if err != nil {
-		return err
-	}
-	messages, err := syscall.ParseNetlinkMessage(wire)
-	if err != nil {
-		return err
-	}
-	for _, message := range messages {
-		if message.Header.Type != kind || len(message.Data) < headerByteCount {
+// Publish rows only after the entire dump, including the terminator, has been checked.
+func (self *netlinkSettings) dump(ask uint16, kind uint16, headerByteCount int, read func(uint16, uint16, []byte, time.Time) ([]syscall.NetlinkMessage, error), each func([]byte, map[uint16][]byte)) error {
+	deadline := time.Now().Add(self.timeout)
+	for attempt := 0; attempt <= self.retries && time.Now().Before(deadline); attempt++ {
+		messages, err := read(ask, unix.NLM_F_DUMP, []byte{unix.AF_UNSPEC}, deadline)
+		if err != nil {
+			return err
+		}
+		interrupted := false
+		for _, message := range messages {
+			if message.Header.Flags&unix.NLM_F_DUMP_INTR != 0 {
+				interrupted = true
+				break
+			}
+			if message.Header.Type == kind && len(message.Data) < headerByteCount {
+				return unix.EPROTO
+			}
+		}
+		if interrupted {
 			continue
 		}
-		each(message.Data[:headerByteCount], parseAttributes(message.Data[headerByteCount:]))
+		if len(messages) == 0 || messages[len(messages)-1].Header.Type != unix.NLMSG_DONE {
+			return unix.EPROTO
+		}
+		for _, message := range messages {
+			if message.Header.Type == kind {
+				each(message.Data[:headerByteCount], parseAttributes(message.Data[headerByteCount:]))
+			}
+		}
+		return nil
 	}
-	return nil
+	return unix.EINTR
 }
 
 func parseAttributes(wire []byte) map[uint16][]byte {
@@ -327,47 +357,72 @@ func (self *linuxKernel) change(put uint16, takeOff uint16, on bool, body []byte
 
 // Sends one message on a socket of its own, so that one number does for all, and waits for the kernel's answer.
 func (self *linuxKernel) ask(kind uint16, flags uint16, body []byte) error {
+	_, err := exchange(kind, flags|unix.NLM_F_ACK, body, time.Now().Add(defaultNetlinkSettings().timeout))
+	return err
+}
+
+// One socket per transaction. Receive timeouts shrink across multipart replies and interrupted reads.
+func exchange(kind, flags uint16, body []byte, deadline time.Time) ([]syscall.NetlinkMessage, error) {
 	fd, err := unix.Socket(unix.AF_NETLINK, unix.SOCK_RAW|unix.SOCK_CLOEXEC, unix.NETLINK_ROUTE)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer unix.Close(fd)
-	if err := unix.SetsockoptTimeval(fd, unix.SOL_SOCKET, unix.SO_RCVTIMEO, &unix.Timeval{Sec: answerTimeout}); err != nil {
-		return err
-	}
 	const sequence = 1
 	message := make([]byte, unix.SizeofNlMsghdr, unix.SizeofNlMsghdr+len(body))
 	binary.NativeEndian.PutUint32(message[0:4], uint32(unix.SizeofNlMsghdr+len(body)))
 	binary.NativeEndian.PutUint16(message[4:6], kind)
-	binary.NativeEndian.PutUint16(message[6:8], unix.NLM_F_REQUEST|unix.NLM_F_ACK|flags)
+	binary.NativeEndian.PutUint16(message[6:8], unix.NLM_F_REQUEST|flags)
 	binary.NativeEndian.PutUint32(message[8:12], sequence)
-	if err := unix.Sendto(fd, append(message, body...), 0, &unix.SockaddrNetlink{Family: unix.AF_NETLINK}); err != nil {
-		return err
+	if err := unix.Sendto(fd, append(message, body...), unix.MSG_DONTWAIT, &unix.SockaddrNetlink{Family: unix.AF_NETLINK}); err != nil {
+		return nil, err
 	}
-	answer := make([]byte, 16*1024)
+	var replies []syscall.NetlinkMessage
 	for {
-		count, from, err := unix.Recvfrom(fd, answer, 0)
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return nil, unix.ETIMEDOUT
+		}
+		timeout := unix.NsecToTimeval(remaining.Nanoseconds())
+		if err := unix.SetsockoptTimeval(fd, unix.SOL_SOCKET, unix.SO_RCVTIMEO, &timeout); err != nil {
+			return nil, err
+		}
+		// Parsed rows retain slices of their datagram until the final reply arrives.
+		answer := make([]byte, 64*1024)
+		count, from, err := unix.Recvfrom(fd, answer, unix.MSG_TRUNC)
 		if errors.Is(err, unix.EINTR) {
 			continue
 		}
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if kernel, ok := from.(*unix.SockaddrNetlink); !ok || kernel.Pid != 0 {
-			// another program's
 			continue
+		}
+		if count > len(answer) {
+			return nil, unix.EMSGSIZE
 		}
 		messages, err := syscall.ParseNetlinkMessage(answer[:count])
 		if err != nil {
-			return err
+			return nil, err
 		}
 		for _, message := range messages {
-			if message.Header.Seq == sequence && message.Header.Type == unix.NLMSG_ERROR && 4 <= len(message.Data) {
-				if code := int32(binary.NativeEndian.Uint32(message.Data[0:4])); code != 0 && code != math.MinInt32 {
-					return unix.Errno(-code)
-				}
-				return nil
+			if message.Header.Seq != sequence {
+				continue
 			}
+			switch message.Header.Type {
+			case unix.NLMSG_OVERRUN:
+				return nil, unix.ENOBUFS
+			case unix.NLMSG_DONE, unix.NLMSG_ERROR:
+				if len(message.Data) < 4 {
+					return nil, unix.EPROTO
+				}
+				if code := int32(binary.NativeEndian.Uint32(message.Data)); code != 0 {
+					return nil, unix.Errno(-code)
+				}
+				return append(replies, message), nil
+			}
+			replies = append(replies, message)
 		}
 	}
 }
