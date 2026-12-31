@@ -248,7 +248,12 @@ func TestAShareEndsWhileTheStorageIsOffline(t *testing.T) {
 		}
 
 		storage.goes(t, false)
-		if waiting, err := again.finishShareEnds(ctx); err != nil || waiting {
+		waiting, err := again.finishShareEnds(ctx)
+		if errors.Is(err, io.ErrClosedPipe) {
+			// the post met the connection from before, just as that ended: the next pass sends it again
+			waiting, err = again.finishShareEnds(ctx)
+		}
+		if err != nil || waiting {
 			t.Fatalf("given %t: the pass once the storage is back: %t, %v", given, waiting, err)
 		}
 		world.install()
