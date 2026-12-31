@@ -23322,7 +23322,7 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 
 **It holds when** — A file changed elsewhere during a script is never overwritten, and the script says which, with a buffer and without
 
-*In* urbash/evs_fake_test.go: `TestNeverSavesOverANewerVersion`. *In* bash/save_test.go: `TestAFileThatIsNotSavedFailsItsStatement`. *In* urbash/moved_open_test.go: `TestWhatIsWrittenToAFileGoesAlongWithIt`, `TestALineAddedWhileAMoveIsSavedKeepsWhatWasMoved`.
+*In* urbash/evs_fake_test.go: `TestNeverSavesOverANewerVersion`. *In* bash/save_test.go: `TestAFileThatIsNotSavedFailsItsStatement`. *In* urbash/moved_open_test.go: `TestWhatIsWrittenToAFileGoesAlongWithIt`, `TestALineAddedWhileAMoveIsSavedKeepsWhatWasMoved`, `TestAMoveThatFailedLeavesWhoWritesWhereTheyAre`, `TestAMoveThatIsRefusedOnItsWayLosesNothing`.
 
 <a id="shl-6"></a>
 

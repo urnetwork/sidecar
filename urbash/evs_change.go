@@ -14,6 +14,29 @@ type pending struct {
 	count       int
 	// The files these changes were written to. The rest of the script finds them as they are until this is saved.
 	openFiles []*openFile
+	// These are a script's between buffer and sync.
+	isBuffer bool
+	// The moves and removals among these changes, in their order, for where they are refused.
+	nameChanges []*nameChange
+	// Files that a closed command left to a move or a removal which was refused then.
+	owedFiles []*openFile
+}
+
+// A move or a removal that isn't saved yet, and how the script's open files and made folders stood before it.
+type nameChange struct {
+	repo            *Repo
+	filesBefore     []*fileBefore
+	wereFoldersMade map[placeKey]bool
+}
+
+// An open file as it was before a move or a removal took it off its name.
+type fileBefore struct {
+	opened    *openFile
+	place     *Place
+	base      *Version
+	saveCount int
+	// The open file whose name it took, nil for none.
+	over *openFile
 }
 
 func newPending() *pending { return &pending{repoChanges: map[*Repo]map[string]*Change{}} }
@@ -30,7 +53,7 @@ func (self *pending) add(repo *Repo, change *Change) {
 	added := *change
 	before := pathChanges[change.Path]
 	if before != nil {
-		added.Base, added.saveCount = before.Base, before.saveCount
+		added.Base, added.saveCount, added.isMoved = before.Base, before.saveCount, added.isMoved || before.isMoved
 		self.byteCount -= int64(len(before.Content))
 		self.count -= 1
 		delete(pathChanges, change.Path)

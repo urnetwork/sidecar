@@ -98,7 +98,7 @@ func TestALineAddedBesideAnotherStaysInABuffer(t *testing.T) {
 			first := log.begin(log.files, "1\n")
 			late := log.seen(first)
 			log.end(log.begin(log.files, "2\n"))
-			if err := log.files.change(t.Context(), first.opened.place.Repo, late); err != nil {
+			if err := log.files.change(t.Context(), first.opened.place.Repo, nil, late); err != nil {
 				t.Error(err)
 			}
 			log.end(log.begin(log.files, "3\n"))
@@ -120,7 +120,7 @@ func TestALineAddedBesideAnotherStaysInABuffer(t *testing.T) {
 			if err := log.files.Remove(t.Context(), "/notes/log"); err != nil {
 				t.Error(err)
 			}
-			if err := log.files.change(t.Context(), first.opened.place.Repo, late); err != nil {
+			if err := log.files.change(t.Context(), first.opened.place.Repo, nil, late); err != nil {
 				t.Error(err)
 			}
 			sync(log)

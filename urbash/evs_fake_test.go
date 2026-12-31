@@ -229,7 +229,7 @@ type fakeRun struct {
 	err    error
 }
 
-func runOver(t *testing.T, evs *fakeEvs, script string) *fakeRun {
+func runOver(t *testing.T, evs Evs, script string) *fakeRun {
 	t.Helper()
 	settings := bash.DefaultSettings()
 	temporary := bash.NewMemoryFiles(settings, time.Now)

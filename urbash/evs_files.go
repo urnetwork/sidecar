@@ -921,6 +921,10 @@ type openFile struct {
 	isReplaced bool
 	// Something was written to it since then.
 	isLost bool
+	// How many moves and removals took it off a name and aren't saved.
+	nameChangeCount int
+	// A command that wrote to it has closed it and left its text to those to save.
+	isOwed bool
 }
 
 // A file of the default branch that is open to write, or was and isn't saved, nil for none.
@@ -975,6 +979,10 @@ func (self *evsState) noteOpened(opened *openFile, changeCount int) bool {
 func (self *evsState) endUses(files ...*openFile) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	self.endUsesWithLock(files...)
+}
+
+func (self *evsState) endUsesWithLock(files ...*openFile) {
 	for _, opened := range files {
 		if opened.useCount -= 1; opened.useCount == 0 && !opened.isGone {
 			delete(self.openFiles, opened.place.key())
@@ -982,33 +990,129 @@ func (self *evsState) endUses(files ...*openFile) {
 	}
 }
 
-// Takes a file off the names, as one that was removed or replaced while it was open.
-func (self *evsState) leaveOpened(place *Place) {
+// Takes a file off the names, as one that was removed while it was open, and answers how it stood, nil for one that wasn't
+// open.
+func (self *evsState) leaveOpened(place *Place) *nameChange {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if opened := self.openFiles[place.key()]; opened != nil {
-		opened.isGone = true
-		delete(self.openFiles, place.key())
+	opened := self.openFiles[place.key()]
+	if opened == nil {
+		return nil
 	}
+	before := &fileBefore{opened: opened, place: opened.place, base: opened.base, saveCount: opened.saveCount}
+	opened.isGone = true
+	opened.nameChangeCount += 1
+	delete(self.openFiles, place.key())
+	return &nameChange{repo: place.Repo, filesBefore: []*fileBefore{before}}
 }
 
 // Takes a file along to where it is moved, as it was read. Whoever has it open to write goes on in it there, and it is open
-// itself until it is saved, for whoever opens it meanwhile. One that it replaces is nobody's.
-func (self *evsState) moveOpened(from *Place, moved *openFile) *openFile {
+// itself until it is saved, for whoever opens it meanwhile. One that it replaces is nobody's. The removal is that of its old
+// name, and what is answered is how it stood there.
+func (self *evsState) moveOpened(repo *Repo, removal *Change, moved *openFile) *fileBefore {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	from := &Place{Repo: repo, Path: removal.Path}
 	key, opened := moved.place.key(), self.openFiles[from.key()]
-	if over := self.openFiles[key]; over != nil && over != opened {
-		over.isGone, over.isReplaced = true, true
-	}
+	before := &fileBefore{opened: opened, place: from, base: removal.Base, saveCount: removal.saveCount}
 	if opened == nil {
 		opened = &openFile{content: bytes.Clone(moved.content)}
+		before.opened = opened
+	} else {
+		before.base, before.saveCount = opened.base, opened.saveCount
+	}
+	if over := self.openFiles[key]; over != nil && over != opened {
+		over.isGone, over.isReplaced = true, true
+		over.nameChangeCount += 1
+		before.over = over
 	}
 	delete(self.openFiles, from.key())
 	opened.place, opened.base, opened.saveCount, opened.isChanged = moved.place, moved.base, moved.saveCount, true
 	opened.useCount += 1
+	opened.nameChangeCount += 1
 	self.openFiles[key] = opened
-	return opened
+	return before
+}
+
+// Ends what changes of a repository have to do with the open files, once they are saved or refused. Refused, each file is
+// back under the name it had, as a disk leaves it when a move fails: whoever has it open goes on in it there and saves all
+// of it.
+func (self *evsState) endChangesWithLock(repo *Repo, changes *pending, isSaved bool) {
+	ended := []*openFile{}
+	changes.openFiles = slices.DeleteFunc(changes.openFiles, func(opened *openFile) bool {
+		if opened.place.Repo != repo {
+			return false
+		}
+		opened.isChanged = opened.isChanged || !isSaved
+		ended = append(ended, opened)
+		return true
+	})
+	self.endUsesWithLock(ended...)
+	nameChanges := []*nameChange{}
+	changes.nameChanges = slices.DeleteFunc(changes.nameChanges, func(change *nameChange) bool {
+		if change.repo != repo {
+			return false
+		}
+		nameChanges = append(nameChanges, change)
+		return true
+	})
+	for _, change := range slices.Backward(nameChanges) {
+		if !isSaved {
+			for key, wasMade := range change.wereFoldersMade {
+				if wasMade {
+					self.madeFolders[key] = true
+				} else {
+					delete(self.madeFolders, key)
+				}
+			}
+		}
+		for _, before := range slices.Backward(change.filesBefore) {
+			opened, over := before.opened, before.over
+			opened.nameChangeCount -= 1
+			if over != nil {
+				over.nameChangeCount -= 1
+			}
+			if isSaved {
+				opened.isOwed = opened.isOwed && 0 < opened.nameChangeCount
+				continue
+			}
+			if key := opened.place.key(); self.openFiles[key] == opened {
+				delete(self.openFiles, key)
+			}
+			opened.place, opened.base, opened.saveCount = before.place, before.base, before.saveCount
+			self.standAgainWithLock(changes, opened)
+			if over != nil {
+				self.standAgainWithLock(changes, over)
+			}
+		}
+	}
+}
+
+// Puts an open file back under its name after a move or a removal that was refused. One that everybody has closed is owed
+// to its name, if a command left its text to that move. What a buffer held is refused with it.
+func (self *evsState) standAgainWithLock(changes *pending, opened *openFile) {
+	key := opened.place.key()
+	if opened.useCount == 0 && (!opened.isOwed || changes.isBuffer) {
+		return
+	}
+	if self.openFiles[key] != nil {
+		// another one was begun there meanwhile
+		opened.isGone, opened.isReplaced = true, true
+		self.noteLostWithLock("/"+path.Join(opened.place.Repo.Name, opened.place.Path), opened)
+		return
+	}
+	opened.isGone, opened.isReplaced, opened.isLost = false, false, false
+	self.openFiles[key] = opened
+	if opened.useCount == 0 {
+		opened.useCount += 1
+		changes.owedFiles = append(changes.owedFiles, opened)
+	}
+	opened.isOwed = false
+}
+
+// An open file's content as a change of the file under the name it has now.
+func (self *openFile) change() *Change {
+	return &Change{Path: self.place.Path, Content: bytes.Clone(self.content), Base: self.base, saveCount: self.saveCount, opened: self}
 }
 
 // One opening of a file to write.
@@ -1084,15 +1188,17 @@ func (self *writtenFile) Close() error {
 			self.files.noteLostWithLock(self.name, opened)
 		}
 		if opened.isGone || !opened.isChanged {
+			// where it was only taken away and that is refused yet, it has this to save
+			opened.isOwed = opened.isOwed || opened.isChanged && 0 < opened.nameChangeCount
 			return nil
 		}
-		return &Change{Path: opened.place.Path, Content: bytes.Clone(opened.content), Base: opened.base, saveCount: opened.saveCount, opened: opened}
+		return opened.change()
 	}()
 	if change == nil {
 		self.files.endUses(opened)
 		return nil
 	}
-	return self.files.change(ctx, repo, change)
+	return self.files.change(ctx, repo, nil, change)
 }
 
 // Keeps that a command wrote to a file that was gone by then. No disk has that either, and no command fails for it.
@@ -1120,8 +1226,9 @@ func (self *evsState) takeLostTexts() []string {
 	return texts
 }
 
-// Takes changes of a repository in: into the command's, or the buffer's, or saves them at once.
-func (self *EvsFiles) change(ctx context.Context, repo *Repo, changes ...*Change) error {
+// Takes changes of a repository in: into the command's, or the buffer's, or saves them at once. A move and a removal say how
+// the open files stood before, nil where none was open.
+func (self *EvsFiles) change(ctx context.Context, repo *Repo, names *nameChange, changes ...*Change) error {
 	self.stateLock.Lock()
 	target := self.command
 	if target == nil {
@@ -1130,6 +1237,9 @@ func (self *EvsFiles) change(ctx context.Context, repo *Repo, changes ...*Change
 	alone := target == nil
 	if alone {
 		target = newPending()
+	}
+	if names != nil {
+		target.nameChanges = append(target.nameChanges, names)
 	}
 	written := []*openFile{}
 	for _, change := range changes {
@@ -1182,6 +1292,7 @@ func (self *EvsFiles) settle(ctx context.Context, changes *pending) error {
 				self.bufferWithLock(repo, change)
 			}
 		}
+		self.buffer.nameChanges = append(self.buffer.nameChanges, changes.nameChanges...)
 		return true
 	}()
 	if isBuffered {
@@ -1195,7 +1306,11 @@ func (self *EvsFiles) settle(ctx context.Context, changes *pending) error {
 // written to it since. The buffer has the file open until it is saved, so that whoever opens it meanwhile, sync's own time
 // included, goes on with all that is in it.
 func (self *evsState) bufferWithLock(repo *Repo, change *Change) {
-	if !self.freshenWithLock(repo, change) {
+	stands, elsewhere := self.freshenWithLock(repo, change)
+	if elsewhere != nil {
+		self.bufferWithLock(repo, elsewhere)
+	}
+	if !stands {
 		return
 	}
 	before := self.buffer.of(repo, change.Path)
@@ -1208,18 +1323,29 @@ func (self *evsState) bufferWithLock(repo *Repo, change *Change) {
 
 // Brings a change that is about to be saved to what the script has done since it was made: a file has all that was
 // written to it, and goes on from the script's own last save of it. A file that another command took away, or moved
-// elsewhere, has nothing to save here.
-func (self *evsState) freshenWithLock(repo *Repo, change *Change) (stands bool) {
+// elsewhere, has nothing to save here: that command saves it, or puts it back. Where a move was refused since, the file is
+// elsewhere, under the name it had, and is saved there.
+func (self *evsState) freshenWithLock(repo *Repo, change *Change) (stands bool, elsewhere *Change) {
 	if opened := change.opened; opened != nil {
 		if opened.isGone || opened.place.Path != change.Path {
-			return false
+			if 0 < opened.nameChangeCount {
+				opened.isOwed = opened.isOwed || opened.isChanged
+			} else if !opened.isGone && opened.isChanged {
+				elsewhere = opened.change()
+			}
+			return false, elsewhere
 		}
 		change.Content, opened.isChanged = bytes.Clone(opened.content), false
 	}
+	self.rebaseWithLock(repo, change)
+	return true, nil
+}
+
+// Puts a change on the script's own last save of its path, where that came after the change was begun.
+func (self *evsState) rebaseWithLock(repo *Repo, change *Change) {
 	if save := self.placeSaves[placeKey{repo: repo, path: change.Path}]; save != nil && change.saveCount < save.count {
 		change.Base, change.saveCount = save.version, save.count
 	}
-	return true
 }
 
 // Waits until no other save has a path of these changes, which are then this one's until end is called.
@@ -1255,9 +1381,31 @@ func (self *evsState) beginSave(ctx context.Context, repo *Repo, changes *pendin
 	}, nil
 }
 
-// Saves changes, one push for each repository. What of one fails leaves the others saved.
+// Saves changes, one push for each repository. What of one fails leaves the others saved, and its own files as they were.
 func (self *evsState) save(ctx context.Context, changes *pending) error {
-	defer self.endUses(changes.openFiles...)
+	err := self.saveRepos(ctx, changes)
+	owed := newPending()
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		for repo := range changes.repoChanges {
+			// those that no push was tried for
+			self.endChangesWithLock(repo, changes, err == nil)
+		}
+		self.endUsesWithLock(changes.openFiles...)
+		for _, opened := range changes.owedFiles {
+			owed.add(opened.place.Repo, opened.change())
+		}
+		owed.openFiles = changes.owedFiles
+	}()
+	if len(owed.openFiles) == 0 || ctx.Err() != nil {
+		self.endUses(owed.openFiles...)
+		return err
+	}
+	return errors.Join(err, self.save(ctx, owed))
+}
+
+func (self *evsState) saveRepos(ctx context.Context, changes *pending) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -1303,32 +1451,52 @@ func (self *evsState) saveRepo(ctx context.Context, repo *Repo, shown string, ch
 	if err != nil {
 		return err
 	}
+	saved, isBegun := self.changesToSave(repo, changes)
+	if !isBegun {
+		end()
+		return self.saveRepo(ctx, repo, shown, changes)
+	}
 	defer end()
+	var versions []*Version
+	if 0 < len(saved) {
+		versions, err = self.evs.Save(ctx, repo, saved)
+	}
+	if err == nil {
+		self.noteSaved(repo, saved, versions)
+	}
 	self.stateLock.Lock()
-	for _, change := range changes.changes(repo) {
-		if !self.freshenWithLock(repo, change) {
-			changes.drop(repo, change)
-		}
-	}
-	saved := changes.saved(repo)
+	self.endChangesWithLock(repo, changes, err == nil)
 	self.stateLock.Unlock()
-	if len(saved) == 0 {
-		return nil
-	}
-	versions, err := self.evs.Save(ctx, repo, saved)
 	if err != nil {
-		self.stateLock.Lock()
-		for _, change := range saved {
-			if change.opened != nil {
-				// whoever has it open still has all of it to save
-				change.opened.isChanged = true
-			}
-		}
-		self.stateLock.Unlock()
 		return self.unsaved(repo, shown, saved, err)
 	}
-	self.noteSaved(repo, saved, versions)
 	return nil
+}
+
+// Brings changes whose paths are this save's own to what the script has done since. They are begun anew where one of them
+// is a file that is back under another name.
+func (self *evsState) changesToSave(repo *Repo, changes *pending) (saved []*Change, isBegun bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	isBegun = true
+	for _, change := range changes.changes(repo) {
+		stands, elsewhere := self.freshenWithLock(repo, change)
+		if stands {
+			continue
+		}
+		if change.isMoved && 1 < change.opened.nameChangeCount {
+			// another command takes it on from here, and may be refused: it isn't left without any name until then
+			change.Content = bytes.Clone(change.opened.content)
+			self.rebaseWithLock(repo, change)
+			continue
+		}
+		changes.drop(repo, change)
+		if elsewhere != nil {
+			changes.add(repo, elsewhere)
+			isBegun = false
+		}
+	}
+	return changes.saved(repo), isBegun
 }
 
 // Asks the person once a script has replaced or removed more files than it may by itself.
@@ -1445,15 +1613,15 @@ func (self *EvsFiles) Remove(ctx context.Context, name string) error {
 		self.stateLock.Lock()
 		delete(self.madeFolders, place.key())
 		self.stateLock.Unlock()
-		return self.change(ctx, place.Repo, changes...)
+		return self.change(ctx, place.Repo, nil, changes...)
 	}
 	base, saveCount, err := self.baseOf(ctx, place)
 	if err != nil {
 		return pathError("remove", name, err)
 	}
-	self.leaveOpened(place)
+	names := self.leaveOpened(place)
 	self.keepFolder(place)
-	return self.change(ctx, place.Repo, &Change{Path: place.Path, Remove: true, Base: base, saveCount: saveCount})
+	return self.change(ctx, place.Repo, names, &Change{Path: place.Path, Remove: true, Base: base, saveCount: saveCount})
 }
 
 // The changes that take folders away, for those of them that EVS has.
@@ -1533,7 +1701,7 @@ func (self *EvsFiles) Rename(ctx context.Context, from string, to string) error 
 	if err != nil {
 		return pathError("rename", from, err)
 	}
-	byteCount, moves := int64(0), []*openFile{}
+	byteCount, moves, removals := int64(0), []*openFile{}, []*Change{}
 	for _, moved := range paths {
 		place := &Place{Repo: source.Repo, Path: moved}
 		content, err := self.content(ctx, place)
@@ -1553,17 +1721,23 @@ func (self *EvsFiles) Rename(ctx context.Context, from string, to string) error 
 			return pathError("rename", to, err)
 		}
 		moves = append(moves, &openFile{place: reached, content: content, base: over, saveCount: overCount})
-		changes = append(changes, &Change{Path: moved, Remove: true, Base: base, saveCount: saveCount})
+		removals = append(removals, &Change{Path: moved, Remove: true, Base: base, saveCount: saveCount})
 	}
-	for i, moved := range paths {
-		opened := self.moveOpened(&Place{Repo: source.Repo, Path: moved}, moves[i])
-		changes = append(changes, &Change{Path: moves[i].place.Path, Content: moves[i].content, Base: moves[i].base, saveCount: moves[i].saveCount, opened: opened})
+	changes = append(changes, removals...)
+	names := &nameChange{repo: source.Repo, wereFoldersMade: map[placeKey]bool{}}
+	for i, removal := range removals {
+		before := self.moveOpened(source.Repo, removal, moves[i])
+		names.filesBefore = append(names.filesBefore, before)
+		changes = append(changes, &Change{Path: moves[i].place.Path, Content: moves[i].content, Base: moves[i].base, saveCount: moves[i].saveCount, opened: before.opened, isMoved: true})
 	}
 	self.stateLock.Lock()
 	for _, folder := range folders {
+		reached := &Place{Repo: folder.Repo, Path: target.Path + strings.TrimPrefix(folder.Path, source.Path)}
+		for _, key := range []placeKey{folder.key(), reached.key()} {
+			names.wereFoldersMade[key] = self.madeFolders[key]
+		}
 		// those without a file are there for the script
 		delete(self.madeFolders, folder.key())
-		reached := &Place{Repo: folder.Repo, Path: target.Path + strings.TrimPrefix(folder.Path, source.Path)}
 		self.madeFolders[reached.key()] = true
 		for _, layer := range self.layersWithLock() {
 			layer.keepFolder(reached.Repo, reached.Path)
@@ -1571,7 +1745,7 @@ func (self *EvsFiles) Rename(ctx context.Context, from string, to string) error 
 	}
 	self.stateLock.Unlock()
 	self.keepFolder(source)
-	return self.change(ctx, source.Repo, changes...)
+	return self.change(ctx, source.Repo, names, changes...)
 }
 
 // Every file below a folder, and the folder itself with every one below it.
@@ -1652,6 +1826,7 @@ func (self *EvsFiles) Buffer() error {
 		return errBuffering
 	}
 	self.buffer = newPending()
+	self.buffer.isBuffer = true
 	return nil
 }
 
@@ -1703,12 +1878,12 @@ func (self *EvsFiles) buffered() (count int, isOpen bool) {
 // Drops what a buffer still holds, and answers how many changes that were.
 func (self *EvsFiles) Drop() int {
 	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
 	dropped := self.buffer
 	self.buffer = nil
-	self.stateLock.Unlock()
 	if dropped == nil {
 		return 0
 	}
-	self.endUses(dropped.openFiles...)
+	self.endUsesWithLock(dropped.openFiles...)
 	return dropped.count
 }
