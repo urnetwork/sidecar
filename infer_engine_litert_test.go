@@ -643,3 +643,24 @@ func TestInferLiteRtCutCallIsAskedForAgain(t *testing.T) {
 		}
 	}
 }
+
+// A run names no longest answer, and the library was told none: an answer that didn't end went on until it had filled the
+// window, and the run shortened its conversation where it was the answer that was too long. The library is told the model's
+// own longest, or the request's where that is shorter.
+func TestInferLiteRtIsToldTheLongestAnswer(t *testing.T) {
+	const own = 8 * 1024
+	for _, each := range []struct{ asked, want int }{{asked: 0, want: own}, {asked: 32000, want: own}, {asked: 100, want: 100}} {
+		backend := newTestInferLiteRtAnswers(t)
+		router, _ := newTestInferBundledRouter(t, backend)
+		request := testInferRequest("local-gemma-4-e2b-off", "")
+		request.MaxOutput = each.asked
+		stream, err := router.Infer(t.Context(), request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		testInferDrain(t, stream)
+		if want := []int32{int32(each.want)}; !slices.Equal(backend.limits, want) {
+			t.Errorf("for %d the library is told %d, want %d", each.asked, backend.limits, want)
+		}
+	}
+}

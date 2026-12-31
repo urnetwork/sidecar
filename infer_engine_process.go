@@ -776,7 +776,7 @@ func (self *InferEngineProcess) Generate(ctx context.Context, call *InferCall, e
 		Tools:        request.Tools,
 		ToolChoice:   request.ToolChoice,
 		Schema:       request.Schema,
-		MaxOutput:    request.MaxOutput,
+		MaxOutput:    inferEngineMaxOutput(call),
 		Sampling:     request.Sampling,
 		Effort:       call.Effort,
 	}

@@ -63,7 +63,7 @@ type inferEngineConversationConfig struct {
 
 // One send's arguments.
 type inferEngineSendArgs struct {
-	// The most tokens the answer may hold; 0 for the model's own maximum.
+	// The most tokens the answer may hold; 0 for as many as the window takes.
 	MaxOutput int
 	// auto, none, required or a tool's name; tools mode only.
 	ToolChoice string
@@ -344,6 +344,17 @@ func inferEngineToolsJson(tools []*InferTool) (json.RawMessage, error) {
 		converted = append(converted, &inferEngineTool{Type: "function", Function: body})
 	}
 	return json.Marshal(converted)
+}
+
+// The longest answer that call asks its engine for: the request's, never past the model's own, which stands where the
+// request names none. An engine that is told none goes on with an answer that doesn't end until the window is full, and the
+// call fails for the conversation's length, not its answer's.
+func inferEngineMaxOutput(call *InferCall) int {
+	maxOutput, longest := call.Request.MaxOutput, int(call.Entry.MaxOutput)
+	if 0 < longest && (maxOutput <= 0 || longest < maxOutput) {
+		return longest
+	}
+	return maxOutput
 }
 
 // A call's tool choice as the engine takes it, OpenAI's JSON: the word, or the one tool it names.
