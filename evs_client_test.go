@@ -85,6 +85,14 @@ func (self *evsTestClock) waited() []time.Duration {
 	return append([]time.Duration{}, self.waits...)
 }
 
+// The component of a client that has this clock, for a Sidecar that runs: without the loop that looks at the folder rules every
+// minute. A minute is over at once here, so that loop would never stand still, and pass waitLimit where a test takes long.
+func newEvsTestComponent(client *EvsClient) *EvsComponent {
+	component := NewEvsComponent(client)
+	client.prefixJudge().settings.RepairPassInterval = 0
+	return component
+}
+
 // The token every test call presents, which must never show in an error.
 const evsTestServiceToken = "synthetic-evs-token"
 

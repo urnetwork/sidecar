@@ -405,7 +405,7 @@ func newEvsPhoneWorld(t *testing.T) *evsPhoneWorld {
 	}
 	world.platform.connected.Set(true)
 	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, 1))
-	if _, err := world.sidecar.AddComponent(NewEvsComponent(world.evs.client)); err != nil {
+	if _, err := world.sidecar.AddComponent(newEvsTestComponent(world.evs.client)); err != nil {
 		t.Fatal(err)
 	}
 	identity := world.sidecar.currentIdentity()

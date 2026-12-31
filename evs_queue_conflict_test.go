@@ -444,7 +444,7 @@ func TestCopyStorageConflict(t *testing.T) {
 	change := writer.unsettled(t, phone, "docs/plan.md", []byte("mine"), []byte("theirs"))
 	instance, enrollment := newTestEnrolledInstance(t)
 	running := newTestRunningSidecar(t, instance, &enrollment.networkId, testSidecarSettings(newTestSidecarPlatform()))
-	if _, err := running.AddComponent(NewEvsComponent(writer.test.client)); err != nil {
+	if _, err := running.AddComponent(newEvsTestComponent(writer.test.client)); err != nil {
 		t.Fatal(err)
 	}
 	copied := []string{}
@@ -490,7 +490,7 @@ func TestDaemonStorageConflicts(t *testing.T) {
 	running := newTestRunningSidecar(t, instance, &enrollment.networkId, settings)
 	awaitSidecarStatus(t, running, atStatus(SidecarStateOffline, 1))
 	writer.test.client.args.RegisterStatus = running.RegisterStorageStatusSource
-	if _, err := running.AddComponent(NewEvsComponent(writer.test.client)); err != nil {
+	if _, err := running.AddComponent(newEvsTestComponent(writer.test.client)); err != nil {
 		t.Fatal(err)
 	}
 	if state := NewDaemonStorageState(running.StorageStatus()); state.Conflicts != 1 {
