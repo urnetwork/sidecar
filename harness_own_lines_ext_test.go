@@ -143,3 +143,34 @@ func TestEachLineOfOursIsOurs(t *testing.T) {
 		}
 	}
 }
+
+// SKL-21. Scripts and the tools for files share what a run was told: a hint that a script's search gave comes in whole again
+// from the read that opens the file, in short from the next one, whichever tool that is, and not once an older version was
+// read.
+func TestAHintIsSharedByEveryTool(t *testing.T) {
+	call := sidecar.RunOwnLinesForTest(t)
+	const start = "/evs/house/plan.md, 3 lines, version 3 of 2026-11-24. Version 2 took out 3 lines"
+	const whole = start + `: "## Winter", "- drain the tank", "- cover the boat". What each version changed: ur evs history /evs/house/plan.md`
+	const short = start + `, from "## Winter" on`
+	script := func(text string) (string, any) { return sidecar.HarnessToolUrBash, map[string]string{"command": text} }
+	read := func() (string, any) { return "read", map[string]string{"path": "/evs/house/plan.md"} }
+	for i, one := range []struct {
+		call func() (string, any)
+		want string
+	}{
+		{call: func() (string, any) { return script("grep -rn 'lamp' /evs/house/plan.md") }, want: whole},
+		{call: func() (string, any) { return script("grep -c 'rope' /evs/house/plan.md") }},
+		{call: read, want: whole},
+		{call: func() (string, any) { return script("cat /evs/house/plan.md") }, want: short + ": ur evs history /evs/house/plan.md"},
+		{call: read, want: short + ": ur evs history /evs/house/plan.md"},
+		{call: func() (string, any) { return script("ur evs read /evs/house/plan.md --version 1") }, want: "version 1 of /evs/house/plan.md, not the file as it is now, which is version 3. "},
+		{call: read},
+		{call: func() (string, any) { return script("cat /evs/house/plan.md") }},
+	} {
+		tool, args := one.call()
+		answer := call(tool, args)
+		if one.want != "" && !strings.Contains(answer, "[sidecar] "+one.want) || one.want == "" && strings.Contains(answer, "ur evs history") {
+			t.Errorf("%d, %s %v: want %q in\n%s", i, tool, args, one.want, answer)
+		}
+	}
+}

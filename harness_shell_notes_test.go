@@ -275,13 +275,13 @@ func TestShellTellsOfAnOlderVersion(t *testing.T) {
 	world.repo.put("young.md", "a rag\n", own, person)
 	for _, one := range [][2]string{
 		{"paint.md", `/evs/shed/paint.md, 3 lines, version 3 of 2026-11-24. Version 2 took out 1 line, "- linseed oil". What each version changed: ur evs history /evs/shed/paint.md`},
-		// once in a run
-		{"paint.md", ""},
+		// in short the second time (TestAHintOnAFileComesWithItsText)
+		{"paint.md", `/evs/shed/paint.md, 3 lines, version 3 of 2026-11-24. Version 2 took out 1 line, "- linseed oil": ur evs history /evs/shed/paint.md`},
 		{"list.md", ""},
 		{"letter.md", "/evs/shed/letter.md, 1 line, version 2 of 2026-11-24, and an older one is kept: ur evs history /evs/shed/letter.md"},
 		// a file that came after its repository's first save has no version below its own first
 		{"young.md", ""},
-		{"many.md", `/evs/shed/many.md, 1 line, version 2 of 2026-11-24. It took out 3 lines, from "line 2" on. What each version changed: ur evs history /evs/shed/many.md`},
+		{"many.md", `/evs/shed/many.md, 1 line, version 2 of 2026-11-24. It took out 3 lines: "line 2", "line 3", "line 4". What each version changed: ur evs history /evs/shed/many.md`},
 	} {
 		text, result := world.answer(t, "cat "+one[0], func(script *testNoteScript) { script.end.Stdout, _ = script.read(world.repoId, one[0]) })
 		if result.Files != one[1] || strings.Contains(text, "stranger") {

@@ -56,10 +56,13 @@ type harnessHalfBack struct {
 
 // The lines on what the change brought back of an older version without the rest, none for a change that did no such thing.
 func (self *harnessHalfBack) said(ctx context.Context, before *string, after *string) []string {
-	if before == nil || after == nil || self.base < 2 || !harnessPlainName(self.name) {
+	if after == nil || self.base < 2 || !harnessPlainName(self.name) {
 		return []string{}
 	}
 	check := self.look.guard.call.run.checkedText
+	if before == nil {
+		return self.stillGone(ctx, check(*after))
+	}
 	beforeText, afterText := check(*before), check(*after)
 	compared, stood, stands := harnessCompare(beforeText, afterText), harnessUnmarkedLines(beforeText), harnessUnmarkedLines(afterText)
 	newer := &harnessFileVersion{version: self.base, text: &beforeText}
@@ -77,7 +80,28 @@ func (self *harnessHalfBack) said(ctx context.Context, before *string, after *st
 		}
 		newer = older
 	}
-	return []string{}
+	return self.stillGone(ctx, afterText)
+}
+
+// What an older version that the run read still has and the changed file hasn't, told once for each time that it read one:
+// it may have meant to bring it back.
+func (self *harnessHalfBack) stillGone(ctx context.Context, after string) []string {
+	readCount := self.memory.olderReadCount(self.name)
+	if readCount == 0 {
+		return []string{}
+	}
+	versions := []*harnessFileVersion{{version: self.base + 1, text: &after, isOwn: true}}
+	for version := self.base; 0 < version && len(versions) <= self.settings.OlderCount; version -= 1 {
+		versions = append(versions, self.look.versionOwn(ctx, self.place, version, self.agentId, self.look.guard.call.run.checkedText))
+		if versions[len(versions)-1].isAbsent {
+			break
+		}
+	}
+	said := harnessOlderTextOf(self.name, versions, self.settings.HarnessNoteSettings)
+	if said == nil || said.still == "" || !self.memory.isFollowed(self.name, said, versions, nil) || self.memory.isTold(fmt.Sprintf("still\x00%s\x00%d\x00%d", self.name, said.lostVersion, readCount)) {
+		return []string{}
+	}
+	return []string{said.still}
 }
 
 func (self *harnessHalfBack) pair(older *harnessFileVersion, newer *harnessFileVersion, compared *harnessCompared, pair *harnessChangedPair, stood []string, stands []string) []string {
@@ -194,15 +218,17 @@ func harnessIsOrAre(count int) string {
 type harnessOlderRead struct {
 	name    string
 	version uint64
+	// It asked for no version, and got the file as it is.
+	isNewest bool
 }
 
-// The version that a call of evs_read asked for and got, nil for one that asked for the newest.
+// The version that a call of evs_read got, nil for one that got none.
 func harnessOlderReadOf(args []byte, result *HarnessToolResult) *harnessOlderRead {
 	in, envelope, out := &harnessEvsReadIn{}, &harnessDesignEnvelope{}, &harnessEvsReadOut{}
-	if json.Unmarshal(args, in) != nil || in.Version == 0 || json.Unmarshal([]byte(result.Text), envelope) != nil || json.Unmarshal(envelope.Data, out) != nil {
+	if json.Unmarshal(args, in) != nil || json.Unmarshal([]byte(result.Text), envelope) != nil || json.Unmarshal(envelope.Data, out) != nil || out.Version == 0 {
 		return nil
 	}
-	return &harnessOlderRead{name: out.Path, version: out.Version}
+	return &harnessOlderRead{name: out.Path, version: out.Version, isNewest: in.Version == 0}
 }
 
 func (self *harnessShellSeen) noteOlder(read *harnessOlderRead) {
@@ -211,6 +237,12 @@ func (self *harnessShellSeen) noteOlder(read *harnessOlderRead) {
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if read.isNewest {
+		if len(self.openedNames) < self.settings.ShownCount && !slices.Contains(self.openedNames, read.name) {
+			self.openedNames = append(self.openedNames, read.name)
+		}
+		return
+	}
 	if len(self.olderReads) < self.settings.VainCount {
 		self.olderReads = append(self.olderReads, read)
 	}
@@ -222,11 +254,19 @@ func (self *harnessShellNoter) olderVersions(ctx context.Context) []string {
 	lines := []string{}
 	for _, read := range self.seen.olderReads {
 		place := self.placeOf(read.name)
-		if place == nil || slices.ContainsFunc(self.seen.saves, func(save *harnessShellSave) bool { return save.place == *place }) {
+		if place == nil {
 			continue
 		}
-		newest := self.look.read(ctx, *place, 0)
+		file := self.memory.file(self.shown(*place))
+		newest := self.look.readOwn(ctx, *place, 0, file != nil && file.isEdited)
 		if newest == nil {
+			continue
+		}
+		isSaved := slices.ContainsFunc(self.seen.saves, func(save *harnessShellSave) bool { return save.place == *place })
+		if read.version < newest.version.Version {
+			self.memory.readOlder(self.shown(*place), read.version, isSaved)
+		}
+		if isSaved {
 			continue
 		}
 		if text := self.olderVersion(ctx, read, *place, newest); text != "" {
@@ -246,9 +286,9 @@ func (self *harnessShellNoter) olderVersion(ctx context.Context, read *harnessOl
 	if uint64(settings.OlderCount*2) < count-read.version {
 		return first
 	}
-	versions := []*harnessFileVersion{self.look.version(ctx, place, count, self.agentId, self.seen.check)}
+	versions := []*harnessFileVersion{self.look.versionOwn(ctx, place, count, self.agentId, self.seen.check)}
 	for version := count - 1; 0 < version && read.version <= version+1; version -= 1 {
-		versions = append(versions, self.look.version(ctx, place, version, self.agentId, self.seen.check))
+		versions = append(versions, self.look.versionOwn(ctx, place, version, self.agentId, self.seen.check))
 	}
 	lost := harnessLostVersion(versions)
 	if lost < 0 {
@@ -258,13 +298,8 @@ func (self *harnessShellNoter) olderVersion(ctx context.Context, read *harnessOl
 	for _, line := range harnessTextLines(*versions[0].text) {
 		standing[strings.TrimSpace(line)] = true
 	}
-	gone, version, which := harnessGoneLines(versions[lost+1], versions[lost], standing), versions[lost].version, ""
-	what := harnessCounted(len(gone), "line", "lines") + ", "
-	if 1 < len(gone) {
-		what += "from " + strconv.Quote(harnessNoteLine(gone[0], 0, settings.HarnessNoteSettings)) + " on"
-	} else {
-		what += strconv.Quote(harnessNoteLine(gone[0], 0, settings.HarnessNoteSettings))
-	}
+	version, which := versions[lost].version, ""
+	_, what := harnessGoneWords(harnessGoneLines(versions[lost+1], versions[lost], standing), versions[lost+1].isCounted, settings.HarnessNoteSettings)
 	if which = fmt.Sprintf("Version %d took out", version); version == read.version {
 		which = fmt.Sprintf("Version %d still had what this one took out:", version-1)
 	}

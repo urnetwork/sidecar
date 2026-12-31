@@ -86,11 +86,12 @@ func (self *harnessAgent) answerText(ctx context.Context, call *HarnessCall, res
 		if json.Unmarshal(envelope.Data, out) != nil || out.Held || out.Encoding != "utf-8" || out.State != "kept" {
 			return result.shownText()
 		}
-		text, notes, guidance = out.Content, self.fileNotes(ctx, call, out), out.Guidance
+		text, guidance = out.Content, out.Guidance
 		if result.Trust == HarnessToolUntrusted {
 			// the loop's own marks are around the whole of it, and leave none standing inside
 			text = harnessWithoutMarks(text)
 		}
+		notes = self.fileNotes(ctx, call, out, text)
 		self.runMemory(call.run.runId).noteText(&harnessReadText{name: out.Path, text: text})
 	}
 	parts := []string{}
@@ -106,12 +107,13 @@ func (self *harnessAgent) answerText(ctx context.Context, call *HarnessCall, res
 }
 
 // What there is to say of a file that was read: which it is and at what version, and what a script that reads it is told
-// (harness_shell_notes.go).
-func (self *harnessAgent) fileNotes(ctx context.Context, call *HarnessCall, out *harnessEvsReadOut) string {
+// (harness_shell_notes.go). text is what the answer gives of it, without marks. Of a file that the run itself wrote after it
+// had read something from outside no line is said, only numbers.
+func (self *harnessAgent) fileNotes(ctx context.Context, call *HarnessCall, out *harnessEvsReadOut, text string) string {
 	network, settings := self.harness.network, DefaultHarnessShellNoteSettings()
 	newest := &harnessFileVersion{version: out.Version, time: out.Time}
-	if uint64(len(out.Content)) == out.Size {
-		newest.text = &out.Content
+	if uint64(len(text)) == out.Size {
+		newest.text = &text
 	}
 	first := harnessVersionText(out.Path, newest)
 	places := harnessPlacesOf(ctx, network, self.harness.clock.Now())
@@ -123,12 +125,19 @@ func (self *harnessAgent) fileNotes(ctx context.Context, call *HarnessCall, out 
 	defer cancel()
 	// it takes nothing untrusted, and so nothing of a file whose text is fenced, since what is said here isn't
 	look := newHarnessQuietLook(network, self.harness.clock, &harnessShellGuard{network: network, call: call})
-	read := look.read(ctx, harnessShellPlace{repoId: file.RepoId, ref: file.Ref, path: file.Path}, out.Version)
+	memory := self.runMemory(call.run.runId)
+	held := memory.file(places.Path(file.RepoId, file.Path))
+	isEdited := held != nil && held.isEdited
+	read := look.readOwn(ctx, harnessShellPlace{repoId: file.RepoId, ref: file.Ref, path: file.Path}, out.Version, isEdited)
 	if read == nil {
 		return first
 	}
 	seen := &harnessShellSeen{settings: settings, check: call.run.checkedText, reads: []*harnessShellRead{read}}
-	noter := &harnessShellNoter{look: look, places: places, seen: seen, stdout: out.Content, agentId: call.AgentId(), memory: self.runMemory(call.run.runId)}
+	if newest := look.readOwn(ctx, read.place, 0, isEdited); newest != nil && !newest.version.Copied && out.Version < newest.version.Version {
+		// an older one says what it is
+		seen.reads, seen.olderReads = nil, []*harnessOlderRead{{name: out.Path, version: out.Version}}
+	}
+	noter := &harnessShellNoter{look: look, places: places, seen: seen, stdout: text, agentId: call.AgentId(), memory: memory, isOpened: true}
 	files := noter.notes(ctx).files
 	if text := seen.check(string(read.content)); newest.text == nil {
 		newest.text = &text

@@ -356,7 +356,8 @@ func (self *harnessAgent) openFacts(ctx context.Context) *harnessOpenFacts {
 	return facts
 }
 
-// A file as it is now, nil for one that isn't there or isn't to be read here.
+// A file that the run changed, as it is now, nil for one that isn't there or isn't to be read here. Its text is compared and
+// counted, and never quoted: after a mail was read it may hold a stranger's words.
 func (self *harnessOpenLook) read(ctx context.Context, name string) *harnessShellRead {
 	if self.look == nil {
 		return nil
@@ -365,7 +366,7 @@ func (self *harnessOpenLook) read(ctx context.Context, name string) *harnessShel
 	if err != nil || place.Path == "" || place.Ref != "" {
 		return nil
 	}
-	return self.look.read(ctx, harnessShellPlace{repoId: place.RepoId, path: place.Path}, 0)
+	return self.look.readOwn(ctx, harnessShellPlace{repoId: place.RepoId, path: place.Path}, 0, true)
 }
 
 // Whether something stands at a whole name now, and whether that is known.

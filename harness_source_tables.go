@@ -90,11 +90,14 @@ func (self *harnessChange) tableLines(settings *HarnessNoteSettings) []string {
 	if flaw == nil {
 		return []string{}
 	}
-	row := func(at int) string {
-		return strconv.Quote(harnessNoteLine(strings.Join(flaw.table.Rows[at], ","), 0, settings))
+	row := func(before string, at int) string {
+		if self.isCounted {
+			return ""
+		}
+		return before + strconv.Quote(harnessNoteLine(strings.Join(flaw.table.Rows[at], ","), 0, settings))
 	}
 	if flaw.isOwn {
-		return []string{fmt.Sprintf("  line %d is the header once more, counted as a row: %s", flaw.table.Lines[flaw.named], row(flaw.named))}
+		return []string{fmt.Sprintf("  line %d is the header once more, counted as a row%s", flaw.table.Lines[flaw.named], row(": ", flaw.named))}
 	}
 	lines := []string{}
 	switch {
@@ -102,12 +105,14 @@ func (self *harnessChange) tableLines(settings *HarnessNoteSettings) []string {
 	case flaw.named == 0:
 		lines = append(lines, "  it has no header of its own")
 	case flaw.source == nil:
-		lines = append(lines, "  it has no header: line 1 is a row already, "+row(0))
+		lines = append(lines, "  it has no header: line 1 is a row already"+row(", ", 0))
+	case flaw.source.isCounted:
+		lines = append(lines, "  it has no header: line 1 is a row already"+row(", ", 0)+". "+harnessShownName(flaw.source.name)+" has one")
 	default:
-		lines = append(lines, "  it has no header: line 1 is a row already, "+row(0)+". "+harnessShownName(flaw.source.name)+" has one: "+harnessNoteLine(flaw.source.header, 0, settings))
+		lines = append(lines, "  it has no header: line 1 is a row already"+row(", ", 0)+". "+harnessShownName(flaw.source.name)+" has one: "+harnessNoteLine(flaw.source.header, 0, settings))
 	}
 	if 0 <= flaw.named {
-		lines = append(lines, fmt.Sprintf("  line %d is the header of a file that was read, counted as a row: %s", flaw.table.Lines[flaw.named], row(flaw.named)))
+		lines = append(lines, fmt.Sprintf("  line %d is the header of a file that was read, counted as a row%s", flaw.table.Lines[flaw.named], row(": ", flaw.named)))
 	}
 	return lines
 }

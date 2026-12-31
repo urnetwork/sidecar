@@ -74,6 +74,10 @@ type harnessChange struct {
 	version uint64
 	// What it held then, nil where that isn't known or isn't this caller's to see.
 	before *string
+	// The same where it may hold a stranger's words, to be counted and never quoted (harnessQuietLook.readOwn), and whether
+	// what it holds now may hold some that stood there.
+	countedBefore *string
+	isCounted     bool
 	// What it holds now, nil for one that is gone and for one whose content isn't known.
 	after   *string
 	removed bool
@@ -121,6 +125,18 @@ func (self *harnessChange) compared() *harnessCompared {
 		self.comparedLines = harnessCompare(*self.before, *self.after)
 	}
 	return self.comparedLines
+}
+
+// Takes what the file held before the change, nil for what isn't known.
+func (self *harnessChange) stoodAs(read *harnessShellRead, settings *HarnessShellNoteSettings, isTainted bool) {
+	switch {
+	case read == nil:
+	case read.isCounted:
+		self.countedBefore = settings.text(read.content)
+	default:
+		self.before = settings.text(read.content)
+	}
+	self.isCounted = isTainted && self.before == nil
 }
 
 // The change as it may be shown, with its texts as check gives them.
@@ -578,9 +594,29 @@ func (self *harnessChange) lines(group []*harnessChange, lineCount int, settings
 	case self.after == nil:
 		return []string{self.edited.behind("changed "+name, false)}
 	case self.before == nil:
-		return append([]string{self.edited.behind("changed "+name+", "+harnessCountedLines(*self.after)+" now"+self.columnWords(*self.after), false)}, self.tableLines(settings)...)
+		return append([]string{self.edited.behind(self.countedLine(), false)}, self.tableLines(settings)...)
 	}
 	return self.changedLines(lineCount, settings)
+}
+
+// What was changed in a file whose text from before can't be quoted or isn't known, by its numbers.
+func (self *harnessChange) countedLine() string {
+	name := harnessShownName(self.path)
+	first := "changed " + name + ", " + harnessCountedLines(*self.after) + " now"
+	if !self.isCounted {
+		return first + self.columnWords(*self.after)
+	}
+	if self.countedBefore == nil || !utf8.ValidString(*self.countedBefore) || !utf8.ValidString(*self.after) {
+		return first
+	}
+	compared := harnessCompare(*self.countedBefore, *self.after)
+	switch said := compared.counted(); {
+	case compared.sameCount == 0 && 1 < len(compared.beforeLines):
+		return fmt.Sprintf("wrote over %s: %s before, %d now, none of them the same", name, harnessCounted(len(compared.beforeLines), "line", "lines"), len(compared.afterLines))
+	case said != "":
+		return first + ": " + said
+	}
+	return first
 }
 
 func (self *harnessChange) outsideWords() string {
