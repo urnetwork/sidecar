@@ -113,7 +113,7 @@ func TestUrTune(t *testing.T) {
 			if warned && !params.SecretConfirmed {
 				return &sidecar.SupportSendAnswer{Refusal: string(sidecar.SupportRefusalSecretWarned), Detail: "a password"}
 			}
-			return &sidecar.SupportSendAnswer{Result: &sidecar.SupportSendResult{Outcome: sidecar.SupportOutcomeQueued}}
+			return &sidecar.SupportSendAnswer{Result: &sidecar.SupportSendResult{Outcome: sidecar.SupportOutcomeQueued, ClientRef: strings.Repeat("ab", 16)}}
 		},
 	})
 	run := func(want int, answers []string, args ...string) string {
@@ -229,7 +229,8 @@ func TestUrTune(t *testing.T) {
 		{args: []string{"go", id.String()}, answers: []string{"y"}, read: &tuning.View{}, want: view},
 		{args: []string{"status"}, read: &tuning.StatusView{}, want: listed},
 		{args: []string{"show", id.String()}, read: &tuning.StatusView{}, want: listed},
-		{args: []string{"send", id.String()}, answers: []string{"y"}, read: &sidecar.SupportSendAnswer{}, want: &sidecar.SupportSendAnswer{Result: &sidecar.SupportSendResult{Outcome: sidecar.SupportOutcomeQueued}}},
+		{args: []string{"send", id.String()}, answers: []string{"y"}, read: &sidecar.SupportSendAnswer{}, want: &sidecar.SupportSendAnswer{Result: &sidecar.SupportSendResult{Outcome: sidecar.SupportOutcomeQueued,
+			ClientRef: "abababab-abab-abab-abab-abababababab"}}},
 	} {
 		out := run(urExitOk, step.answers, append(step.args, "--json")...)
 		if err := jsonUnmarshalStrict([]byte(out), step.read); err != nil {

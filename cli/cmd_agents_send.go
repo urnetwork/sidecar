@@ -152,6 +152,9 @@ func urAgentsSendConfirmed(ctx context.Context, cli *urCli, options docopt.Opts,
 		return err
 	}
 	if urOptionBool(options, "--json") {
+		if sent := reply.AgentSendToolResult; sent != nil {
+			urWriteIds(&sent.Id, &sent.Thread, &sent.Repo)
+		}
 		encoded, err := urSearchJson(reply)
 		if err != nil {
 			return err
@@ -191,6 +194,15 @@ func runUrAgentsInbox(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		return err
 	}
 	if urOptionBool(options, "--json") {
+		for _, thread := range inbox.Threads {
+			urWriteIds(&thread.Thread, &thread.Repo)
+			for _, message := range thread.Messages {
+				urWriteIds(&message.Id, &message.Thread, &message.Repo)
+				for _, ref := range message.Refs {
+					urWriteIds(&ref.Repo)
+				}
+			}
+		}
 		encoded, err := urSearchJson(inbox)
 		if err != nil {
 			return err

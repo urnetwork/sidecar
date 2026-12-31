@@ -616,3 +616,38 @@ func TestUrSupportListShowsThePausedSender(t *testing.T) {
 		t.Fatalf("a message given up unscanned: %s", out.String())
 	}
 }
+
+// What ur support prints of a message's client_ref has dashes, in its lines and in its JSON (DESIGN-COMPUTE §31.5).
+func TestUrSupportWritesClientRefsWithDashes(t *testing.T) {
+	clientRef := strings.Repeat("ab", 16)
+	written := sidecar.ToolIdTextOf(clientRef)
+	answers := map[string]any{
+		urMethodSupportCaller: &urSupportCallerReply{},
+		urMethodSupportReport: &urSupportSendReply{Result: &sidecar.SupportSendResult{Outcome: sidecar.SupportOutcomeQueued, ClientRef: clientRef}},
+		urMethodSupportList: &urSupportListReply{
+			Items:  []*sidecar.SupportItemStub{{Waiting: []string{clientRef}, NotSent: []string{clientRef}, Approval: []string{clientRef}}},
+			Outbox: []*sidecar.SupportPageOutbox{{ClientRef: clientRef, State: "sending"}},
+		},
+	}
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		for name, answer := range answers {
+			if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: name, Confirm: name == urMethodSupportReport,
+				Handler: func(context.Context, *sidecar.DaemonCall) (any, error) { return answer, nil }}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+	if code := cli.main(t.Context(), []string{"ur", "support", "report", "daemon.started"}); code != urExitOk ||
+		!strings.Contains(stdout.String(), "(client_ref "+written+")") {
+		t.Fatalf("exit %d: %s%s", code, stdout, stderr)
+	}
+	stdout.Reset()
+	if code := cli.main(t.Context(), []string{"ur", "support", "--json"}); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	if out := stdout.String(); strings.Count(out, `"`+written+`"`) != 4 || strings.Contains(out, clientRef) {
+		t.Fatalf("the list reads %s", out)
+	}
+}

@@ -263,6 +263,12 @@ func runUrAgentsLs(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return err
 	}
 	if urOptionBool(options, "--json") {
+		for _, agent := range list.Agents {
+			urWriteIds(&agent.AgentRepo, &agent.Run)
+			if agent.Stub != nil {
+				urWriteIds(&agent.Stub.Run)
+			}
+		}
 		encoded, err := urSearchJson(list)
 		if err != nil {
 			return err

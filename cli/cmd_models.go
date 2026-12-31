@@ -361,6 +361,11 @@ func runUrModels(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return sidecar.ErrInferModelUnknown
 	}
 	if jsonOut {
+		for _, entry := range listing.Entries {
+			if entry.Attached != nil {
+				urWriteIds(&entry.Attached.DeviceId)
+			}
+		}
 		encoded, err := json.Marshal(listing)
 		if err != nil {
 			return err

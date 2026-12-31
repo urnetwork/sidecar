@@ -206,6 +206,16 @@ func runUrSupportConversation(ctx context.Context, cli *urCli, options docopt.Op
 		return err
 	}
 	if jsonOutput {
+		for _, item := range reply.Items {
+			for _, clientRefs := range [][]string{item.Waiting, item.NotSent, item.Approval} {
+				for i := range clientRefs {
+					urWriteIds(&clientRefs[i])
+				}
+			}
+		}
+		for _, message := range reply.Outbox {
+			urWriteIds(&message.ClientRef)
+		}
 		return urSupportPrintJson(cli.printed(), reply)
 	}
 	renderUrSupportList(cli, reply)
@@ -307,7 +317,7 @@ func runUrSupportSend(ctx context.Context, cli *urCli, options docopt.Opts, para
 	case reply.Result.ApprovalId != nil:
 		cli.printf("waiting for your approval: ur approve %s\n", reply.Result.ApprovalId)
 	default:
-		cli.printf("queued; it goes to URnetwork's support as soon as it can be reached (client_ref %s)\n", reply.Result.ClientRef)
+		cli.printf("queued; it goes to URnetwork's support as soon as it can be reached (client_ref %s)\n", sidecar.ToolIdTextOf(reply.Result.ClientRef))
 	}
 	return nil
 }
@@ -345,7 +355,7 @@ func runUrSupportReport(ctx context.Context, cli *urCli, options docopt.Opts, pa
 	if reply.Result == nil {
 		return errors.New("support: no answer")
 	}
-	cli.printf("queued; it goes to URnetwork's support as soon as it can be reached (client_ref %s)\n", reply.Result.ClientRef)
+	cli.printf("queued; it goes to URnetwork's support as soon as it can be reached (client_ref %s)\n", sidecar.ToolIdTextOf(reply.Result.ClientRef))
 	return nil
 }
 

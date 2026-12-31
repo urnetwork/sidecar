@@ -586,6 +586,21 @@ func TestUrModelsAttachedOnly(t *testing.T) {
 	}
 }
 
+// The device of an attached session has its id with dashes in the JSON (DESIGN-COMPUTE §31.5).
+func TestUrModelsJsonWritesTheDeviceWithDashes(t *testing.T) {
+	deviceId := strings.Repeat("ab", 16)
+	listing := testUrModelsListing()
+	listing.Entries = append(listing.Entries, &sidecar.InferModelsEntry{Kind: sidecar.InferCatalogKindAttached, Name: "harness/claude/opus",
+		Attached: &sidecar.AttachedModelChoice{Model: "Opus", Harness: "Claude Code", Device: "laptop", DeviceId: deviceId}})
+	cli, output, _ := testUrModelsCli(t, &testUrModelsStand{replies: map[string][]any{sidecar.DaemonMethodModelsList: {listing}}})
+	if code := cli.main(t.Context(), []string{"ur", "models", "--json"}); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, output.stderr)
+	}
+	if out := output.stdout.String(); !strings.Contains(out, `"device_id":"`+sidecar.ToolIdTextOf(deviceId)+`"`) || strings.Contains(out, deviceId) {
+		t.Fatalf("the listing reads %s", out)
+	}
+}
+
 // The person and the agent see the same signed strength and measurement status.
 func TestUrModelsShowsHarnessStrength(t *testing.T) {
 	catalog := testUrModelsListing()

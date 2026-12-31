@@ -349,6 +349,15 @@ func runUrRun(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			return err
 		}
 		if urOptionBool(options, "--json") {
+			for _, card := range cards {
+				if card == nil {
+					continue
+				}
+				urWriteIds(&card.Id)
+				if card.Prompt != nil {
+					urWriteIds(&card.Prompt.Id)
+				}
+			}
 			data, err := urSearchJson(cards)
 			if err != nil {
 				return err

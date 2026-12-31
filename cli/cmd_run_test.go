@@ -156,6 +156,23 @@ func TestUrRunTakesAToolsId(t *testing.T) {
 	}
 }
 
+// The cards' JSON has the ids as the lines have them, with dashes (DESIGN-COMPUTE §31.5).
+func TestUrRunListsIdsWithDashes(t *testing.T) {
+	id, prompt := strings.Repeat("ab", 16), strings.Repeat("cd", 16)
+	stand := &testUrModelsStand{replies: map[string][]any{"runs.list": {[]any{
+		map[string]any{"id": id, "state": "waiting", "prompt": map[string]any{"id": prompt, "text": "allow?"}}, map[string]any{"id": id, "state": "finished"},
+	}}}}
+	cli, out, _ := testUrModelsCli(t, stand)
+	if code := cli.main(t.Context(), []string{"ur", "run", "ls", "--json"}); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, out.stderr)
+	}
+	cards := []*sidecar.DaemonRunCard{}
+	if err := json.Unmarshal([]byte(out.stdout.String()), &cards); err != nil || len(cards) != 2 || cards[0].Id != sidecar.ToolIdTextOf(id) ||
+		cards[0].Prompt == nil || cards[0].Prompt.Id != sidecar.ToolIdTextOf(prompt) || cards[1].Id != cards[0].Id {
+		t.Fatalf("the cards read %s, %v", out.stdout, err)
+	}
+}
+
 // A run that waits for something nobody here can end says what (DESIGN-COMPUTE §34.5).
 func TestUrRunSummaryNamesItsWait(t *testing.T) {
 	card := &sidecar.DaemonRunCard{Id: "run-id", State: "sent", Device: "dana-laptop", Waits: "dana-laptop, which is away"}
