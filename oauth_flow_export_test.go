@@ -281,6 +281,14 @@ type ConnectDeviceForTest struct {
 	lifecycle *ConnectionLifecycleForTest
 }
 
+// Has gkm hold no ReaderKey of the device's, as before its upkeep's first upload.
+func (self *ConnectDeviceForTest) NoReaderKeyYet() {
+	key := self.device.newestKey()
+	self.device.world.stateLock.Lock()
+	defer self.device.world.stateLock.Unlock()
+	key.uploaded = false
+}
+
 // A device's repos that tell the world's watchers of each write that lands.
 type connectReposForTest struct {
 	*testConnectionRepos

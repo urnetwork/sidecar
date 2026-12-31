@@ -31,10 +31,13 @@
 // Seal writes a new value: sealed for this device and again for every other one of the member's that may hold it, each
 // to its newest ReaderKey (§25.6: "the device that writes a token seals it for every consented device of the member"),
 // while the entries of devices no longer consented, or with no ReaderKey a seal may go to, are dropped, so those devices
-// ask again. Open opens this device's entry and re-seals it to the device's newest ReaderKey where it was sealed to an
-// older one, which the caller then writes, held to the version it read. A device with no entry, a new one or one whose
-// key had lapsed, asks for one, and DeviceSealKeeper, on any device that holds the value, seals it one at its next sync
-// (oauth_seal_ask.go). A page Worker always asks, so the keeper judges whether the record's values may go to a page.
+// ask again. Where gkm has no key of this device itself, as in the first seconds of a network's first device or after a
+// week away, Seal has its upkeep send one at once and waits for it, OwnKeyWait at most: what a person signed in for is
+// not thrown away for a key that is on its way. Open opens this device's entry and re-seals it to the device's newest
+// ReaderKey where it was sealed to an older one, which the caller then writes, held to the version it read. A device with
+// no entry, a new one or one whose key had lapsed, asks for one, and DeviceSealKeeper, on any device that holds the value,
+// seals it one at its next sync (oauth_seal_ask.go). A page Worker always asks, so the keeper judges whether the record's
+// values may go to a page.
 // A device keeps the private half of every ReaderKey one of its entries is sealed to (§25.6): its keeper records
 // them at each sync, and its gkm upkeep keeps those keys past ReaderKeyKeepAfterNotAfter until no entry names them
 // (GkmUpkeepArgs.Held), so an entry a device has not yet re-sealed never stops opening for it. No device drops
@@ -84,8 +87,9 @@ var (
 	// This sidecar takes no entry in the repo: it is no consented device of the repo's owner, a tagged sidecar or a
 	// Team's audit reader among them, or the repo is no owner-bound secret repo that stands.
 	ErrDeviceSealRefused = errors.New("not a consented device of the secret repo's owner")
-	// This device holds no ReaderKey a seal may go to yet: none uploaded, or none valid at its clock.
-	ErrDeviceSealNoReaderKey = errors.New("this device holds no ReaderKey a seal may go to")
+	// This device holds no ReaderKey a seal may go to yet: none uploaded, or none valid at its clock. A person reads it
+	// where their sign-in or secret could not be kept.
+	ErrDeviceSealNoReaderKey = errors.New("the key that this device's secrets are sealed to has not reached the network's key service yet: try again in a minute")
 	// A sealed secret, an entry or a value that does not hold to the format or its settings' bounds.
 	errDeviceSealFormat = errors.New("a sealed secret refused")
 )
@@ -125,6 +129,9 @@ type DeviceSealSettings struct {
 	// of it finishes its creation (finishRepo): 10 seconds, past the few that a creation under way takes. Until
 	// then each read of it fails, and with it a list of the member's connections. Non-positive finishes at the first.
 	RepoFinishWait time.Duration
+	// How long a seal waits for gkm to take a ReaderKey of this device's where it has none: 10 seconds, past one upload
+	// whose token the exchange refuses three times while it loads the network's state. Non-positive waits for none.
+	OwnKeyWait time.Duration
 }
 
 // The seal's defaults, the only place one is set.
@@ -140,6 +147,7 @@ func DefaultDeviceSealSettings() *DeviceSealSettings {
 		PurposeMaxByteCount: 1024,
 		WriteRetryCount:     3,
 		RepoFinishWait:      10 * time.Second,
+		OwnKeyWait:          10 * time.Second,
 	}
 }
 
@@ -419,6 +427,17 @@ type deviceSealHost interface {
 	holdReaderKeys(keySha256s [][]byte) error
 }
 
+// A host whose gkm upkeep sends this device's ReaderKey when a seal needs it. One without it, a test's or a phone's store
+// with no network, has the keys it has.
+type deviceSealKeyHost interface {
+	// Has the upkeep send the ReaderKey now, whatever its last try's backoff says.
+	askReaderKey()
+	// A channel that closes once gkm took one, its record written.
+	readerKeyTaken() <-chan struct{}
+}
+
+var _ deviceSealKeyHost = (*deviceSealSidecarHost)(nil)
+
 // What builds a DeviceSealer.
 type deviceSealerArgs struct {
 	Host     deviceSealHost
@@ -506,6 +525,41 @@ func (self *DeviceSealer) ownKeys(now time.Time) ([]*deviceSealOwnKey, *deviceSe
 		}
 	}
 	return keys, newest, nil
+}
+
+// The newest of this device's ReaderKeys that a seal may go to, waited for where gkm has none of them yet: OwnKeyWait at
+// most, by the upkeep's own word that gkm took one, and ErrDeviceSealNoReaderKey after it. What asks a person to sign in
+// waits here first, since a login this device cannot keep would be granted and thrown away.
+func (self *DeviceSealer) awaitOwnKey(ctx context.Context) (*deviceSealOwnKey, error) {
+	keyHost, waits := self.host.(deviceSealKeyHost)
+	waits = waits && 0 < self.settings.OwnKeyWait
+	var waitEnd <-chan time.Time
+	for {
+		var taken <-chan struct{}
+		if waits {
+			// before the look, so a key that is taken after it ends the wait
+			taken = keyHost.readerKeyTaken()
+		}
+		_, ownKey, err := self.ownKeys(self.clock.Now())
+		if err != nil || ownKey != nil {
+			return ownKey, err
+		}
+		if !waits {
+			return nil, ErrDeviceSealNoReaderKey
+		}
+		if waitEnd == nil {
+			waitEnd = self.clock.After(self.settings.OwnKeyWait)
+			keyHost.askReaderKey()
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-waitEnd:
+			// one last look, where the key came as the wait ended
+			waits = false
+		case <-taken:
+		}
+	}
 }
 
 // Whether this device keeps the private half of the ReaderKey whose SHA-256 is keyHex.
@@ -618,7 +672,8 @@ func (self *DeviceSealer) openEntry(repoId Id, purpose string, entry *DeviceSeal
 // the ReaderKey gkm serves for it, checked. One with no such key loses its entry, if it held one, and asks. The first
 // seal of a value does not wait for gkm: where it does not answer, the other devices ask. The secret's Purpose and
 // Platform must be set, and this device's platform served, since only a device that uses a value writes it anew:
-// ErrDeviceSealPlatform otherwise. On an error the secret is unchanged.
+// ErrDeviceSealPlatform otherwise. A key of its own that gkm has not taken yet is waited for (awaitOwnKey). On an error
+// the secret is unchanged.
 func (self *DeviceSealedSecret) Seal(ctx context.Context, sealer *DeviceSealer, repoId Id, value []byte) error {
 	if len(value) == 0 || sealer.settings.ValueMaxByteCount < len(value) {
 		return fmt.Errorf("%w: a value of %d bytes", errDeviceSealFormat, len(value))
@@ -633,14 +688,11 @@ func (self *DeviceSealedSecret) Seal(ctx context.Context, sealer *DeviceSealer, 
 	if !sealer.serves(self, me.Platform) {
 		return ErrDeviceSealPlatform
 	}
-	now := sealer.clock.Now()
-	_, ownKey, err := sealer.ownKeys(now)
+	ownKey, err := sealer.awaitOwnKey(ctx)
 	if err != nil {
 		return err
 	}
-	if ownKey == nil {
-		return ErrDeviceSealNoReaderKey
-	}
+	now := sealer.clock.Now()
 	holders := slices.DeleteFunc(self.Holders(), func(holder Id) bool { return holder == me.SidecarId })
 	devices, err := sealer.host.devices(ownerId)
 	if err != nil {
@@ -952,6 +1004,17 @@ func (self *deviceSealSidecarHost) ownPrivateKey(keySha256 []byte) (hpke.Private
 		return nil, err
 	}
 	return deviceSealKeychainPrivateKey(secrets, self.settings(), keySha256)
+}
+
+// See deviceSealKeyHost.
+func (self *deviceSealSidecarHost) askReaderKey() {
+	self.sidecar.readerKeyAsked.add()
+}
+
+// See deviceSealKeyHost.
+func (self *deviceSealSidecarHost) readerKeyTaken() <-chan struct{} {
+	_, changed := self.sidecar.readerKeyTaken.get()
+	return changed
 }
 
 // Each ReaderKey record gkm's upkeep keeps in secrets, its namespace of the network's keychain, read as upkeep reads

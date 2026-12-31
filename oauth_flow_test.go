@@ -297,6 +297,22 @@ func (self *testConnect) connectGoogle(device *sidecar.ConnectDeviceForTest, lab
 // The canary a test's ID tokens and descriptions may carry, which no record, event or error may hold.
 const testConnectCanary = "canary-0f4a6c-never-shown"
 
+// A device whose own key gkm has not taken could not keep the token, so the person is not sent to sign in for one: the
+// connect is refused before the provider's page, and before the provider hears of it.
+func TestConnectAsksForNoSignInThatThisDeviceCannotKeep(t *testing.T) {
+	connect := newTestConnect(t, nil)
+	desktop := connect.world.Device(nil)
+	desktop.NoReaderKeyYet()
+	connect.world.SetEgress(nil)
+	flow, err := desktop.Connector.Begin(testConnectContext(t), &sidecar.ConnectArgs{Origin: sidecar.SidecarActConfirmed, ServiceId: "google", Features: []string{"calendar"}})
+	if flow != nil {
+		flow.Close()
+	}
+	if !errors.Is(err, sidecar.ErrDeviceSealNoReaderKey) {
+		t.Fatalf("a connect on a device with no key at gkm: %v", err)
+	}
+}
+
 // Google lets a person leave some scopes off: the connection is saved, the feature that misses one stays off, and the
 // result says which.
 func TestConnectGranularConsentLeavesFeatureOff(t *testing.T) {

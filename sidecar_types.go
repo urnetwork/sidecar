@@ -44,10 +44,14 @@ type Sidecar struct {
 	// (record_run_beside.go). The daemon alone writes it.
 	hostedBeside atomic.Pointer[[]*Sidecar]
 	// Repos of the network's came to the hosted store, which the key upkeep waits on.
-	hostedReposCame storageReposCame
-	host            SidecarHost
-	settings        *SidecarSettings
-	log             Logger
+	hostedReposCame sidecarCountSignal
+	// A value is to be sealed to this device and gkm has no key of its yet, which the key upkeep waits on; and gkm took
+	// one, which the seal waits on (DeviceSealer.awaitOwnKey).
+	readerKeyAsked sidecarCountSignal
+	readerKeyTaken sidecarCountSignal
+	host           SidecarHost
+	settings       *SidecarSettings
+	log            Logger
 	// The sidecar's client of api, on every leg, holding its jwt and DPoP signer (api_client.go).
 	// Set once at construction.
 	sidecarApi *SidecarApi

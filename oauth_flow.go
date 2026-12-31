@@ -13,8 +13,9 @@
 //	           connect key naming the service, or letting its members add their own; connect:<service> acknowledged at
 //	           its current version, never under a grace, the connect sheet or ur connect showing its text and taking
 //	           the acknowledgment first where it is not (ConnectDisclosureCheck, CTRUST's check beneath); a new
-//	           connection's label free and the member under ConnectionMaxCount; then, and only then, the network: the
-//	           issuer's discovery through the egress session the exchange will use
+//	           connection's label free and the member under ConnectionMaxCount; a key of this device's at gkm, waited for
+//	           where it is on its way (DeviceSealer.awaitOwnKey), since the token is sealed to it; then, and only then,
+//	           the network: the issuer's discovery through the egress session the exchange will use
 //	request    in memory: a PKCE verifier of PkceVerifierByteCount random bytes and its S256 challenge (RFC 7636), a
 //	           state and a nonce of FlowStateByteCount and FlowNonceByteCount, single use, kept at most FlowLifetime;
 //	           the scopes the person's features need and the identity's, nothing else (ServiceDefinition.Scopes);
@@ -556,6 +557,12 @@ func (self *Connector) Begin(ctx context.Context, args *ConnectArgs) (*ConnectFl
 	flow.client = connectionClientFor(flow.definition, me.Platform)
 	if flow.client == nil || me.Platform == DeviceSealPlatformPage && !connectionStartsOn(flow.definition, me.Platform) {
 		return nil, fmt.Errorf("%w: the definition has no client for this device's platform", ErrConnectionService)
+	}
+	if flow.client.Redirect.Kind != ServiceRedirectAndroidAuthorization {
+		// before the person signs in: a token this device cannot seal would be granted and thrown away
+		if _, err := store.sealer.awaitOwnKey(ctx); err != nil {
+			return nil, err
+		}
 	}
 	// the disclosure, the last check before anything leaves the device
 	if err := self.disclosures.BeforeConnect(ctx, flow.definition); err != nil {

@@ -476,7 +476,7 @@ func TestGkmUpkeepGoesToTheHostedStoreWithTheFirstRepo(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		fixture := newGkmUpkeepFixture(t)
 		api := &gkmTestTwoStoresApi{gkmTestUpkeepApi: fixture.api, hosted: &gkmTestUpkeepApi{}}
-		came := &storageReposCame{}
+		came := &sidecarCountSignal{}
 		fixture.upkeep.args.Api, fixture.upkeep.args.reposCame = api, came.get
 		go fixture.upkeep.run()
 		defer fixture.upkeep.Close()
