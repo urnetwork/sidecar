@@ -19,8 +19,6 @@ import (
 	"encoding/json"
 	"errors"
 	"unicode/utf8"
-
-	"github.com/urnetwork/sidecar/protocol"
 )
 
 var (
@@ -78,7 +76,7 @@ func (self *harnessAgent) placeWrite(ctx context.Context, run *HarnessRun, toolC
 		return nil, errHarnessNetworkPath
 	}
 	places := harnessPlacesOf(ctx, network, self.harness.clock.Now())
-	place, err := harnessPlaceFile(places, network, path)
+	place, err := harnessPlaceFile(ctx, places, network, path)
 	if edit == nil && errors.Is(err, ErrRepoNameUnknown) {
 		err = refusalSaying(ErrRepoNameUnknown, err.Error()+". Only your person makes a new one: ask them for it")
 	}
@@ -127,7 +125,7 @@ func (self *harnessAgent) placeWrite(ctx context.Context, run *HarnessRun, toolC
 	call.guidance = nil
 	defer self.harness.parked.release(call)
 	looked, err := harnessRunToolCall(ctx, call, readSpec, &lookup, named, nil)
-	if _, refusal := harnessPlaceFile(places, network, path); refusal != nil {
+	if _, refusal := harnessPlaceFile(ctx, places, network, path); refusal != nil {
 		// what kind of repository it is may be known only once the lookup opened it
 		return nil, harnessDesignCheckedError(network, refusal)
 	}
@@ -157,7 +155,7 @@ func (self *harnessAgent) placeWrite(ctx context.Context, run *HarnessRun, toolC
 }
 
 // The file of the main version that path names, refused for a Git repository's.
-func harnessPlaceFile(places *EvsPlaces, network harnessDesignNetwork, path string) (*EvsPlace, error) {
+func harnessPlaceFile(ctx context.Context, places *EvsPlaces, network harnessDesignNetwork, path string) (*EvsPlace, error) {
 	place, err := places.Place("", path)
 	switch {
 	case err != nil:
@@ -171,8 +169,14 @@ func harnessPlaceFile(places *EvsPlaces, network harnessDesignNetwork, path stri
 	case EvsPlaceIsFolder("", path):
 		return nil, ErrEvsPlaceFolder
 	}
-	kind, readable := places.kinds()[place.RepoId]
-	if readable && EvsRepoKindHasRemote(kind) && network.EvsRepoRemotes(map[Id]protocol.RepoKind{place.RepoId: kind})[place.RepoId].RefMode == scriptRefModeGit {
+	if _, readable := places.kinds()[place.RepoId]; !readable {
+		return place, nil
+	}
+	mode, err := harnessKnownRepoMode(ctx, network, place.RepoId)
+	if err != nil {
+		return nil, err
+	}
+	if mode == scriptRefModeGit {
 		repo := places.Repo(place.RepoId)
 		return nil, refusalSaying(errHarnessPlaceClone, places.Path(place.RepoId, place.Path)+" is in a Git repository, whose files are changed in a clone: git clone "+
 			repo+", then edit "+place.Path+" in its folder, git commit and git push")

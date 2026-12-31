@@ -54,15 +54,21 @@ func (self *Sidecar) EvsRepoRemotes(client *EvsClient, kinds map[Id]protocol.Rep
 		if network != "" {
 			remote.Url = (&GitRemoteUrl{Network: network, RepoId: repoId}).String()
 		}
-		switch modes[repoId] {
-		case protocol.EvsRefMode_EVS_REF_GIT:
-			remote.RefMode = "git"
-		case protocol.EvsRefMode_EVS_REF_FILE:
-			remote.RefMode = "file"
-		}
+		remote.RefMode = evsRefModeName(modes[repoId])
 		remotes[repoId] = remote
 	}
 	return remotes
+}
+
+// The name of a mode in EvsRepoRemote, "" for none.
+func evsRefModeName(mode protocol.EvsRefMode) string {
+	switch mode {
+	case protocol.EvsRefMode_EVS_REF_GIT:
+		return "git"
+	case protocol.EvsRefMode_EVS_REF_FILE:
+		return "file"
+	}
+	return ""
 }
 
 // The address of a repo by its network's canonical id, empty before enrollment. A device that knows a label or an alias

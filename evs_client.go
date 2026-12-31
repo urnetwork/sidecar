@@ -262,6 +262,8 @@ type EvsClient struct {
 	// (evs_epoch_read.go), under their own lock
 	refEpochs map[evsRefKey]*evsRefEpoch
 	epochs    *evsClientEpochs
+	// each repo's main, once its name was resolved (evs_signed_mode.go)
+	mainRefIds map[Id]Id
 	// each repo's newest push time that a read verified (evs_push_time.go)
 	repoIdPushTimes map[Id]time.Time
 	// how far each index settings path was walked, an *indexSettingsWalks on the legs with an index

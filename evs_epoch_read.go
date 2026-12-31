@@ -177,45 +177,19 @@ func (self *EvsClient) noteVerifiedHead(repoId Id, refId Id, head *protocol.EvsH
 	self.noteRefEpoch(repoId, refId, head, false, nil)
 }
 
-// Captures a mode only from a signed shared-ref statement that reached the pinned head. Path reads can also prove
-// the ref is main when a key they already opened can derive K_ref.
-func (self *EvsClient) noteVerifiedReadHead(head *EvsVerifiedHead, keys *evsReadKeys) {
+// Captures a mode only from a signed shared-ref statement that reached the pinned head, of this read or, kept with the pin,
+// of another one (evs_signed_mode.go).
+func (self *EvsClient) noteVerifiedReadHead(head *EvsVerifiedHead) {
 	if follow := self.dropFollower(); follow != nil {
 		follow.read()
 	}
 	var mode *evsHeldRefMode
-	statement, ok := head.StatementAt(head.Version)
-	if head.pinned && !head.Gap && ok && statement != nil && statement.Statement != nil && statement.Chain == head.Chain {
-		push := statement.Statement.Push
-		if protocol.EvsRefKind(push.GetRefKind()) == protocol.EvsRefKind_EVS_REF_SHARED &&
-			push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_DELETE) == 0 {
-			switch signedMode := protocol.EvsRefMode(push.GetRefMode()); signedMode {
-			case protocol.EvsRefMode_EVS_REF_GIT, protocol.EvsRefMode_EVS_REF_FILE:
-				mode = &evsHeldRefMode{chain: head.Chain, mode: signedMode}
-			}
+	if head.pinned {
+		if mode = head.signedMode(); mode == nil {
+			mode = self.pinnedMode(head.RepoId, head.RefId, head.Version, head.Chain)
 		}
 	}
-	main := false
-	if keys != nil && len(keys.generations) != 0 {
-		held := self.refEpochState(head.RepoId, head.RefId)
-		if held == nil || !held.main {
-			for _, key := range keys.generations {
-				if key.RepoId() != head.RepoId || !key.HoldsFirst() {
-					continue
-				}
-				refKey, err := NewEvsRefKey(key)
-				if err != nil {
-					continue
-				}
-				mainId, err := EvsRefId(refKey, EvsMainRefName)
-				if err == nil {
-					main = mainId == head.RefId
-					break
-				}
-			}
-		}
-	}
-	self.noteRefEpoch(head.RepoId, head.RefId, head.Head, main, mode)
+	self.noteRefEpoch(head.RepoId, head.RefId, head.Head, head.isMain, mode)
 }
 
 // Updates the epoch and keeps any signed mode that still describes this same head.
@@ -293,12 +267,26 @@ func (self *EvsClient) HeldMainRefModes(repoIds []Id) map[Id]protocol.EvsRefMode
 			}
 		}
 	}()
-	observations := map[Id]evsHeldMainRefState{}
+	// what nothing has read since the start its pin tells
+	unread := []Id{}
 	for repoId, held := range candidates {
 		if held == nil {
-			continue
+			unread = append(unread, repoId)
 		}
-		key := evsRefKey{repoId: repoId, refId: held.refId}
+	}
+	mainRefIds := map[Id]Id{}
+	if len(unread) != 0 {
+		mainRefIds = self.pins.mainRefIds(unread)
+	}
+	for repoId, held := range candidates {
+		if held != nil {
+			mainRefIds[repoId] = held.refId
+		}
+	}
+	observations := map[Id]evsHeldMainRefState{}
+	for repoId, refId := range mainRefIds {
+		held := candidates[repoId]
+		key := evsRefKey{repoId: repoId, refId: refId}
 		snapshot := self.heldMainRefState(key, held)
 		if snapshot.pin == nil {
 			continue
@@ -328,9 +316,9 @@ func (self *EvsClient) HeldMainRefModes(repoIds []Id) map[Id]protocol.EvsRefMode
 			continue
 		}
 		held := candidates[repoId]
-		key := evsRefKey{repoId: repoId, refId: held.refId}
+		key := evsRefKey{repoId: repoId, refId: mainRefIds[repoId]}
 		if self.heldMainRefState(key, held) == snapshot {
-			modes[repoId] = held.signedMode.mode
+			modes[repoId] = snapshot.mode
 		}
 	}
 	return modes
@@ -342,10 +330,12 @@ type evsHeldMainRefState struct {
 	pin           *EvsPin
 	ownFloor      uint64
 	hintedVersion uint64
+	mode          protocol.EvsRefMode
 }
 
 // A nonwaiting snapshot of one ref. The pin writer excludes the interval between a durable pin change and the
-// in-memory swap. This reads only in-memory values and returns no evidence if any of the locks is busy.
+// in-memory swap. This reads only in-memory values and returns no evidence if any of the locks is busy. held is nil where the
+// pin alone tells the mode.
 func (self *EvsClient) heldMainRefState(key evsRefKey, held *evsRefEpoch) evsHeldMainRefState {
 	if !self.pins.writeLock.TryLock() {
 		return evsHeldMainRefState{}
@@ -360,7 +350,16 @@ func (self *EvsClient) heldMainRefState(key evsRefKey, held *evsRefEpoch) evsHel
 		return evsHeldMainRefState{}
 	}
 	pin := repo.refIdPins[key.refId]
-	if pin == nil || pin.appended != nil || pin.Version != held.version || pin.Chain != held.signedMode.chain {
+	if pin == nil || pin.appended != nil {
+		return evsHeldMainRefState{}
+	}
+	mode := pin.RefMode
+	if held != nil {
+		if pin.Version != held.version || pin.Chain != held.signedMode.chain {
+			return evsHeldMainRefState{}
+		}
+		mode = held.signedMode.mode
+	} else if !pin.IsMain || mode == protocol.EvsRefMode_EVS_REF_MODE_UNSPECIFIED {
 		return evsHeldMainRefState{}
 	}
 	if !self.epochs.stateLock.TryLock() {
@@ -368,15 +367,15 @@ func (self *EvsClient) heldMainRefState(key evsRefKey, held *evsRefEpoch) evsHel
 	}
 	defer self.epochs.stateLock.Unlock()
 	floor := self.epochs.ownFloorWithLock(key)
-	if held.version < floor || !self.stateLock.TryLock() {
+	if pin.Version < floor || !self.stateLock.TryLock() {
 		return evsHeldMainRefState{}
 	}
 	defer self.stateLock.Unlock()
 	hint := self.hintedVersions[key]
-	if self.refEpochs[key] != held || held.version < hint {
+	if held != nil && self.refEpochs[key] != held || pin.Version < hint {
 		return evsHeldMainRefState{}
 	}
-	return evsHeldMainRefState{pin: pin, ownFloor: floor, hintedVersion: hint}
+	return evsHeldMainRefState{pin: pin, ownFloor: floor, hintedVersion: hint, mode: mode}
 }
 
 // Drops what memory holds of a ref's head above headVersion: its epoch state, its hinted version, the listings cached
@@ -476,7 +475,7 @@ func (self *EvsRepo) readHeadAloneFromPin(ctx context.Context, refId Id, fresh b
 	if err := self.client.verifier.Pin(head); err != nil {
 		return nil, err
 	}
-	self.client.noteVerifiedReadHead(head, nil)
+	self.client.noteVerifiedReadHead(head)
 	return head, nil
 }
 
@@ -1324,10 +1323,11 @@ func (self *EvsRepo) readPathsOnce(ctx context.Context, refId Id, paths []*evsRe
 		if held := self.client.refEpochState(self.repoId, refId); held != nil && round.head.Version < held.version {
 			continue
 		}
+		round.head.isMain = self.client.isMainHead(round.head, keys)
 		if err := self.client.verifier.Pin(round.head); err != nil {
 			return nil, err
 		}
-		self.client.noteVerifiedReadHead(round.head, keys)
+		self.client.noteVerifiedReadHead(round.head)
 	}
 }
 
@@ -1614,6 +1614,7 @@ func (self *EvsRepo) finishRead(ctx context.Context, refId Id, keys *evsReadKeys
 		}
 		verifiedPaths = append(verifiedPaths, verified)
 	}
+	head.isMain = self.client.isMainHead(head, keys)
 	if err := self.client.verifier.Pin(head); err != nil {
 		round.objects.close()
 		return nil, err
@@ -1629,7 +1630,7 @@ func (self *EvsRepo) finishRead(ctx context.Context, refId Id, keys *evsReadKeys
 			}
 		}
 	}
-	self.client.noteVerifiedReadHead(head, keys)
+	self.client.noteVerifiedReadHead(head)
 	if err := self.client.pins.DropReadRecords(self.repoId, dropped); err != nil {
 		round.objects.close()
 		return nil, err

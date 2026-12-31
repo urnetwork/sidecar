@@ -77,8 +77,26 @@ func (self *scriptFiles) openCopy(ctx context.Context, repoId Id) (*os.Root, err
 
 // Whether git writes the repo, so a script's changes go to a working copy.
 func (self *scriptFiles) isGit(repoId Id) bool {
-	remote := self.network.EvsRepoRemotes(scriptKinds(self.network, repoId))[repoId]
-	return remote.RefMode == scriptRefModeGit
+	return self.isGitOf(repoId, self.network.EvsRepoRemotes(scriptKinds(self.network, repoId))[repoId].RefMode)
+}
+
+// Whether git writes a repo of that mode. "" is one whose mode isn't known now, and not one of files: a clone that stands says
+// it then, and what is changed in it is read from there.
+func (self *scriptFiles) isGitOf(repoId Id, mode string) bool {
+	return mode == scriptRefModeGit || mode == "" && self.hasClone(repoId)
+}
+
+// Whether a repo's folder is a clone, which only one that git writes has, and not the export of a history.
+func (self *scriptFiles) hasClone(repoId Id) bool {
+	if self.copies == "" {
+		return false
+	}
+	git := filepath.Join(self.copies, repoId.String(), scriptGitName)
+	if _, err := os.Lstat(filepath.Join(git, "HEAD")); err != nil {
+		return false
+	}
+	_, err := os.Lstat(filepath.Join(git, scriptHistoryName))
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 // Whether a path is .git or below it.
@@ -89,10 +107,23 @@ func scriptIsGitPath(name string) bool {
 // The copy a place is read from: a git repo's for all of its files, and any repo's for what is in .git. nil where evs
 // itself is read.
 func (self *scriptFiles) copyFor(ctx context.Context, place *ScriptPlace) (*os.Root, error) {
-	if place.Ref != "" || !scriptIsGitPath(place.Path) && !self.isGit(place.RepoId) {
+	switch {
+	case place.Ref != "":
+		return nil, nil
+	case scriptIsGitPath(place.Path):
+		return self.openCopy(ctx, place.RepoId)
+	case self.isGit(place.RepoId):
+		return self.openClone(ctx, place.RepoId)
+	}
+	return nil, nil
+}
+
+// openCopy of a clone alone: an export can stand there still, from when the repo's mode wasn't known.
+func (self *scriptFiles) openClone(ctx context.Context, repoId Id) (*os.Root, error) {
+	if !self.hasClone(repoId) {
 		return nil, nil
 	}
-	return self.openCopy(ctx, place.RepoId)
+	return self.openCopy(ctx, repoId)
 }
 
 // The made up files of .git before there is a copy, nil for another name.

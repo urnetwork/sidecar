@@ -80,9 +80,17 @@ func TestAScriptNeverRemovesWhatIsOnlyInItsCopy(t *testing.T) {
 		mode string
 		// Whether an export was made there first, as one of the version before.
 		isExport bool
-		change   func(t *testing.T, directory string)
+		// Whether git goes on in the folder as it is, and nothing is refused.
+		isClone bool
+		change  func(t *testing.T, directory string)
 	}{
-		{name: "a clone, its mode unknown", change: clone},
+		{name: "a clone, its mode unknown", isClone: true, change: clone},
+		{name: "a clone of a Git repository", mode: scriptRefModeGit, isClone: true, change: clone},
+		{name: "half a clone of a Git repository", mode: scriptRefModeGit, change: func(t *testing.T, directory string) {
+			if err := os.MkdirAll(filepath.Join(directory, ".git", "objects"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}},
 		{name: "a clone of what is one of files now", mode: scriptRefModeFile, change: clone},
 		{name: "half a clone", change: func(t *testing.T, directory string) {
 			if err := os.MkdirAll(filepath.Join(directory, ".git", "objects"), 0o700); err != nil {
@@ -139,7 +147,10 @@ func TestAScriptNeverRemovesWhatIsOnlyInItsCopy(t *testing.T) {
 		one.change(t, directory)
 		before := testFolderBytes(t, files.copies)
 		way, err := files.copy(t.Context(), params)
-		if err != nil || way.Refusal == nil || way.Refusal.Kind != ScriptDenied || !strings.Contains(way.Refusal.Text, directory) {
+		if one.isClone && (err != nil || *way != ScriptCopyReply{Directory: directory}) {
+			t.Errorf("%s: %+v, %v", one.name, way, err)
+		}
+		if !one.isClone && (err != nil || way.Refusal == nil || way.Refusal.Kind != ScriptDenied || !strings.Contains(way.Refusal.Text, directory)) {
 			t.Errorf("%s: %+v, %v", one.name, way, err)
 		}
 		after := testFolderBytes(t, files.copies)
@@ -198,5 +209,30 @@ func TestAnExportAloneIsMadeAgain(t *testing.T) {
 				t.Errorf("version %d, old mark %t, standing still: %+v, %v", version, isOld, again, err)
 			}
 		}
+	}
+}
+
+// While its mode wasn't known a Git repository was given an export of its history, and git worked on in that as in a clone,
+// where nothing can be pushed from. Once the mode is known the export gives way to a clone.
+func TestAnExportGivesWayToAClone(t *testing.T) {
+	world := newTestContentWorld(t)
+	files := newTestScriptFiles(world.repoId, world.reader(t, world.signer.sidecarId).client.Repo(world.repoId))
+	files.copies = t.TempDir()
+	params := &ScriptCopyParams{RepoId: world.repoId}
+	made, err := files.copy(t.Context(), params)
+	if err != nil || !made.History {
+		t.Fatalf("an export: %+v, %v", made, err)
+	}
+	testOwnGit(t, made.Directory, "reset", "--hard")
+	files.network = &scriptGitNetwork{harnessDesignNetwork: files.network, gitId: world.repoId}
+	change := &ScriptSaveParams{RepoId: world.repoId, Changes: []*ScriptChange{{Path: "new.txt", Content: []byte("mine\n")}}}
+	if saved, err := files.save(t.Context(), change); err != nil || saved.Refusal == nil || saved.Refusal.Kind != ScriptUncopied {
+		t.Errorf("a change while the export stands: %+v, %v", saved, err)
+	}
+	if way, err := files.copy(t.Context(), params); err != nil || way.Refusal != nil || !way.Clone || way.History {
+		t.Errorf("the way for a clone: %+v, %v", way, err)
+	}
+	if left, err := os.ReadDir(files.copies); err != nil || len(left) != 0 {
+		t.Errorf("the export's place holds %v, %v", left, err)
 	}
 }

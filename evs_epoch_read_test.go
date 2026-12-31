@@ -70,7 +70,7 @@ func TestEvsHeldMainRefModesFromSignedReads(t *testing.T) {
 	}
 }
 
-// A signed branch is no evidence of main. A pin loaded without the signed mode gives no mode after a restart.
+// A signed branch is no evidence of main. What memory lost its pin still tells.
 func TestEvsHeldMainRefModesNeedsTheSignedMain(t *testing.T) {
 	world := newEvsTestWorld(t)
 	branch := world.otherRef([]byte("other"))
@@ -98,10 +98,15 @@ func TestEvsHeldMainRefModesNeedsTheSignedMain(t *testing.T) {
 	}
 	// Keep the durable pin and lose only the ref's in-memory evidence.
 	reader.client.forgetRefHead(world.repoId, world.refId, 1)
+	if modes := reader.client.HeldMainRefModes(repoIds); modes[world.repoId] != protocol.EvsRefMode_EVS_REF_FILE {
+		t.Fatalf("main mode by its pin: %v", modes)
+	}
 	if _, _, err := evsTestRead(t, reader, world, "example.txt"); err != nil {
 		t.Fatal(err)
 	}
-	assertMissing()
+	if modes := reader.client.HeldMainRefModes(repoIds); modes[world.repoId] != protocol.EvsRefMode_EVS_REF_FILE {
+		t.Fatalf("main mode after a read of the pinned head: %v", modes)
+	}
 }
 
 // An observation can only be used while its pin, freshness and authenticated read access still stand.

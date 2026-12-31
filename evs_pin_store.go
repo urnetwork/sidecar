@@ -103,6 +103,8 @@ import (
 	"sync/atomic"
 	"time"
 	"weak"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The directories of the pins and the read records.
@@ -132,6 +134,10 @@ type EvsPin struct {
 	VerifiedSince time.Time
 	// The newest verified EvsReseed that lowered it, nil when none did.
 	Loss *EvsPinLoss
+	// The mode that the statement at it signs, unspecified where none told it, and whether the ref is its repository's main,
+	// false where no read has told (evs_signed_mode.go).
+	RefMode protocol.EvsRefMode
+	IsMain  bool
 	// In the store's memory alone: the append it waits for, nil once it is durable, and the newest durable pin before
 	// it, nil for none.
 	appended *SidecarStoreCommit
@@ -218,6 +224,8 @@ type evsPinRecord struct {
 	LossFrom      uint64 `json:"loss_from,omitempty"`
 	LossTo        uint64 `json:"loss_to,omitempty"`
 	LossAtMs      int64  `json:"loss_at_ms,omitempty"`
+	RefMode       int32  `json:"ref_mode,omitempty"`
+	IsMain        bool   `json:"is_main,omitempty"`
 }
 
 // A read record's stored form. A field added later is optional, so a record stored before it opens with its zero.
@@ -263,6 +271,8 @@ type evsReadRemoval struct {
 // append, so a pointer names what it was.
 type evsRepoState struct {
 	refIdPins map[Id]*EvsPin
+	// the ref whose pin says that it is main, zero for none
+	mainRefId Id
 	// path key (ref id, path) to record
 	reads map[evsReadKey]*EvsReadRecord
 	// the two files, under writeLock
@@ -563,6 +573,9 @@ func (self *evsRepoState) readPins(repoId Id, content []byte, isChange bool) err
 			return err
 		}
 		self.refIdPins[pin.RefId] = pin
+		if pin.IsMain {
+			self.mainRefId = pin.RefId
+		}
 	}
 	return nil
 }
@@ -698,7 +711,7 @@ func (self *EvsPin) says(other *EvsPin) bool {
 	sameLoss := self.Loss == other.Loss || self.Loss != nil && other.Loss != nil && self.Loss.FromVersion == other.Loss.FromVersion &&
 		self.Loss.ToVersion == other.Loss.ToVersion && self.Loss.At.Equal(other.Loss.At) && slices.Equal(self.Loss.IncidentId, other.Loss.IncidentId)
 	return sameLoss && self.Version == other.Version && self.Chain == other.Chain && self.GroupId == other.GroupId &&
-		self.VerifiedSince.Equal(other.VerifiedSince)
+		self.VerifiedSince.Equal(other.VerifiedSince) && self.RefMode == other.RefMode && self.IsMain == other.IsMain
 }
 
 // The pin a stored record gives.
@@ -717,6 +730,8 @@ func (self *evsPinRecord) pin(repoId Id) (*EvsPin, error) {
 		Version:  self.Version,
 		Chain:    [sha256.Size]byte(chainBytes),
 		PinnedAt: time.UnixMilli(self.PinnedAtMs),
+		RefMode:  protocol.EvsRefMode(self.RefMode),
+		IsMain:   self.IsMain,
 	}
 	if self.GroupId != "" {
 		groupId, err := ParseId(self.GroupId)
@@ -745,6 +760,8 @@ func evsPinRecordOf(pin *EvsPin) *evsPinRecord {
 		Version:    pin.Version,
 		Chain:      hex.EncodeToString(pin.Chain[:]),
 		PinnedAtMs: pin.PinnedAt.UnixMilli(),
+		RefMode:    int32(pin.RefMode),
+		IsMain:     pin.IsMain,
 	}
 	if pin.GroupId != (Id{}) {
 		record.GroupId = pin.GroupId.String()
@@ -827,6 +844,25 @@ func (self *EvsPinStore) Pin(repoId Id, refId Id) (*EvsPin, bool, error) {
 		return []*SidecarStoreCommit{state.refIdPins[refId].appended}
 	})
 	return pin, pin != nil && err == nil, err
+}
+
+// The refs of these repos whose pins say that they are main.
+func (self *EvsPinStore) mainRefIds(repoIds []Id) map[Id]Id {
+	mainRefIds := map[Id]Id{}
+	if err := self.look(func() []*SidecarStoreCommit {
+		clear(mainRefIds)
+		appended := []*SidecarStoreCommit{}
+		for _, repoId := range repoIds {
+			if state := self.repoIdRepos[repoId]; state != nil && state.refIdPins[state.mainRefId] != nil {
+				mainRefIds[repoId] = state.mainRefId
+				appended = append(appended, state.refIdPins[state.mainRefId].appended)
+			}
+		}
+		return appended
+	}); err != nil {
+		return nil
+	}
+	return mainRefIds
 }
 
 // Every pin of one repo, by ref id; every repo's for the zero id.
@@ -1327,11 +1363,17 @@ func (self *evsPinChange) pin(repoId Id, refId Id) *EvsPin {
 	return pin
 }
 
-// Sets a pin, or only the time of one that says the same.
+// Sets a pin, or only the time of one that says the same. What is known of the ref stays, and the mode where the head does.
 func (self *evsPinChange) setPin(pin *EvsPin) {
-	if held := self.pin(pin.RepoId, pin.RefId); held != nil && held.says(pin) {
-		held.PinnedAt = pin.PinnedAt
-		return
+	if held := self.pin(pin.RepoId, pin.RefId); held != nil {
+		pin.IsMain = pin.IsMain || held.IsMain
+		if pin.RefMode == protocol.EvsRefMode_EVS_REF_MODE_UNSPECIFIED && pin.Version == held.Version && pin.Chain == held.Chain {
+			pin.RefMode = held.RefMode
+		}
+		if held.says(pin) {
+			held.PinnedAt = pin.PinnedAt
+			return
+		}
 	}
 	self.repo(pin.RepoId).pins[pin.RefId] = pin
 }
@@ -1516,6 +1558,9 @@ func (self *EvsPinStore) installWithLock(change *evsPinChange, commit *SidecarSt
 				}
 			}
 			state.refIdPins[refId] = pin
+			if pin.IsMain {
+				state.mainRefId = refId
+			}
 		}
 		for key, record := range repo.reads {
 			held := state.reads[key]

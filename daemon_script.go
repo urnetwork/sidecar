@@ -148,15 +148,23 @@ func (self *scriptFiles) copy(ctx context.Context, params *ScriptCopyParams) (*S
 		return nil, err
 	}
 	reply := &ScriptCopyReply{Directory: filepath.Join(self.copies, params.RepoId.String())}
-	if self.isGit(params.RepoId) {
-		copied, err := self.openCopy(ctx, params.RepoId)
-		if err != nil {
-			return nil, err
-		}
-		if reply.Clone = copied == nil; copied != nil {
-			copied.Close()
-		}
+	isGit, err := self.isGitAsked(ctx, params.RepoId)
+	if errors.Is(err, errHarnessModeUnknown) {
+		return &ScriptCopyReply{Refusal: &ScriptRefusal{Kind: ScriptDenied, Text: err.Error()}}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if isGit && self.hasClone(params.RepoId) {
 		return reply, nil
+	}
+	if isGit {
+		// an export from when the repository was taken for one of files gives way to the clone, and nothing else does
+		if !isScriptCopyEmpty(reply.Directory) && !isScriptExportAlone(ctx, reply.Directory) {
+			return &ScriptCopyReply{Refusal: &ScriptRefusal{Kind: ScriptDenied, Text: fmt.Sprintf(scriptCopyStaysText, reply.Directory)}}, nil
+		}
+		reply.Clone = true
+		return reply, removeScriptCopy(reply.Directory)
 	}
 	reply.History = true
 	exporter, ok := repo.(scriptExporter)
