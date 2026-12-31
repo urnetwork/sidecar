@@ -209,6 +209,18 @@ func TestTunDarwinWritesTheHelpersMessages(t *testing.T) {
 	}
 }
 
+// The root cause of a host whose default route could go into the tun and away with it: the route that a change means may be
+// gone, taken off by another program, and xnu then changes the default route instead. With the tun's scope it finds none but
+// the tun's.
+func TestTunDarwinAChangeStaysOnTheTun(t *testing.T) {
+	for _, to := range []string{"192.0.2.7/32", "100.72.0.0/16", "128.0.0.0/1"} {
+		message := urTunDarwinLeanMessage(4, netip.MustParsePrefix(to), netip.MustParseAddr("100.72.3.7"), 77, 0)
+		if message.Type != unix.RTM_CHANGE || message.Flags&unix.RTF_IFSCOPE == 0 || message.Index != 4 {
+			t.Errorf("%s: type %d, flags %#x, interface %d", to, message.Type, message.Flags, message.Index)
+		}
+	}
+}
+
 // Everybody's utun has the same, since a web page may see them. A second person's beside the first's has the next.
 func TestTunDarwinOwnAddressesTellNobodyApart(t *testing.T) {
 	for _, first := range []netip.Addr{urTunOwnIpv4, urTunOwnIpv6} {

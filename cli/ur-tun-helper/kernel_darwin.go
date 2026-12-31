@@ -221,10 +221,12 @@ func routeMessage(route route, on bool, id int) *routing.RouteMessage {
 }
 
 // The message that names address for a route that is on, and the interface that has it, since the kernel would search for
-// one by itself.
+// one by itself. Its scope is that interface. Without one the kernel takes the computer's default route where the route that
+// is meant is gone (route.c's rt_lookup_common), and would change that.
 func leanMessage(route route, address netip.Addr, id int) *routing.RouteMessage {
 	message := routeMessage(route, true, id)
 	message.Type = unix.RTM_CHANGE
+	message.Flags |= unix.RTF_IFSCOPE
 	message.Addrs[unix.RTAX_IFP] = &routing.LinkAddr{Index: route.Index}
 	message.Addrs = append(message.Addrs, routeAddr(address))
 	return message

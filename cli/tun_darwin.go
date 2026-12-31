@@ -490,9 +490,12 @@ func (self *urTunDarwinSockets) route(messageType int, index int, prefix netip.P
 	return self.write(urTunDarwinRouteMessage(messageType, index, prefix, os.Getpid(), int(self.sequence.Add(1))))
 }
 
-// The message that names address, an IPv4 one of the interface at index, for the route of prefix that is on.
+// The message that names address, an IPv4 one of the interface at index, for the route of prefix that is on. Its scope is
+// that interface. Without one the kernel takes the host's default route where the route that is meant is gone (route.c's
+// rt_lookup_common), and would change that.
 func urTunDarwinLeanMessage(index int, prefix netip.Prefix, address netip.Addr, id int, sequence int) *route.RouteMessage {
 	message := urTunDarwinRouteMessage(unix.RTM_CHANGE, index, prefix, id, sequence)
+	message.Flags |= unix.RTF_IFSCOPE
 	addrs := make([]route.Addr, unix.RTAX_IFA+1)
 	copy(addrs, message.Addrs)
 	addrs[unix.RTAX_IFP] = &route.LinkAddr{Index: index}
