@@ -1,0 +1,19 @@
+ur timezone: the time zone that your network's times are shown in
+
+Your devices, agents and scripts all show and read times in it. Without a name
+ur says which one it is. With one it asks you, and sets it for every device of
+the network. Only an Owner or Admin sets it, never an agent.
+
+Options:
+  <name>  a zone, by a large city in it, as America/New_York; a space will do
+      for the _
+
+Examples:
+  ur timezone
+      which one it is, and since when
+  ur timezone America/Chicago
+      sets it, after your yes
+
+See also:
+  ur devices
+  ur admin
