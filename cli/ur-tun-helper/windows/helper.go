@@ -10,7 +10,8 @@
 //	         over the same pipe, both ways (packets.go)
 //	end      when the connection ends, for whatever reason, all that was set comes off, and the adapter goes
 //	crash    Windows starts the service once more, and it takes off what outlived the crash (tunnel.go, left)
-//	log      starts, ends and why. Never an address, a range, a name or an interface (I-13)
+//	log      starts, ends and why, held so that no caller can fill the disk with it (log.go). Never an address, a range, a
+//	         name or an interface (I-13)
 //
 // It opens no network connection, starts no program, and reads nothing but the routing table and its own notes. This
 // file and tunnel.go run on any system, so their tests do; what asks Windows is in the files named for it.
@@ -21,6 +22,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/netip"
@@ -94,14 +96,21 @@ type listener interface {
 // The service of one person.
 type helper struct {
 	system system
+	// what it writes of its callers
+	log *tunhelper.Log
 
 	stateLock sync.Mutex
 	// which numbers have a tunnel
 	open [tunnelMaxCount]bool
 }
 
+func newHelper(system system) *helper {
+	return &helper{system: system, log: tunhelper.NewLog(func(line string) { logger.Print(line) })}
+}
+
 // Serves whoever calls, until ctx ends or nobody called and no call was left for a whole timeout.
 func (self *helper) run(ctx context.Context, listener listener, timeout time.Duration) error {
+	defer self.log.End()
 	self.clearLeft()
 	ctx, cancel := context.WithCancel(ctx)
 	serving := sync.WaitGroup{}
@@ -127,7 +136,7 @@ func (self *helper) run(ctx context.Context, listener listener, timeout time.Dur
 			defer servingCount.Add(-1)
 			defer context.AfterFunc(ctx, func() { conn.Close() })()
 			if err := self.serve(conn); err != nil && ctx.Err() == nil {
-				logger.Printf("a call ended: %v", err)
+				self.log.Print(fmt.Sprintf("a call ended: %v", err))
 			}
 		})
 	}
@@ -175,15 +184,16 @@ func (self *helper) serve(conn connection) error {
 		welcome.Errno = int(errno)
 		return errors.Join(err, answer(welcome))
 	}
-	passed := make(chan struct{})
+	lines, passed := self.log.Tunnel(), make(chan struct{})
 	defer func() {
 		// a write to a caller that no longer reads ends with the connection
 		conn.Close()
 		tunnel.close()
 		<-passed
-		logger.Print("a tunnel is closed")
+		lines.End()
+		self.log.Print("a tunnel is closed")
 	}()
-	logger.Print("a tunnel is open")
+	self.log.Print("a tunnel is open")
 	welcome.Device = tunnel.adapter.name()
 	err = answer(welcome)
 	go func() {
@@ -225,7 +235,7 @@ func (self *helper) serve(conn connection) error {
 		}
 		done := tunnel.set(wanted)
 		if why := done.Why(); why != "" {
-			logger.Printf("Windows refused %s", why)
+			lines.Print("Windows refused " + why)
 		}
 		if err := answer(done); err != nil {
 			return err

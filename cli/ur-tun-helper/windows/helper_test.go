@@ -387,7 +387,7 @@ func requireNothingLeft(t *testing.T, system *testSystem, before []heldRoute) {
 func TestTunnelFromOpenToEnd(t *testing.T) {
 	system := newTestSystem()
 	before := slices.Clone(system.held)
-	caller := callTestHelper(t, &helper{system: system})
+	caller := callTestHelper(t, newHelper(system))
 	caller.open()
 	done := caller.set(testSet())
 	if !done.Names || 0 < done.LeftCount+done.FailedCount+len(done.Refused) {
@@ -425,7 +425,7 @@ func TestTunnelFromOpenToEnd(t *testing.T) {
 
 func TestHelloAloneOpensNothing(t *testing.T) {
 	system := newTestSystem()
-	caller := callTestHelper(t, &helper{system: system})
+	caller := callTestHelper(t, newHelper(system))
 	// a later ur says a later protocol, and is told this one's
 	caller.send(&tunhelper.Hello{Protocol: tunhelper.Protocol + 6})
 	welcome := &tunhelper.Welcome{}
@@ -444,7 +444,7 @@ func TestHelloAloneOpensNothing(t *testing.T) {
 func TestNoAdapterSaysWhy(t *testing.T) {
 	system := newTestSystem()
 	system.openErr = fmt.Errorf("Windows made no adapter: %w", testAccessDenied)
-	helper := &helper{system: system}
+	helper := newHelper(system)
 	for range tunnelMaxCount + 1 {
 		caller := callTestHelper(t, helper)
 		caller.send(&tunhelper.Hello{Protocol: 1, Open: true})
@@ -476,7 +476,7 @@ func TestHelloAloneHasADeadline(t *testing.T) {
 	ours, theirs := net.Pipe()
 	defer ours.Close()
 	conn := &testDeadlines{Conn: theirs, given: make(chan bool, 2)}
-	go (&helper{system: newTestSystem()}).serve(conn)
+	go newHelper(newTestSystem()).serve(conn)
 	if !<-conn.given {
 		t.Fatal("a caller may say nothing for ever")
 	}
@@ -520,7 +520,7 @@ func TestOutOfBoundsEndsTheTunnel(t *testing.T) {
 	} {
 		system := newTestSystem()
 		before := slices.Clone(system.held)
-		caller := callTestHelper(t, &helper{system: system})
+		caller := callTestHelper(t, newHelper(system))
 		ask(caller)
 		if err := caller.wait(); err == nil {
 			t.Errorf("%s: it ended as if asked to", name)
@@ -531,7 +531,7 @@ func TestOutOfBoundsEndsTheTunnel(t *testing.T) {
 
 func TestSetChangesOnlyTheDifference(t *testing.T) {
 	system := newTestSystem()
-	caller := callTestHelper(t, &helper{system: system})
+	caller := callTestHelper(t, newHelper(system))
 	caller.open()
 	caller.set(testSet())
 	system.take()
@@ -562,7 +562,7 @@ func TestWhatOthersHaveStaysTheirs(t *testing.T) {
 		testHeld("192.0.0.0/2", "", testOtherLuid),
 	)
 	before := slices.Clone(system.held)
-	caller := callTestHelper(t, &helper{system: system})
+	caller := callTestHelper(t, newHelper(system))
 	caller.open()
 	wanted := testSet()
 	for _, to := range []string{"10.1.0.0/16", "100.73.0.0/16", "192.168.9.0/24", "192.0.2.0/24"} {
@@ -586,7 +586,7 @@ func TestWhatOthersHaveStaysTheirs(t *testing.T) {
 // An address where the computer's link or another tunnel reaches would answer in that host's place.
 func TestAddressTakesNoHostsPlace(t *testing.T) {
 	system := newTestSystem(testHeld("192.168.1.0/24", "", testWifiLuid), testHeld("100.72.3.9/32", "", testOtherLuid))
-	caller := callTestHelper(t, &helper{system: system})
+	caller := callTestHelper(t, newHelper(system))
 	caller.open()
 	wanted := testSet()
 	for _, address := range []string{"192.168.1.1", "100.72.3.9", "10.4.4.4"} {
@@ -603,7 +603,7 @@ func TestAddressTakesNoHostsPlace(t *testing.T) {
 func TestDefaultTrafficGoesRoundForTheComputersOwn(t *testing.T) {
 	system := newTestSystem(testHeld("::/0", "fe80::1", testWifiLuid))
 	before := slices.Clone(system.held)
-	caller := callTestHelper(t, &helper{system: system})
+	caller := callTestHelper(t, newHelper(system))
 	caller.open()
 	wanted := testDefaultSet(
 		"198.51.100.53", "2001:db8::53", // resolvers past the default route: each goes round
@@ -669,7 +669,7 @@ func TestDefaultTrafficGoesRoundForTheComputersOwn(t *testing.T) {
 func TestNetworkThatCameBackGetsItsWaysRoundAgain(t *testing.T) {
 	system := newTestSystem()
 	before := slices.Clone(system.held)
-	caller := callTestHelper(t, &helper{system: system})
+	caller := callTestHelper(t, newHelper(system))
 	caller.open()
 	wanted := testDefaultSet("198.51.100.53")
 	caller.set(wanted)
@@ -693,7 +693,7 @@ func TestNetworkThatCameBackGetsItsWaysRoundAgain(t *testing.T) {
 // route, the helper took that for a reason to let default traffic go, and the next network carried it until ur's next set.
 func TestNothingLeavesBesideTheTunnelBetweenTwoNetworks(t *testing.T) {
 	system := newTestSystem(testHeld("::/0", "fe80::1", testWifiLuid))
-	caller := callTestHelper(t, &helper{system: system})
+	caller := callTestHelper(t, newHelper(system))
 	caller.open()
 	wanted := testDefaultSet("198.51.100.53")
 	// the interface by which a program reaches an address: the longest route's, and none here is there twice
@@ -790,7 +790,7 @@ func TestDefaultTrafficIsAllOrNothing(t *testing.T) {
 		}
 		before := slices.Clone(system.held)
 		system.refuse, system.noIpv6s[testLuid(0)] = c.refuse, c.noIpv6
-		caller := callTestHelper(t, &helper{system: system})
+		caller := callTestHelper(t, newHelper(system))
 		caller.open()
 		done := caller.set(testDefaultSet("198.51.100.53"))
 		if done.DefaultTraffic != c.want || !strings.Contains(done.Why(), c.why) || done.LeftCount != 0 {
@@ -812,7 +812,7 @@ func TestDefaultTrafficIsAllOrNothing(t *testing.T) {
 func TestTwoTunnelsLeaveEachOtherAlone(t *testing.T) {
 	system := newTestSystem()
 	before := slices.Clone(system.held)
-	helper := &helper{system: system}
+	helper := newHelper(system)
 	first, second := callTestHelper(t, helper), callTestHelper(t, helper)
 	first.open()
 	first.set(testDefaultSet("198.51.100.53"))
@@ -836,7 +836,7 @@ func TestTwoTunnelsLeaveEachOtherAlone(t *testing.T) {
 }
 
 func TestTunnelsHaveAMost(t *testing.T) {
-	helper := &helper{system: newTestSystem()}
+	helper := newHelper(newTestSystem())
 	callers := []*testCaller{}
 	for range tunnelMaxCount {
 		callers = append(callers, callTestHelper(t, helper))
@@ -863,7 +863,7 @@ func TestNextStartTakesOffWhatACrashLeft(t *testing.T) {
 	others := testHeld("198.51.100.54/32", "192.0.2.1", testWifiLuid)
 	system := newTestSystem(others)
 	before := slices.Clone(system.held)
-	dead := &helper{system: system}
+	dead := newHelper(system)
 	tunnel, err := dead.openTunnel()
 	if err != nil {
 		t.Fatal(err)
@@ -877,7 +877,7 @@ func TestNextStartTakesOffWhatACrashLeft(t *testing.T) {
 		t.Fatal("a crash left nothing to take off")
 	}
 	listener := &testListener{t: t, conns: []connection{nil}}
-	if err := (&helper{system: system}).run(context.Background(), listener, time.Hour); err != nil {
+	if err := newHelper(system).run(context.Background(), listener, time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	requireNothingLeft(t, system, before)
@@ -914,7 +914,7 @@ func (self *testListener) accept(ctx context.Context, timeout time.Duration) (co
 // The service ends once a whole wait passed with no tunnel, and not while there is one.
 func TestServiceEndsWhenNobodyIsLeft(t *testing.T) {
 	system := newTestSystem()
-	helper := &helper{system: system}
+	helper := newHelper(system)
 	ours, theirs := net.Pipe()
 	caller := &testCaller{t: t, system: system, conn: ours}
 	listener := &testListener{t: t, conns: []connection{theirs, nil}, quiet: true}
@@ -949,7 +949,7 @@ func TestStopTakesEverythingOff(t *testing.T) {
 			cancel()
 		}
 	}
-	if err := (&helper{system: system}).run(ctx, listener, time.Hour); err != nil {
+	if err := newHelper(system).run(ctx, listener, time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	requireNothingLeft(t, system, before)
@@ -958,7 +958,7 @@ func TestStopTakesEverythingOff(t *testing.T) {
 func TestNamesThatDidNotGoOnAreTriedAgain(t *testing.T) {
 	system := newTestSystem()
 	system.namesErr = errors.New("the group policy has rules")
-	caller := callTestHelper(t, &helper{system: system})
+	caller := callTestHelper(t, newHelper(system))
 	caller.open()
 	if done := caller.set(testSet()); done.Names || 0 < len(system.zones) {
 		t.Fatalf("done %+v", done)
@@ -977,7 +977,7 @@ func TestLogNamesNothingOfTheNetwork(t *testing.T) {
 	defer logger.SetOutput(io.Discard)
 	system := newTestSystem(testHeld("::/0", "fe80::1", testWifiLuid))
 	system.refuse = func(route route, on bool) bool { return on && route.To.Addr().Is6() }
-	caller := callTestHelper(t, &helper{system: system})
+	caller := callTestHelper(t, newHelper(system))
 	caller.open()
 	caller.set(testDefaultSet("198.51.100.53"))
 	caller.send(&tunhelper.Set{Routes: []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")}, Zones: []string{"plum.example"}})
@@ -990,6 +990,27 @@ func TestLogNamesNothingOfTheNetwork(t *testing.T) {
 	for _, said := range []string{"a tunnel is open", "Windows refused IPv6's default route, 2", "a tunnel is closed"} {
 		if !strings.Contains(written.String(), said) {
 			t.Errorf("the log lacks %q: %s", said, written)
+		}
+	}
+}
+
+// However often a caller asks for what Windows refuses, and by turns for one thing and another, the log says each once.
+func TestCallerCannotFillTheLog(t *testing.T) {
+	written := &bytes.Buffer{}
+	logger.SetOutput(written)
+	defer logger.SetOutput(io.Discard)
+	system := newTestSystem(testHeld("::/0", "fe80::1", testWifiLuid))
+	system.refuse = func(route route, on bool) bool { return on && route.To.Addr().Is6() }
+	caller := callTestHelper(t, newHelper(system))
+	caller.open()
+	for range 100 {
+		caller.set(testDefaultSet("198.51.100.53"))
+		caller.set(&tunhelper.Set{Routes: []netip.Prefix{netip.MustParsePrefix("fdb6:481e:ea1d::/48")}})
+	}
+	caller.end()
+	for _, once := range []string{"Windows refused IPv6's default route, 2", "Windows refused IPv6's route, 1"} {
+		if count := strings.Count(written.String(), once); count != 1 {
+			t.Errorf("%q stands there %d times: %s", once, count, written)
 		}
 	}
 }

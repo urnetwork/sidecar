@@ -90,7 +90,7 @@ func (self *service) Execute(_ []string, requests <-chan svc.ChangeRequest, chan
 	logger.Print("the service starts")
 	go func() {
 		listener := &pipeListener{name: pipePrefix + self.sid, access: fmt.Sprintf(pipeAccess, self.sid)}
-		ended <- (&helper{system: &windowsSystem{sid: self.sid}}).run(ctx, listener, idleTimeout)
+		ended <- newHelper(&windowsSystem{sid: self.sid}).run(ctx, listener, idleTimeout)
 	}()
 	changes <- svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown}
 	for {
