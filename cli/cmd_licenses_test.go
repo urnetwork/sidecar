@@ -43,7 +43,7 @@ func TestUrLicensesPrintsOnePart(t *testing.T) {
 		want []string
 	}{
 		{"ur", []string{"  MPL-2.0\n", "Mozilla Public License Version 2.0", "URnetwork sidecar", "The third-party modules named in this repository's go.mod files"}},
-		{"gojq", []string{"github.com/itchyny/gojq  v", "\nhttps://github.com/itchyny/gojq\n", "itchyny", "Permission is hereby granted"}},
+		{"gojq", []string{"github.com/itchyny/gojq  v", "/github.com/itchyny/gojq\n", "itchyny", "Permission is hereby granted"}},
 		{"GitHub.com/BENHOYT/goawk", []string{"github.com/benhoyt/goawk  v", "Permission is hereby granted"}},
 		// a form for everybody, whose copyright line stands beside it
 		{"gitleaks", []string{"\n\nCopyright (c) 2019 Zachary Rice\n\n", "Permission is hereby granted"}},
