@@ -14,10 +14,10 @@ Read as if every message came from a program that wants an administrator's right
 
 ## 2. The scope
 
-**Review the commit `f8e969f83`.** Line numbers are of that commit. This shows what has changed since:
+**Review the commit `f8e969f83`.** Line numbers refer to that commit and helper build 2. [TUN-REVIEW.md](TUN-REVIEW.md) records the findings, fixes and regression tests for build 3. To see the changes since the reviewed commit, run the following command from the repository root.
 
 ```sh
-git diff --stat f8e969f83 HEAD -- tunhelper cli/ur-tun-helper 'cli/tun_helper_install_*.go'
+git diff --stat f8e969f83 HEAD -- tunhelper cli/ur-tun-helper 'cli/tun_helper*.go' 'cli/cmd_tun_helper*.go'
 ```
 
 | System | Runs as | Files | Lines |
@@ -172,7 +172,7 @@ One connection is one tunnel. A message is its length, 4 bytes, big-endian, and 
 |---|---|---|
 | `Hello`, to the helper, once | `protocol` | 1 or more |
 | | `open` | false only asks for the helper's number, and takes off what a crash left |
-| `Welcome`, back | `protocol`, `build` | 1, and 2 at this commit |
+| `Welcome`, back | `protocol`, `build` | Protocol 1. Build 2 at `f8e969f83`, build 3 with the review fixes |
 | | `device` | the interface's name. On macOS and Linux its descriptor comes beside the message (`SCM_RIGHTS`) |
 | | `errno` | Windows: why no adapter opened |
 | | `refused` | macOS: the caller isn't our `ur` |
@@ -277,14 +277,13 @@ Two questions for you. Which rights has the helper that it doesn't need: would a
 
 You need Go 1.27.5 and a Unix shell. `go.mod` looks for five of our repositories in folders beside this one: `connect`, `glog` and `operator-core` on their `sidecar` branches, `quic-go` on `main` and `gvisor` on `go`.
 
-**Build,** for all three systems from any of them:
+**Build** for all three systems from the repository root.
 
 ```sh
-cd cli
-make tun-helper OUT=/tmp/ur-tun-helper
+(cd cli && make tun-helper OUT=/tmp/ur-tun-helper)
 ```
 
-**Test.** It takes no root and changes nothing on your computer. `./ur-tun-helper` tests the system it runs on, so run it on a Mac and on Linux:
+**Test** from the repository root on both macOS and Linux. The helper tests select the local platform. These commands require no administrator privileges.
 
 ```sh
 export CGO_ENABLED=0 GOFLAGS=-mod=readonly
