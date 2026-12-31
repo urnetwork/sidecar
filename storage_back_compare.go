@@ -272,7 +272,7 @@ func (self *storageBackCompare) offer(part *storageBackPart, isReadByOthers bool
 	switch {
 	case part.State == StorageBringBackSame || part.State == StorageBringBackClosed:
 	case needsRepo && isReadByOthers:
-		part.Stayed = StorageStaysReaders
+		part.Stayed = StorageStaysNewReaders
 	case needsRepo && !self.canName:
 		part.Stayed = StorageStaysRules
 	case part.Way == storageBackWayGit && !self.sidecar.storageBackGit():

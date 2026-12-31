@@ -579,13 +579,13 @@ func TestTheEndOfAMoveSaysWhatStayed(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := phone.sidecar.updateStorageBringRecord(func(record *storageBringRecord) {
-		record.Stays = map[string]string{stayedId.String(): StorageStaysReaders}
+		record.Stays = map[string]string{stayedId.String(): StorageStaysNewReaders}
 	}); err != nil {
 		t.Fatal(err)
 	}
 	phone.sidecar.endStorageBackMove(done)
 	page := phone.expectStage("the end", StorageBringBackDone, StorageBringBackErrorNone)
-	if !page.Parts[0].Done || page.Parts[0].Stayed != "" || page.Parts[1].Done || page.Parts[1].Stayed != StorageStaysReaders ||
+	if !page.Parts[0].Done || page.Parts[0].Stayed != "" || page.Parts[1].Done || page.Parts[1].Stayed != StorageStaysNewReaders ||
 		page.Parts[2].Done || page.Parts[2].Stayed != "" {
 		t.Errorf("the parts: %+v, %+v, %+v", page.Parts[0], page.Parts[1], page.Parts[2])
 	}

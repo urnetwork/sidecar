@@ -121,7 +121,7 @@ func TestNobodyShutOutInALostEntryReadsWhatComesBack(t *testing.T) {
 		return compare.countedParts(part, &storageBackCount{all: 1, missing: 1}, false, len(readerIds) != 0)[0]
 	}
 	for _, own := range []*ConfigState{wentOn, last} {
-		if closed := line(own, shutOut, true); closed.CanChoose || closed.Chosen || closed.Stayed != StorageStaysReaders {
+		if closed := line(own, shutOut, true); closed.CanChoose || closed.Chosen || closed.Stayed != StorageStaysNewReaders {
 			t.Errorf("the page offers what somebody shut out would read: %+v", closed)
 		}
 	}
@@ -180,7 +180,7 @@ func TestTheLinesOfAPart(t *testing.T) {
 	if same := compare.countedParts(part(), &storageBackCount{all: 5}, false, false); len(same) != 1 || same[0].State != StorageBringBackSame || same[0].CanChoose || same[0].Chosen || same[0].As != "" {
 		t.Errorf("what is the same: %+v", same)
 	}
-	if closed := compare.countedParts(part(), &storageBackCount{all: 1, missing: 1}, false, true); closed[0].CanChoose || closed[0].Chosen || closed[0].Stayed != StorageStaysReaders {
+	if closed := compare.countedParts(part(), &storageBackCount{all: 1, missing: 1}, false, true); closed[0].CanChoose || closed[0].Chosen || closed[0].Stayed != StorageStaysNewReaders {
 		t.Errorf("what somebody else could read: %+v", closed[0])
 	}
 	compare.canName = false
