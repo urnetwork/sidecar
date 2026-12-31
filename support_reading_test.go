@@ -585,7 +585,7 @@ func TestSupportPageRefusesACursorOfAnEndedEnrollment(t *testing.T) {
 	}
 	fixture.backend.afterStateOpen.Store(&rebind)
 	page, err := fixture.running.SupportPageForNetwork(t.Context(), fixture.enrollment.networkId, &SupportPageArgs{After: first.Cursor, Limit: 1})
-	if page != nil || !errors.Is(err, ErrSupportUnavailable) {
+	if page != nil || !errors.Is(err, ErrSupportBusy) {
 		t.Fatalf("the in-flight page across the replacement answered %+v, %v", page, err)
 	}
 	if fixture.backend.afterStateOpen.Load() != nil {
@@ -613,7 +613,7 @@ func TestSupportFirstPageKeepsItsSignedMember(t *testing.T) {
 	defer fixture.client.stateWatchLock.Unlock()
 	selectOther := func() { fixture.selectPerson(t, fixture.other, 2) }
 	fixture.backend.afterStateOpen.Store(&selectOther)
-	if page, err := fixture.running.SupportPageForNetwork(t.Context(), networkId, &SupportPageArgs{Limit: 1}); page != nil || !errors.Is(err, ErrSupportUnavailable) {
+	if page, err := fixture.running.SupportPageForNetwork(t.Context(), networkId, &SupportPageArgs{Limit: 1}); page != nil || !errors.Is(err, ErrSupportBusy) {
 		t.Fatalf("a page across the signed member change answered %+v, %v", page, err)
 	}
 	if page, err := fixture.running.SupportPageForNetwork(t.Context(), networkId, &SupportPageArgs{Limit: 1}); page != nil || !errors.Is(err, ErrSupportUnavailable) {
@@ -827,7 +827,7 @@ func TestSupportScopeOutlivesConfigEntriesAboutOthers(t *testing.T) {
 		t.Fatalf("the member took %+v, %v", owner.author(), err)
 	}
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(device, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
-	if err := owner.current(t.Context()); !errors.Is(err, ErrSupportUnavailable) || supportUnavailableReason(err) != "the network no longer admits this device" {
+	if err := owner.current(t.Context()); !errors.Is(err, ErrSupportBusy) || supportUnavailableReason(err) != "the network no longer admits this device" {
 		t.Fatalf("the removed device's writer: %v, %q", err, supportUnavailableReason(err))
 	}
 }
@@ -1024,31 +1024,79 @@ func TestSupportSaysTryAgainWhileAFollowHoldsItsLock(t *testing.T) {
 	}
 }
 
-// A follow that takes its lock once the message stands in the outbox leaves the message there, and a pass goes on with
-// it. So the call never says that nothing was done: "try again" would send it twice.
-func TestSupportHeldLockAfterTheOutboxHasAMessageLeavesItUncertain(t *testing.T) {
-	fixture := newSupportReadingFixture(t)
+// A network that removes the device while a message is written: nothing is kept and the answer says to try again, and the
+// next call is refused for good.
+func TestSupportSaysTryAgainWhenItsConfigChangedMeanwhile(t *testing.T) {
+	net := newTestConfigNet(t)
+	_, device := net.consentedMember("support member")
+	fixture := newSupportReadingFixtureWithNetwork(t, net, device, time.UnixMilli(net.timeMs))
 	fixture.seed(t, supportReadingItems(1, fixture.clock.at))
 	client := fixture.client
 	fixture.openService()
-	var end func()
-	follow := func() { end = fixture.follow() }
-	// the view's change, after the message's own file
-	fixture.backend.afterFileSync.Store(&follow)
-	result, err := client.Send(t.Context(), &SupportSendArgs{Surface: SupportSurfacePerson, Text: "Synthetic question.", Kind: "bug"})
-	if end == nil {
-		t.Fatal("the follow never began")
+	removed := false
+	client.recordedReaders = func(context.Context, string, uint32) (supportReaderPair, error) {
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(device, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+		removed = true
+		return supportReaderPair{}, nil
 	}
-	end()
-	if result != nil || !errors.Is(err, ErrSupportSendUncertain) || errors.Is(err, ErrSupportBusy) {
-		t.Fatalf("a message in the outbox: %+v, %v", result, err)
+	send := func() error {
+		_, err := client.Send(t.Context(), &SupportSendArgs{
+			Surface: SupportSurfaceHarness, Sender: &SupportSender{AgentName: "release-bot", Where: "this device"},
+			Run: &SupportRun{RunId: NewId(), ToolCallId: "call_1", MarksKnown: true}, Text: "Synthetic report.", Kind: "bug",
+		})
+		return err
 	}
-	// no refusal, so an app looks for the message before the person sends it again
-	if answer, err := client.SendAnswer(SupportSurfacePerson, result, err); answer != nil || !errors.Is(err, ErrSupportSendUncertain) {
-		t.Fatalf("its answer: %+v, %v", answer, err)
+	const reason = "the network no longer admits this device"
+	if err := send(); !removed || !errors.Is(err, ErrSupportBusy) || err.Error() != ErrSupportBusy.Error() || supportUnavailableReason(err) != reason {
+		t.Fatalf("a message across the removal: %v, %q", err, supportUnavailableReason(err))
 	}
-	if items, err := client.outboxItems(); err != nil || len(items) != 1 || items[0].State != supportOutboxPending {
-		t.Fatalf("the outbox holds %+v, %v", items, err)
+	if items, err := client.outboxItems(); err != nil || len(items) != 0 {
+		t.Fatalf("the outbox holds %d messages, %v", len(items), err)
+	}
+	if err := send(); !errors.Is(err, ErrSupportUnavailable) || errors.Is(err, ErrSupportBusy) || supportUnavailableReason(err) != reason {
+		t.Fatalf("a message after the removal: %v, %q", err, supportUnavailableReason(err))
+	}
+}
+
+// A follow that takes its lock, or a network that removes the device, once the message stands in the outbox leaves the
+// message there. So the call never says that nothing was done: "try again" would send it twice.
+func TestSupportStepAfterTheOutboxHasAMessageLeavesItUncertain(t *testing.T) {
+	for name, step := range map[string]func(net *testConfigNet, device testConfigDevice, fixture *supportReadingFixture) (end func()){
+		"a follow": func(_ *testConfigNet, _ testConfigDevice, fixture *supportReadingFixture) func() {
+			return fixture.follow()
+		},
+		"a removal": func(net *testConfigNet, device testConfigDevice, _ *supportReadingFixture) func() {
+			net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(device, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+			return func() {}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			net := newTestConfigNet(t)
+			_, device := net.consentedMember("support member")
+			fixture := newSupportReadingFixtureWithNetwork(t, net, device, time.UnixMilli(net.timeMs))
+			fixture.seed(t, supportReadingItems(1, fixture.clock.at))
+			client := fixture.client
+			fixture.openService()
+			var end func()
+			begin := func() { end = step(net, device, fixture) }
+			// the view's change, after the message's own file
+			fixture.backend.afterFileSync.Store(&begin)
+			result, err := client.Send(t.Context(), &SupportSendArgs{Surface: SupportSurfacePerson, Text: "Synthetic question.", Kind: "bug"})
+			if end == nil {
+				t.Fatal("the step never began")
+			}
+			end()
+			if result != nil || !errors.Is(err, ErrSupportSendUncertain) || errors.Is(err, ErrSupportBusy) {
+				t.Fatalf("a message in the outbox: %+v, %v", result, err)
+			}
+			// no refusal, so an app looks for the message before the person sends it again
+			if answer, err := client.SendAnswer(SupportSurfacePerson, result, err); answer != nil || !errors.Is(err, ErrSupportSendUncertain) {
+				t.Fatalf("its answer: %+v, %v", answer, err)
+			}
+			if items, err := client.outboxItems(); err != nil || len(items) != 1 || items[0].State != supportOutboxPending {
+				t.Fatalf("the outbox holds %+v, %v", items, err)
+			}
+		})
 	}
 }
 
@@ -1162,7 +1210,7 @@ func TestSupportUnadmittedWriterIsRetiredByItsAdmission(t *testing.T) {
 		t.Fatalf("an unadmitted device answered a page: %+v, %v", page, err)
 	}
 	net.admitDevice(net.owner, device, uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED))
-	if err := owner.current(t.Context()); !errors.Is(err, ErrSupportUnavailable) {
+	if err := owner.current(t.Context()); !errors.Is(err, ErrSupportBusy) {
 		t.Fatalf("the enrollment's owner outlived the admission: %v", err)
 	}
 	admitted, err := fixture.client.captureSupportWriteOwner(t.Context())
@@ -1181,7 +1229,7 @@ func TestSupportRevokedWriterTakesNoEnrollment(t *testing.T) {
 		t.Fatalf("the admitted member took %+v, %v", owner.author(), err)
 	}
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(device, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
-	if owner, err := fixture.client.captureSupportWriteOwner(t.Context()); !errors.Is(err, ErrSupportUnavailable) || owner.reading != nil {
+	if owner, err := fixture.client.captureSupportWriteOwner(t.Context()); !errors.Is(err, ErrSupportUnavailable) || errors.Is(err, ErrSupportBusy) || owner.reading != nil {
 		t.Fatalf("the revoked device took %+v, %v", owner.author(), err)
 	}
 	if page, err := fixture.running.SupportPageForNetwork(t.Context(), net.networkId, nil); page != nil || !errors.Is(err, ErrSupportUnavailable) {

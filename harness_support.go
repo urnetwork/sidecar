@@ -352,7 +352,7 @@ func harnessSupportResult(answer any, trust string) (*HarnessToolResult, error) 
 }
 
 // A refusal as the tool answers it: its code and what the agent does next, never a message's text; a scan that cannot
-// run, a lock another step held and a message whose way isn't known as what they are; and any other error, the device's, as
+// run, an ErrSupportBusy and a message whose way isn't known as what they are; and any other error, the device's, as
 // unavailable, so nothing of a message rides an error to the model.
 // Every one but a refusal, which the agent reads itself, leaves one line with its reason in this device's log.
 func (self *harnessSupportTool) error(err error) error {

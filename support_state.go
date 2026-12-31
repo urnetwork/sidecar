@@ -661,7 +661,7 @@ func (self *Sidecar) writeFromInSupportReadingScope(ctx context.Context, reading
 	rename := func() error {
 		return self.useSupportReadingIfCurrent(ctx, reading, func() error {
 			if keychain.currentGeneration != writer.generation {
-				return ErrSupportUnavailable
+				return supportMoved("the support store's key changed meanwhile")
 			}
 			if err := writer.file.Rename(backendPath); err != nil {
 				return err
@@ -741,7 +741,7 @@ func supportOutboxName(clientRef string, suffix string) string {
 
 // Writes item's attachments and then item, so a message is whole in the outbox before it can post; the waiting list
 // takes it where it is pending. A message of this client_ref already there is kept: a resumed run's repeat posts once.
-// ErrSupportBusy says that the outbox does not hold the message; once it does, a held lock is ErrSupportSendUncertain.
+// ErrSupportBusy says that the outbox does not hold the message; once it does, ErrSupportSendUncertain takes its place.
 func (self *SupportClient) storeOutboxItem(ctx context.Context, owner supportWriteOwner, item *supportOutboxItem, attachments [][]byte, bundle *SupportLogBundle) error {
 	return self.storeOutboxItemFiles(ctx, owner, item, attachments, nil, bundle)
 }

@@ -204,7 +204,7 @@ func supportReadingConfigCurrentWithLock(client *ConfigClient, log *ConfigLog) b
 // may only publish a finished result or rename a staged file. It must not open a keychain or acquire any scope lock.
 // A lock another step holds is tried again on the support client's clock, ScopeAttemptCount times in all, as a
 // capture's is, since a status read or a keychain write holds one a moment at any time; then it refuses ErrSupportBusy.
-// A scope that moved since its capture refuses ErrSupportUnavailable at once, and the callback runs once at most.
+// A scope that moved since its capture refuses ErrSupportBusy at once, and the callback runs once at most.
 func (self *Sidecar) useSupportReadingIfCurrent(ctx context.Context, reading *supportReadingScope, publishWithLocks func() error) error {
 	attemptCount, retryInterval, clock := 1, time.Duration(0), self.settings.ClockOrReal()
 	if client, err := self.Support(); err == nil {
@@ -224,7 +224,7 @@ func (self *Sidecar) useSupportReadingIfCurrent(ctx context.Context, reading *su
 			return err
 		}
 		if published || errors.Is(err, errSupportScopeMoved) {
-			return supportUnavailable("the enrollment, its store or its config client changed meanwhile")
+			return supportMoved("the enrollment, its store or its config client changed meanwhile")
 		}
 		if attemptCount <= attempt {
 			return supportBusy()
@@ -256,7 +256,7 @@ func (self *Sidecar) useSupportReadingIfCurrentOrBusy(ctx context.Context, readi
 		}
 		authority, _ := self.authorities.authority.(*ConfigAuthority)
 		if authority == nil || authority.client != reading.client {
-			return supportUnavailable("the device follows its config anew")
+			return supportMoved("the device follows its config anew")
 		}
 		if !reading.client.followLock.TryLock() {
 			return errSupportScopeBusy
@@ -268,17 +268,18 @@ func (self *Sidecar) useSupportReadingIfCurrentOrBusy(ctx context.Context, readi
 		defer reading.log.stateLock.Unlock()
 		state := reading.log.State()
 		if !supportReadingConfigCurrentWithLock(reading.client, reading.log) || state == nil {
-			return supportUnavailable("the device's config is not current")
+			return supportMoved("the device's config is not current")
 		}
 		// every config entry makes a new state, one about another device too: the scope stands while the new one says the
 		// same of this device
 		if state != reading.state {
 			admission, err := supportAdmissionOf(state, reading.store.identity, self.settings.ClockOrReal().Now().UnixMilli())
 			if err != nil {
-				return err
+				// it was admitted as the call began: the next call is refused for good
+				return supportMoved(supportUnavailableReason(err))
 			}
 			if admission != reading.supportAdmission {
-				return supportUnavailable("the config says something else of this device since")
+				return supportMoved("the config says something else of this device since")
 			}
 		}
 		if err := ctx.Err(); err != nil {
@@ -313,7 +314,7 @@ func (self *Sidecar) supportReading(ctx context.Context, networkId Id, expected 
 		reading, err := self.captureSupportScope(ctx, networkId, true)
 		if err == nil {
 			if !sameSupportScopeIdentity(startingIdentity, reading.store.identity) || reading.store.instanceChanged != instanceChanged {
-				return nil, nil, ErrSupportUnavailable
+				return nil, nil, supportMoved("the enrollment or its store changed meanwhile")
 			}
 			err = self.useSupportReadingIfCurrent(ctx, reading, func() error {
 				client.readingLock.Lock()
@@ -351,8 +352,10 @@ func (self *Sidecar) SupportReadingScopeForNetwork(ctx context.Context, networkI
 	if err != nil {
 		return "", err
 	}
-	if reading.store.identity.SidecarId != sidecarId || reading.store.identity.Generation != generation ||
-		(memberId != (Id{}) && reading.member != memberId) {
+	if reading.store.identity.SidecarId != sidecarId || reading.store.identity.Generation != generation {
+		return "", supportMoved("the enrollment is not the one the caller read")
+	}
+	if memberId != (Id{}) && reading.member != memberId {
 		return "", ErrSupportUnavailable
 	}
 	return reading.binding, nil
