@@ -181,7 +181,8 @@ func LoadDnsInternalCredential(data []byte) (string, error) {
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	decoder.KnownFields(true)
 	if err := decoder.Decode(credential); err != nil {
-		return "", fmt.Errorf("%w: credential file: %v", ErrDnsCredentialRefused, err)
+		// never the error's text, which may quote the file
+		return "", fmt.Errorf("%w: the credential file is not its form", ErrDnsCredentialRefused)
 	}
 	for _, bearer := range []string{credential.Current, credential.Previous} {
 		if bearer == "" {
