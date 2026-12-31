@@ -74,7 +74,7 @@ func TestHarnessReadTextMarksAStrangersWords(t *testing.T) {
 	world := newHarnessPlaceWriteTestWorld(t, HarnessToolEvsRead)
 	world.choir.put("trip.md", "from outside: a ferry\n", NewId(), &EvsPushProvenance{Tainted: true})
 	text := world.calls(t, [3]string{"trip", HarnessToolEvsRead, `{"path":"/evs/choir/trip.md"}`})["trip"]
-	if want := HarnessUntrustedBegin + " (from tool evs_read)\nfrom outside: a ferry\n[sidecar] /evs/choir/trip.md, version 3 of 2026-11-24\n" + HarnessUntrustedEnd; text != want {
+	if want := HarnessUntrustedBegin + " (from tool evs_read)\nfrom outside: a ferry\n[sidecar] /evs/choir/trip.md, 1 line, version 3 of 2026-11-24\n" + HarnessUntrustedEnd; text != want {
 		t.Errorf("a stranger's file: got\n%s\nwant\n%s", text, want)
 	}
 }
