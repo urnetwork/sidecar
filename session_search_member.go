@@ -5,6 +5,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"errors"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -12,6 +13,27 @@ import (
 // Searches the app's expected member's held history through its borrowed Harness. The JSON answer belongs to one
 // committed enrollment generation, one signed authorization pin and one readable vault through delivery.
 func (self *Sidecar) SearchSessionsForMember(ctx context.Context, expectedNetworkId Id, expectedMemberId Id, harness *Harness, query string) (string, error) {
+	return sessionSearchOfOneState(ctx, self.settings.Session, func() (string, error) {
+		return self.searchSessionsForMemberOnce(ctx, expectedNetworkId, expectedMemberId, harness, query)
+	})
+}
+
+// Makes a person's search again where what they may read moved under it, up to SearchAttemptCount times in all. Nobody
+// asked for that change, so the person is not told to search again for it.
+func sessionSearchOfOneState[T any](ctx context.Context, settings *SessionSettings, search func() (T, error)) (T, error) {
+	if settings == nil {
+		settings = DefaultSessionSettings()
+	}
+	for attempt := 1; ; attempt++ {
+		found, err := search()
+		if !errors.Is(err, errSessionSearchSnapshot) || settings.SearchAttemptCount <= attempt || ctx.Err() != nil {
+			return found, err
+		}
+	}
+}
+
+// One search of SearchSessionsForMember, whose answer is discarded where its state moved.
+func (self *Sidecar) searchSessionsForMemberOnce(ctx context.Context, expectedNetworkId Id, expectedMemberId Id, harness *Harness, query string) (string, error) {
 	if expectedNetworkId == (Id{}) || expectedMemberId == (Id{}) || harness == nil {
 		return "", errSessionSearchVault
 	}
