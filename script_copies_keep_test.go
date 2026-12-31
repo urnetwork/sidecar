@@ -69,3 +69,83 @@ func TestOldScriptCopiesGoOnceNothingIsOnlyThere(t *testing.T) {
 		t.Errorf("an empty folder stays: %v", err)
 	}
 }
+
+// A clone that nobody had used for two weeks went although a file of this device was only there: git leaves it out by a rule, and
+// so nothing told of it. Such a file keeps the clone. A folder that is left out whole doesn't, nor does a file that git has all the
+// same.
+func TestAFileThatGitLeavesOutKeepsItsCopy(t *testing.T) {
+	const day = 24 * time.Hour
+	state := t.TempDir()
+	base := filepath.Join(state, "scripts", "network")
+	origin := filepath.Join(t.TempDir(), "origin")
+	if err := os.MkdirAll(origin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	threadTestGit(t, origin, "init", "-q")
+	threadTestWrite(t, origin, "a.txt", "one\n")
+	threadTestWrite(t, origin, ".gitignore", "*.env\n/built/\n")
+	threadTestWrite(t, origin, "shared.env", "of everybody\n")
+	threadTestGit(t, origin, "add", "-f", ".")
+	threadTestGit(t, origin, "commit", "-q", "-m", "one")
+	write := func(directory string, name string, content string) {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(directory, name)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		threadTestWrite(t, directory, name, content)
+	}
+	held := func(directory string) string {
+		words, err := scriptCopyHeld(t.Context(), directory)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(words, ", ")
+	}
+	left := []string{}
+	for _, one := range []struct {
+		name   string
+		change func(directory string)
+		want   string
+	}{
+		{name: "a-clone", change: func(string) {}},
+		{name: "b-built", change: func(directory string) { write(directory, "built/out.bin", "made\n") }},
+		{name: "c-env", change: func(directory string) { write(directory, "local.env", "KEY=mine\n") }, want: "local.env, which git leaves out"},
+		{name: "d-env-below", change: func(directory string) {
+			write(directory, "built/out.bin", "made\n")
+			write(directory, "conf/dev.env", "KEY=mine\n")
+		}, want: "conf/dev.env, which git leaves out"},
+		{name: "e-commit", change: func(directory string) {
+			write(directory, "a.txt", "two\n")
+			threadTestGit(t, directory, "commit", "-q", "-am", "two")
+		}, want: "commits that aren't pushed"},
+		{name: "f-stash", change: func(directory string) {
+			write(directory, "a.txt", "two\n")
+			threadTestGit(t, directory, "stash", "-q")
+		}, want: "a stash"},
+		{name: "g-new", change: func(directory string) { write(directory, "new.txt", "mine\n") }, want: "changed or new files"},
+	} {
+		directory := filepath.Join(base, "run", one.name)
+		if err := os.MkdirAll(filepath.Dir(directory), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		threadTestGit(t, filepath.Dir(directory), "clone", "-q", origin, one.name)
+		one.change(directory)
+		if words := held(directory); words != one.want {
+			t.Errorf("%s holds %q, want %q", one.name, words, one.want)
+		}
+		if one.want != "" {
+			left = append(left, one.name)
+		}
+	}
+	pruneScriptCopies(t.Context(), base, time.Now().Add(day), func(directory string) bool { return held(directory) == "" })
+	entries, err := os.ReadDir(filepath.Join(base, "run"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stays := []string{}
+	for _, entry := range entries {
+		stays = append(stays, entry.Name())
+	}
+	if !slices.Equal(stays, left) {
+		t.Errorf("left %q, want %q", stays, left)
+	}
+}

@@ -4,13 +4,18 @@
 // else, so the monitor of open work looks at it as it looks at a folder of the person's (§36.7): what isn't pushed shows
 // among their open threads. A copy that nobody used for ScriptSettings.CopyKeep goes, once nothing in it is only there. An
 // export of a repository's history can always be made again, and goes once it is seen that it holds nothing else.
+//
+// What is only there is a commit, a stash, a changed or new file, and a file that git leaves out by a rule for itself, as a .env
+// with this device's keys. What stands in a folder that is left out whole, as what a build made, can be made again.
 package sidecar
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -56,10 +61,83 @@ func keepScriptCopies(ctx context.Context, sidecar *Sidecar, networkId Id, setti
 		}
 	}
 	pruneScriptCopies(ctx, base, sidecar.clock.Now().Add(-settings.CopyKeep), func(directory string) bool {
-		since := int64(0)
-		found, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: directory, AloneSince: &since})
-		return err == nil && len(found.Findings) == 0 && found.AloneCount == 0
+		held, err := scriptCopyHeld(ctx, directory)
+		return err == nil && len(held) == 0
 	})
+}
+
+// What of a copy is nowhere else, in words, none for one that holds nothing of its own.
+func scriptCopyHeld(ctx context.Context, directory string) ([]string, error) {
+	since, held := int64(0), []string{}
+	found, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: directory, AloneSince: &since})
+	if err != nil {
+		return nil, err
+	}
+	has := func(whats ...ThreadWhat) bool {
+		return slices.ContainsFunc(found.Findings, func(finding *Thread) bool { return slices.Contains(whats, finding.What) })
+	}
+	if 0 < found.AloneCount || has(ThreadWhatUnpushed, ThreadWhatUnmerged, ThreadWhatWorktree) {
+		held = append(held, "commits that aren't pushed")
+	}
+	if has(ThreadWhatStash) {
+		held = append(held, "a stash")
+	}
+	if has(ThreadWhatUncommitted) {
+		held = append(held, "changed or new files")
+	}
+	if len(held) == 0 && len(found.Findings) != 0 {
+		held = append(held, "work that isn't finished")
+	}
+	left, err := scriptIgnoredAlone(ctx, directory)
+	if err != nil {
+		return nil, err
+	}
+	if left != "" {
+		held = append(held, left+", which git leaves out")
+	}
+	return held, nil
+}
+
+// The first file of a repository's folder that git leaves out by a rule for the file itself, "" for none. One in a folder that is
+// left out whole isn't looked at.
+func scriptIgnoredAlone(ctx context.Context, directory string) (string, error) {
+	settings := threadSettingsOr(nil).Scan
+	view, err := openThreadGitFileSystem(directory, settings)
+	if err != nil {
+		return "", err
+	}
+	defer view.Close()
+	repository, err := threadWorktreeRepository(view, settings.Git)
+	if err != nil {
+		return "", err
+	}
+	index, err := repository.worktree.ReadIndex()
+	if err != nil {
+		return "", err
+	}
+	tracked := map[string]bool{}
+	for _, entry := range index.Entries {
+		tracked[entry.Path] = true
+	}
+	ignore, err := NewGitIgnore(view, settings.Git, repository.worktree.habits.CaseFold)
+	if err != nil {
+		return "", err
+	}
+	left, errFound := "", errors.New("found")
+	err = repository.worktree.Walk("", ignore, func(file *GitWorktreeFile) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !file.Ignored || file.Info.IsDir() || tracked[file.Path] {
+			return nil
+		}
+		left = file.Path
+		return errFound
+	})
+	if err != nil && !errors.Is(err, errFound) {
+		return "", err
+	}
+	return left, nil
 }
 
 // Removes each copy below base, <caller>/<repo>, that was last used before then: an export that holds nothing else, and a
