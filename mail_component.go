@@ -1171,6 +1171,7 @@ func (self *MailClient) ingestArgs(run *mailComponentRun, binding *MailBinding, 
 				return from, err == nil
 			},
 			Mailbox: self.addressMailbox,
+			Detail:  func(ctx context.Context) error { return self.awaitPolicyDetail(ctx, binding.Engine) },
 			Clock:   self.clock,
 		},
 		Message: func(message *MailMessage) {

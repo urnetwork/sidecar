@@ -558,6 +558,39 @@ func TestMailSendWaitsForThePolicyDetail(t *testing.T) {
 	}
 }
 
+// The mail component takes a colleague's mail in by the detail of the policy in force, so it waits for one on its way.
+func TestMailComponentsIngestWaitsForThePolicyDetail(t *testing.T) {
+	net := newTestConfigNet(t)
+	unavailable := fmt.Errorf("%w: the store does not answer yet", ErrConfigHeadUnavailable)
+	reader := &aclTestHeadReader{read: make(chan struct{}, 8)}
+	reader.fail.Store(&unavailable)
+	settings := DefaultAclSettings()
+	settings.Clock, settings.Log = newTestConfigClock(), NewNoopLogger()
+	engine := NewAclEngine(net.owner.sidecarId, nil, nil, nil)
+	follower, err := NewAclFollower(context.Background(), &AclFollowerArgs{
+		Source: &aclTestFollowSource{state: net.log.State()}, Engine: engine, Heads: reader, Settings: settings,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(follower.Close)
+	device := &Sidecar{}
+	device.configFollower.Store(&SidecarConfigFollower{
+		state: NewMonitorValue(SidecarConfigFollowerStanding), aclEngine: engine, aclFollower: follower,
+	})
+	client := &MailClient{sidecar: device, settings: DefaultMailSettings(), clock: newTestConfigClock(), log: NewNoopLogger()}
+	args := client.ingestArgs(&mailComponentRun{ctx: t.Context()}, &MailBinding{Engine: engine}, NewId())
+	authority, ok := args.Authority.(*MailIngestAclAuthority)
+	if !ok || authority.Detail == nil {
+		t.Fatalf("the component's ingestor judges senders by %T, which waits for no detail", args.Authority)
+	}
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := authority.Detail(ended); !errors.Is(err, context.Canceled) {
+		t.Fatalf("with the policy's detail on its way the ingestor does not wait: %v", err)
+	}
+}
+
 // A device that starts asks for its config head before its store answers. It asks again by itself, ever less often to
 // the bound, so its ports open without a next base (BW-9 on a Community network, whose laptop is its own store).
 func TestAclFollowerAsksAgainForAHeadThatCouldNotBeRead(t *testing.T) {
