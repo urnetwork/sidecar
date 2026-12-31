@@ -5781,6 +5781,8 @@ type SidecarStorageSettings struct { // Community's storage service and cache (o
 
 func DefaultSidecarSettings() *SidecarSettings
 func (self *Sidecar) Unlock(passphrase []byte) error // nil: the key store's wrap of U (5.9)
+func (self *Sidecar) UnlockAndWait(ctx context.Context, passphrase []byte) error // Unlock, answered once the state has left
+	// Locked, or with the reason it stays there: what an app calls, whose person sees the state next
 func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCredential) error
 func (self *Sidecar) Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error // runs the
 	// effect: nil once action.Outcome exists, *ApprovalPendingError while pending, any other error a refusal
@@ -27776,6 +27778,7 @@ func (self *Sidecar) SetForwardingDevice(device Device) // at each start, once t
 	// re-pairing, and the role runs forwarding's setup when it is due, then and at each interval after (18.6; owner decision 490);
 	// nil: the Sidecar lets go of the component
 func (self *Sidecar) Unlock(passphrase string, callback SidecarResultCallback)       // local only; "": key-store wrap, called once the store unlocks;
+                                                                                  // answers once the state has left locked, or with why it stays there;
                                                                                   // remote: refused, the daemon unlocks (§5.9)
 func (self *Sidecar) GetState() string       // locked|unenrolled|offline|online|revoked (State, below)
 func (self *Sidecar) GetStateReason() string // unenrolled: expired|refused|parent_lost|session_ended|network_deleted|keystore_lost; revoked: signed;

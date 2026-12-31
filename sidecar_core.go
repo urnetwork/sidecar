@@ -525,6 +525,16 @@ func (self *Sidecar) Unlock(passphrase []byte) error {
 	return err
 }
 
+// Unlock, for an app, whose person sees the state next: answers as Use does, once the Sidecar has left Locked or its run
+// loop has left it there. Between the keychain's opening and that, Status still says Locked beside an identity that is
+// read already, which an app shows as keys that can't be opened.
+func (self *Sidecar) UnlockAndWait(ctx context.Context, passphrase []byte) error {
+	if err := self.Unlock(passphrase); err != nil {
+		return err
+	}
+	return self.awaitUnlocked(ctx)
+}
+
 // For what a person or a local request asks: counts as a use of the keychain, and opens one that the idle time closed, by
 // the key store alone (§5.9's auto-lock). Answers once the Sidecar has left Locked or its run loop has left it there, or
 // as ctx ends, with the instance's error while it stays shut, and with ErrSidecarStoreFailed where this network's own
@@ -564,6 +574,7 @@ func (self *Sidecar) awaitUnlocked(ctx context.Context) error {
 			}
 			return fmt.Errorf("%w: this network's keychain does not open", ErrSidecarStoreFailed)
 		}
+		testHookBarrier("sidecar.await_unlocked.wait", "")
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
