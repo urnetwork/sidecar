@@ -11,7 +11,7 @@
 //	         ref, its signature checked, at every read of a head, before anything walks it (evs_read.go's
 //	         acceptMovedServed); once taken the ref's boundary stands on the client's verifier, in memory
 //	         (EvsClient.MovedBoundary), and the walk takes the history at or below it as storage_migrate_boundary.go
-//	         says
+//	         says. A walk that comes before any read of the head since the start asks for it (askMoved)
 //	whole    a whole move needs none: its pins lie in the log it carries (D-EVS-82)
 //
 //	later    a signer that is no admin any more, and a pin that the reader no longer retains, as every one is to a device
@@ -488,7 +488,8 @@ func (self *EvsClient) MovedBoundary(repoId Id, refId Id) *EvsMovedBoundary {
 }
 
 // The verified boundaries of one EvsClient's refs, which its verifiers share (EvsVerifier.moved). They are kept in
-// memory alone: evs serves a merged ref's EvsMoved with its head, so a restart takes it again before it walks.
+// memory alone: evs serves a merged ref's EvsMoved with its head, so after a restart the first read of the head takes it
+// again, and a walk that comes before one asks for it (EvsVerifier.askMoved).
 type evsMovedBoundaries struct {
 	stateLock sync.Mutex
 	refs      map[evsMovedRef]*EvsMovedBoundary
