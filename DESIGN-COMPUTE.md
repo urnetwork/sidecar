@@ -23210,7 +23210,7 @@ The same table holds storage's retention reserve, kind 2 (48.11); an enclave's m
 | Compute Ultra | can buy credits (48.7) | credits (T65) |
 | Compute Ultra | can't | "Your 70 compute credits renew Jan 14", with Not now |
 | pay as you go on, under its cap | any | nothing: a block is added (48.9) |
-| pay as you go at its cap | any | the next tier, or at Ultra credits where the device can buy them, and "Raise your cap on the web" where the store allows a link |
+| pay as you go at its cap | any | the next tier, or at Ultra credits where the device can buy them, and "Raise your monthly cap", which opens ur.io, where the store allows a link |
 | a member who may not buy (§9.10) | any | Ask your admin (T66) |
 
 - **Who buys.** In a Team, the Owner and Billing admins, and a member the policy grants `compute:buy` (Q-BAL-5). Others see Ask your admin, which sends a request to Needs you on the Owners' and Billing admins' devices, naming the member, the action and the suggested plan, never the work.
