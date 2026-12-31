@@ -29,6 +29,12 @@ func gitLockFile(file *os.File, exclusive bool) (bool, error) {
 	}
 }
 
+// Gives up the lock on file at once, whoever else has a copy of the open file: a program that this process is starting
+// has one until its own image runs, and closing the file alone would leave the lock with it.
+func gitUnlockFile(file *os.File) {
+	unix.Flock(int(file.Fd()), unix.LOCK_UN)
+}
+
 // Whether err says the disk, or this user's quota on it, has no room.
 func gitOsDiskFull(err error) bool {
 	return errors.Is(err, unix.ENOSPC) || errors.Is(err, unix.EDQUOT)

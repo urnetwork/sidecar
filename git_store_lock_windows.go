@@ -23,6 +23,11 @@ func gitLockFile(file *os.File, exclusive bool) (bool, error) {
 	return err == nil, err
 }
 
+// Gives up the lock on file at once, which Windows may do only later when the file merely closes.
+func gitUnlockFile(file *os.File) {
+	windows.UnlockFileEx(windows.Handle(file.Fd()), 0, 1, 0, &windows.Overlapped{})
+}
+
 // Whether err says the disk, or this user's quota on it, has no room.
 func gitOsDiskFull(err error) bool {
 	return errors.Is(err, windows.ERROR_DISK_FULL) || errors.Is(err, windows.ERROR_HANDLE_DISK_FULL) ||

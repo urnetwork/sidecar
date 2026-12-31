@@ -171,6 +171,7 @@ func (self *harnessFolderLock) release() error {
 	if self == nil {
 		return nil
 	}
+	gitUnlockFile(self.file)
 	return self.file.Close()
 }
 
@@ -180,7 +181,7 @@ func (self *harnessFolderLock) remove() error {
 	if self == nil {
 		return nil
 	}
-	if err := self.file.Close(); err != nil {
+	if err := self.release(); err != nil {
 		return err
 	}
 	return os.Remove(self.path)
