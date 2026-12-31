@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/netip"
 	"strings"
 	"sync"
@@ -265,5 +266,22 @@ func TestWebRequestGoesInOneWrite(t *testing.T) {
 	broken.Body = iotest.ErrReader(io.ErrUnexpectedEOF)
 	if err := broken.write(sent); err != io.ErrUnexpectedEOF || len(sent.writes) != 0 {
 		t.Errorf("%v after %q", err, sent.writes)
+	}
+}
+
+// Whoever ends a TLS connection says goodbye, and a site that says it back before the connection is closed ends it as if
+// the answer were whole. An answer that its life cut is cut then too.
+func TestWebStreamThatWasCutHasNoEnd(t *testing.T) {
+	for _, isCut := range []bool{false, true} {
+		life, end := context.WithCancel(t.Context())
+		defer end()
+		conn, site := net.Pipe()
+		site.Close()
+		if isCut {
+			end()
+		}
+		if _, err := (&webStream{conn: conn, life: life}).Read(make([]byte, 1)); isCut != (err == context.Canceled) || !isCut && err != io.EOF {
+			t.Errorf("cut: %v, %v", isCut, err)
+		}
 	}
 }

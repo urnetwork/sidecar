@@ -298,7 +298,7 @@ func (self *FetchClient) exchange(ctx context.Context, request *WebRequest, args
 	if life == nil {
 		life = ctx
 	}
-	stream := &webStream{conn: conn}
+	stream := &webStream{conn: conn, life: life}
 	stream.end = sync.OnceFunc(func() {
 		conn.Close()
 		release()
@@ -339,12 +339,19 @@ func (self *WebRequest) write(conn io.Writer) error {
 // An answer's bytes, with the session that they come through.
 type webStream struct {
 	conn net.Conn
+	life context.Context
 	stop func() bool
 	end  func()
 }
 
+// A connection that its life ended says goodbye first, and a site that answers it in time would make the cut look like the
+// answer's own end.
 func (self *webStream) Read(buffer []byte) (int, error) {
-	return self.conn.Read(buffer)
+	count, err := self.conn.Read(buffer)
+	if err == io.EOF && self.life.Err() != nil {
+		err = self.life.Err()
+	}
+	return count, err
 }
 
 func (self *webStream) Close() error {
