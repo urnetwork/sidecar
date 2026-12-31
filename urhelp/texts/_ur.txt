@@ -8,8 +8,8 @@ Start here:
   harness bash install setup status doctor
 
 Files and code:
-  ls cat find open rg grep search repo git jj mount evs history threads
-  git-host go
+  ls cat find open rg grep search calc repo git jj mount evs history
+  threads git-host go
 
 Mail and calendar:
   mail calendar id burner

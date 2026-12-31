@@ -1,15 +1,21 @@
 ur git checkout: go to another branch, or put files back
 
-A branch that only origin has is made here first. With -- the files go back to
-what you last added, and their changes since are gone.
+A branch that only origin has is made here first. With -b it is a new one, as
+with ur git switch -c. With -- the files go back to what you last added, and
+their changes since are gone.
 
 Options:
   <branch>  the branch to go to
+  -b  make it first
+  <start>  with -b, the commit or branch that it starts at; where you are if left
+      out
   <path>  a file or a folder to put back
 
 Examples:
   ur git checkout main
       goes to the branch main
+  ur git checkout -b porch-lights
+      a new branch, from where you are
   ur git checkout -- porch.md
       gives up the changes to one file
 

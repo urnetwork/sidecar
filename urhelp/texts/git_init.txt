@@ -5,8 +5,9 @@ it makes a new repository there, which is up to a person: an agent can't. By
 itself it has no remote, and commits stay here.
 
 Options:
-  ur://<net>/id:<repo>  a repository you have, as ur repo ls shows it
-  ur://<net>  the network to make a new repository in
+  <folder>  a repository you have by its address, ur://<net>/id:<repo>, as ur
+      repo ls shows it; or ur://<net> to make a new one in that network. An
+      agent also names a folder of its workspace here
 
 Examples:
   ur git init ur://plum-home

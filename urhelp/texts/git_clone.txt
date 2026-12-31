@@ -6,8 +6,8 @@ yours. Your agents can also clone from a git host that you added with ur
 git-host.
 
 Options:
-  ur://<net>/id:<repo>  the repository's address
-  <dir>  the folder to make, which has to be empty where it is there; the
+  <repository>  the repository's address, ur://<net>/id:<repo>
+  <folder>  the folder to make, which has to be empty where it is there; the
       repository's id if left out
   --branch <branch>  the branch to get; main if left out
   --sparse <prefix>  check out only the files below this folder of the

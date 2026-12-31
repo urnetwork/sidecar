@@ -1,0 +1,28 @@
+ur calc: Excel formulas for your files, or for a piped table
+
+A formula that it takes gives Excel's answer, exact in decimals. Put it in
+quotes. A table is a CSV, TSV, Markdown or JSON file, on this computer or in one
+of your repositories. Its columns go by their header, as price, or by letter, as
+C:C and C2:C11. Cells that hold no number are passed over and named. ur calc
+help lists every function. Status 1 is something that it couldn't read or work
+out, and 2 a mistake.
+
+Options:
+  <formula>  what to work out, such as 'sum(price)'; where day >= 2026-03-01
+      after it takes only those rows
+  <file>  a file here, /evs/<name>/<path> or a ur:// address; several count as
+      one table. Left out, the table is what is piped in
+  --by <columns>  one row for each group, such as customer or 'month(day)'
+
+Examples:
+  ur calc "(8.40 + 21.60) * 1.2"
+      a sum, without a file
+  ur calc "sum(price), count(price)" orders.csv --by customer
+      what each customer paid, and how often
+  ur calc "max(C:C)" ur://plum-home/house/orders.csv
+      the largest number in the third column of a file in house
+
+See also:
+  ur bash
+  ur cat
+  ur search

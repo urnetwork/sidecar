@@ -1,17 +1,21 @@
 ur evs read: one file of a repository, for an agent or a program
 
-Prints the file's newest version. --json adds its version, which ur evs write
-and ur evs delete need, who wrote it and when. A file that isn't text comes as
-base64. ur cat prints a file as it is.
+Prints the file's newest version, or an older one. --json adds its number, which
+ur evs write and ur evs delete need, who wrote it and when. A file that isn't
+text comes as base64. ur cat prints a file as it is.
 
 Options:
   <path>  the file's address, such as ur://plum-home/lantern/docs/plan.md
+  --version=<n>  an older version, by its number in ur evs history; the newest if
+      left out
 
 Examples:
   ur evs read ur://plum-home/lantern/docs/plan.md
       the file
   ur evs read ur://plum-home/lantern/docs/plan.md --json
       with its version and who wrote it
+  ur evs read ur://plum-home/lantern/docs/plan.md --version=3
+      as it was in version 3
 
 See also:
   ur cat
