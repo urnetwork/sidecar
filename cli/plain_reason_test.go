@@ -21,6 +21,8 @@ func TestUrTextsHoldNoPaperNumbers(t *testing.T) {
 	}
 	// wider than what ur strips from an error: any form of a mark is a fault here
 	mark := regexp.MustCompile(`§|\bQ[A-Z]?-[A-Z0-9]|\bD-[A-Z]+-[0-9]|\b(?:CO|R|S|T|K)-[A-Z]*-?[0-9]+\b|\b(?:DESIGN|SCHEMA)(?:-[A-Z]+)*\.md\b`)
+	// Windows' own names of accounts, as "S-1-3-0", are no paper numbers
+	account := regexp.MustCompile(`\bS-1-[0-9]+(?:-[0-9]+)+\b`)
 	read := 0
 	for _, file := range files {
 		if strings.HasSuffix(file, "_test.go") || file == "plain_reason.go" {
@@ -46,7 +48,7 @@ func TestUrTextsHoldNoPaperNumbers(t *testing.T) {
 					t.Fatal(err)
 				}
 				read++
-				if found := mark.FindString(text); found != "" {
+				if found := mark.FindString(account.ReplaceAllString(text, "")); found != "" {
 					t.Errorf("%s: %q holds %s", set.Position(node.Pos()), text, found)
 				}
 			}
