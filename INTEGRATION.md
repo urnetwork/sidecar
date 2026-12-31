@@ -1383,7 +1383,7 @@ parentheses.
 | [TIER-5](#tier-5) | Credits in $5 steps, at one price, by card | P0 | M12a | stack (FakeStores); live (Stripe test mode) |
 | [TIER-6](#tier-6) | Credits by crypto: one invoice, credited once | P0 | M12a | stack (a fake crypto rail) |
 | [TIER-7](#tier-7) | The stores sell the three plans, monthly, at one price, and nothing else | P0 | M12a | stack (FakeStores); live (the App Store sandbox, Play's test track) |
-| [TIER-8](#tier-8) | Every plan includes Pro, and no one pays for Pro twice | P0 | M12a | stack (FakeStores) |
+| [TIER-8](#tier-8) | Every plan includes Pro, and takes the place of Pro paid by card | P0 | M12a | stack (FakeStores) |
 | [TIER-9](#tier-9) | A month reserved at the start: model use can't touch it, and an early stop returns the rest to the second | P0 | M14 | stack (FakeEnclaveProvider, FakeInferenceProvider, a test clock) |
 | [TIER-10](#tier-10) | The reserve follows the enclave through a restart, and renews with a warning | P0 | M14 | stack (FakeEnclaveProvider, a test clock) |
 | [TIER-11](#tier-11) | A plan's renewal reserves the mail enclave's month first, and the rest carries over | P0 | M14 | stack (FakeStores, FakeEnclaveProvider, a test clock) |
@@ -7756,23 +7756,26 @@ network and a Community one.
 
 **Who:** a hosted network, a Community network, a person whose content is canaries, an operator at the legal tool.
 
-1. An operator places a hold, then produces what the request covers, on both networks, and lifts it. A second request
-   asks for content and prospective collection.
+1. An operator places a hold, then produces what the request covers, on both networks. The hold ends at its deadline. A
+   second request asks for content and prospective collection.
 
 **Holds**
 
 - The production equals the metadata list's rows for that network and kind, and holds no key, name, path, message or
   address the list omits. For Community there is no push history or membership of the store.
-- The hold keeps the in-scope records and collects nothing new, the people are told unless an order bars it, and the
-  lift deletes on the clock.
+- The hold keeps the in-scope records and collects nothing new, and nothing shows it to the people (owner decision 184).
+  It ends at its deadline, not when the request is closed, and what it alone kept is then deleted.
+- The network's Owners and Admins hear of the request before anything is produced, unless an order bars it.
 - There is no way in the tools to collect forward, or to add a reader.
 
-**Also:** A hold meets a pending drop, which the app shows as waiting, and an account deletion. An emergency request
-out of hours.
+**Also:** A hold meets a pending drop, which the app shows as it shows any drop, pending and then done, while the bytes
+stay until the hold ends. It meets an account deletion, which goes ahead, and the copies the hold covers stay until then
+too. An emergency request out of hours.
 
 *Uses* sdk: `GetEvs.Drops`; services: api, evs, taskworker, quota; outside: the legal tool.
 
-*In* `user_life_legal_test.go`, `TestE2eUserLife3`. *Builds on* DESIGN §21.9, §21.10, the schema guard.
+*In* `user_life_legal_test.go`, `TestE2eUserLife3`. *Builds on* DESIGN §21.9 (owner decisions 93, 133, 184), §21.10, the
+schema guard.
 
 <a id="life-4"></a>
 
@@ -16613,8 +16616,8 @@ services: api, evs, compute; outside: FakeEnclaveProvider, stand-in harnesses.
 *P0 · second pass, on M14 · stack (FakeEnclaveProvider, ScriptedModel) · from CO-98, CO-43, CO-40*
 
 An import's `agent_send`, `agent_prompt`, `agent_launch` and `agent_broadcast` are outward kind 24 whatever the
-receiver, each card showing the whole message; another run's message to an import is delivered and its answer comes
-back tainted.
+receiver, each card showing the whole message; another run's message to an import is delivered with no card, and the
+import's answer to it, approved as any message of the import's, comes back tainted.
 
 **Who:** dana (laptop, phone); her import; an agent of hers on the laptop and one in her agents' enclave;
 ScriptedModel behind the import's stand-in harness.
@@ -16623,8 +16626,8 @@ ScriptedModel behind the import's stand-in harness.
    shows the whole message; Dana declines, and nothing is delivered.
 2. It calls `agent_broadcast`: one card for the broadcast, and nothing goes until Dana decides; `agent_launch` asks
    the same way.
-3. Dana's laptop agent sends the import a question: it is delivered, and the import's answer comes back marked
-   tainted.
+3. Dana's laptop agent sends the import a question: it is delivered with no card. The import answers with an
+   `agent_send` of its own, which waits for Dana as any other and, once she approves it, arrives marked tainted.
 4. Dana approves a later `agent_send`: it arrives marked as from the import, tainted.
 
 **Holds**
@@ -19827,7 +19830,8 @@ A local model, a budget and a wait for open holds never open a plan's sheet; a d
 
 - `compute_needed` is raised only for a remote model call, an enclave's start or month, or a search the balance can't
   cover.
-- No agent, MCP tool or gateway caller sees a price or a plan.
+- No agent or MCP tool sees a price or a plan. A gateway caller that has to wait is told only that. One whose call the
+  balance can't cover gets TIER-14's message, which names the fix and Compute Pro and no price (§48.15).
 
 *Uses* sdk: `Compute` (Upsell), `AddEventListener`, `NewHarness`; CLI: `ur compute budget`; services: compute, api,
 push; outside: FakeInferenceProvider.
@@ -19925,23 +19929,24 @@ storefronts.
 
 <a id="tier-8"></a>
 
-##### TIER-8. Every plan includes Pro, and no one pays for Pro twice
+##### TIER-8. Every plan includes Pro, and takes the place of Pro paid by card
 
 *P0 · M12a · stack (FakeStores) · from CO-122*
 
-A compute plan grants Pro for its period, through Pro's cycle chain; Pro bought elsewhere runs on, and Pro alone
-grants no credits.
+A compute plan grants Pro for its period, through Pro's cycle chain, and replaces Pro paid by card. Pro bought elsewhere
+runs on beside it, a term paid in Monero to its end with no refund. Pro alone grants no credits.
 
 **Who:** dana on Pro yearly by card; sam on Community; ana, whose acme has Team; a network on Pro bought with Monero,
 half its year left.
 
 1. Dana takes Compute Mini through Stripe; Sam takes it in the App Store; ana takes it for acme.
-2. The Monero network takes Compute Pro in Play.
+2. The Monero network takes Compute Pro in Play. Dana pays for a year of Pro on a checkout page she had left open.
 3. A month passes; Sam cancels; his period ends.
 
 **Holds**
 
 - Dana's Pro yearly is replaced with proration; her network keeps Pro's caps with no gap.
+- The year of Pro she paid beside her plan is cancelled and refunded whole, and her plan stays as it was.
 - Sam's network has Pro for Compute Mini's period and loses it at its end; its 10 TiB grant follows the plan's cycle.
 - The Monero term runs to its end beside the plan, with no refund, and the chain's boundaries don't split.
 - acme keeps Team; the plan's Pro changes nothing there.
@@ -20167,7 +20172,7 @@ cap stops them.
 **Who:** dana on Compute Mini, a new payer, its grant $9.38; her phone and ur.io.
 
 1. In the app, Dana looks for pay as you go and reads its state. On ur.io she turns it on with the defaults.
-2. Her agents spend the grant, then on, past $60.
+2. Her agents spend the grant, then on, until a call would take them past $60.
 3. She sets the cap to $40, and spends past it.
 4. Her first invoice fails, finally.
 
@@ -20175,9 +20180,12 @@ cap stops them.
 
 - No block comes before the grant is spent below $5; then one $5 block at each fall below $5, each recorded once as
   metered usage.
-- At $50 of blocks Stripe invoices early; until that first invoice is paid, no more than $50 is given.
-- Past the $40 cap no block comes, and the next-plan sheet opens with "Raise your cap on the web".
-- The failed invoice suspends pay as you go, reverses its unpaid blocks, and the states follow.
+- At $50 of blocks Stripe invoices early; until that first invoice is paid, no more than $50 is given, and the call past
+  $60 is refused for the balance.
+- Past the $40 cap no block comes, and the next-plan sheet opens. It also offers to raise the cap, except in a build
+  whose store allows no link.
+- The failed invoice suspends pay as you go at once. Its unpaid blocks are reversed when the failure is final, and the
+  states follow.
 - Only the person's own full sign-in sets pay as you go: on ur.io's page, in an app that isn't a store's build, or with
   `ur compute paygo on`. A store's build never does, and an API key, a device's sign-in, a guest's or a limited one and
   another site's page are refused (owner decision 1478). §9.8's threshold top-up doesn't exist.
