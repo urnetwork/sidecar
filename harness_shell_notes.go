@@ -22,6 +22,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"path"
@@ -106,6 +107,8 @@ type harnessShellSave struct {
 	removed bool
 	// It went into a working copy, of whose files no version is kept.
 	isCopied bool
+	// The network's version that base has the text of, where the first of them made that copy, 0 elsewhere.
+	copiedFrom uint64
 	// How many files the script had read before the last of them.
 	readCount int
 	// The versions that they made, in their order.
@@ -161,6 +164,8 @@ type harnessShellSeen struct {
 	goneFolders map[harnessShellPlace]bool
 	// What the last save of each of these was to change, and was refused.
 	refused map[harnessShellPlace]bool
+	// Those that wait for a working copy, by the version that the script has read.
+	uncopied map[harnessShellPlace]uint64
 	// The files that sed -i left as they were, each with its replacements, and what it looked for in the first of them.
 	unchanged []*harnessShellUnchanged
 	// How many commands ran and how many the script lists, where some didn't run.
@@ -303,10 +308,13 @@ func (self *harnessShellSeen) noteSave(in *ScriptSaveParams, reply *ScriptSaveRe
 	defer self.stateLock.Unlock()
 	if reply.Refusal != nil {
 		if self.refused == nil {
-			self.refused = map[harnessShellPlace]bool{}
+			self.refused, self.uncopied = map[harnessShellPlace]bool{}, map[harnessShellPlace]uint64{}
 		}
 		for _, change := range in.Changes {
-			self.refused[harnessShellPlace{repoId: in.RepoId, path: change.Path}] = true
+			place := harnessShellPlace{repoId: in.RepoId, path: change.Path}
+			if self.refused[place] = true; reply.Refusal.Kind == ScriptUncopied {
+				self.uncopied[place] = change.BaseVersion
+			}
 		}
 		return
 	}
@@ -324,8 +332,9 @@ func (self *harnessShellSeen) noteSave(in *ScriptSaveParams, reply *ScriptSaveRe
 		at := slices.IndexFunc(self.saves, func(save *harnessShellSave) bool { return save.place == place })
 		if at < 0 {
 			at = len(self.saves)
-			self.saves = append(self.saves, &harnessShellSave{place: place, base: change.BaseVersion})
+			self.saves = append(self.saves, &harnessShellSave{place: place, base: change.BaseVersion, copiedFrom: self.uncopied[place]})
 		}
+		delete(self.uncopied, place)
 		save := self.saves[at]
 		save.content, save.removed, save.isCopied, save.readCount = change.Content, change.Remove, reply.Copied, len(self.reads)
 		if i < len(reply.Versions) && reply.Versions[i] != nil && !change.Remove {
@@ -761,6 +770,11 @@ func (self *harnessShellNoter) read(ctx context.Context, place harnessShellPlace
 	return self.look.read(ctx, place, version)
 }
 
+// What stood where a save was made before it, nil for nothing that may be shown.
+func (self *harnessShellNoter) stood(ctx context.Context, save *harnessShellSave) *string {
+	return self.text(self.read(ctx, save.place, cmp.Or(save.copiedFrom, save.base)))
+}
+
 func (self *harnessShellNoter) text(read *harnessShellRead) *string {
 	if read == nil {
 		return nil
@@ -807,12 +821,12 @@ func (self *harnessShellNoter) changed(ctx context.Context) *harnessShellChanged
 			continue
 		}
 		change.movedTo, change.beside = self.shown(*place), self.beside(ctx, *place)
-		change.dayNews = harnessNewNameDay(change.path, change.movedTo, self.text(self.read(ctx, save.place, save.base)))
+		change.dayNews = harnessNewNameDay(change.path, change.movedTo, self.stood(ctx, save))
 		if target.base != 0 {
 			continue
 		}
 		arrived[target] = true
-		if before := self.text(self.read(ctx, save.place, save.base)); before != nil && *before != string(target.content) {
+		if before := self.stood(ctx, save); before != nil && *before != string(target.content) {
 			saveChanges[target] = &harnessChange{path: change.movedTo, stood: true, before: before, after: settings.text(target.content)}
 		}
 	}
@@ -830,7 +844,7 @@ func (self *harnessShellNoter) changed(ctx context.Context) *harnessShellChanged
 		change := &harnessChange{path: self.shown(save.place), stood: save.base != 0, version: save.keptVersion(), after: settings.text(save.content), sources: sources,
 			isGiven: func(line string) bool { return strings.Contains(self.script, strings.TrimSpace(line)) }}
 		if change.stood {
-			change.before = self.text(self.read(ctx, save.place, save.base))
+			change.before = self.stood(ctx, save)
 		} else {
 			change.beside, change.readPaths, change.shared = self.beside(ctx, save.place), self.readBefore(save), self.sharedBefore(save)
 			if len(change.readPaths) == 0 && ToolTableOf(save.place.path, save.content) != nil {
@@ -858,7 +872,7 @@ func (self *harnessShellNoter) changed(ctx context.Context) *harnessShellChanged
 	for _, save := range self.seen.saves {
 		if save.keptVersion() != 0 && !save.removed && saveChanges[save] == nil && len(self.seen.saves) <= settings.ReadCount {
 			back := &harnessHalfBack{look: self.look, place: save.place, name: self.shown(save.place), base: save.base, agentId: self.agentId, memory: self.memory, settings: settings}
-			changed.after = append(changed.after, back.said(ctx, self.text(self.read(ctx, save.place, save.base)), settings.text(save.content))...)
+			changed.after = append(changed.after, back.said(ctx, self.stood(ctx, save), settings.text(save.content))...)
 		}
 	}
 	return changed
