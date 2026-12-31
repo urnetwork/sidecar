@@ -243,7 +243,15 @@ func (self *harnessAgent) recallMemory(ctx context.Context, origin *HarnessOrigi
 		return nil
 	}
 	memory, err := source.sidecar.promptHarnessMemory(ctx)
-	if err != nil || memory.Disabled {
+	if err != nil {
+		// The prompt goes on without the memory. What it learns goes into the vault that the network's config names all the
+		// same, or is said not to be stored (notesNotStored), and that write finds out whether the person turned memory off.
+		if store, err := source.sidecar.memoryStore(); err == nil {
+			self.memory.vault = store.place.vaultId
+		}
+		return nil
+	}
+	if memory.Disabled {
 		return nil
 	}
 	self.memory.vault = memory.Vault

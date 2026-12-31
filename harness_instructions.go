@@ -115,7 +115,7 @@ func (self *Sidecar) harnessInstructions(ctx context.Context, orHeld bool) (*Har
 		if err == nil {
 			return harnessInstructionsFromConfig(config, maxByteCount)
 		}
-		if store.settings.ConfigReadAttemptCount <= attempt || ctx.Err() != nil || !store.movedOn(place) {
+		if !store.startsOver(ctx, place, attempt) {
 			return nil, err
 		}
 	}

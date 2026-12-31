@@ -176,14 +176,17 @@ func (self *Sidecar) saveHarnessPreferencesAs(ctx context.Context, owner *harnes
 
 // A memory write acquires a fresh owner and keeps its exact vault pin
 // through the last submission. Other member fields use the same guard.
+// A config that moves on under it starts it over under a new owner.
 func (self *Sidecar) writeHarnessMemory(ctx context.Context, storage *harnessMemoryStore, change MemberHarnessConfigChange) (*MemberHarnessConfigRead, error) {
-	owner, err := self.harnessInstructionsOwner()
-	if err != nil {
-		return nil, err
-	}
-	saveCtx, cancel := self.harnessInstructionsOwnerContext(ctx, owner)
-	defer cancel()
-	return self.writeHarnessMemberFile(saveCtx, owner, storage.store, storage.place, harnessMemoryPath, storage.saving, change)
+	return self.atHarnessMemory(ctx, storage, func() (*MemberHarnessConfigRead, error) {
+		owner, err := self.harnessInstructionsOwner()
+		if err != nil {
+			return nil, err
+		}
+		saveCtx, cancel := self.harnessInstructionsOwnerContext(ctx, owner)
+		defer cancel()
+		return self.writeHarnessMemberFile(saveCtx, owner, storage.store, storage.place, harnessMemoryPath, storage.saving, change)
+	})
 }
 
 // Bind every retry and signature to the same owner and config pin.
