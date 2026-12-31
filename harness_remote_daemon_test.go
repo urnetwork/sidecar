@@ -6,7 +6,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Exercise the actual daemon method, including the hosted-networks
@@ -194,5 +198,85 @@ func TestHarnessRemoteDaemonKey(t *testing.T) {
 	call.Confirmed = true
 	if _, err := run("register_key", confirm); err != nil || len(transport.posts) != 1 {
 		t.Fatalf("registration failed %v", err)
+	}
+}
+
+// The review of the device's key by its person's control, as ur daemon answers it.
+func testHarnessDaemonKeyReview(t *testing.T, device *Sidecar) (*HarnessRemoteReply, error) {
+	t.Helper()
+	params, err := json.Marshal(&HarnessRemoteParams{Operation: "register_key_preview", Network: "example"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	method := newHarnessDaemonRemote(func(context.Context, *DaemonCall) bool { return true }, nil, nil).method()
+	reply, err := method.Handler(t.Context(), &DaemonCall{Sidecar: device, Network: "example", NetworkId: *device.NetworkId(), Params: params,
+		SessionDone: t.Context().Done(), Confirmed: true, Hello: &DaemonHello{PeerPid: 18}})
+	if err != nil {
+		return nil, err
+	}
+	return reply.(*HarnessRemoteReply), nil
+}
+
+// BOT-5. Dana lets the browser in on ur.io and types `ur harness register-key` on the laptop at once, while the browser's
+// entry is still on its way there. The laptop's review waits for it and shows the key. One that never comes refuses, and
+// so does one that takes the laptop out, and Dana reads why.
+func TestHarnessRemoteDeviceKeyReviewFollowsConfig(t *testing.T) {
+	for _, change := range []struct {
+		name string
+		post func(net *testEnclaveNet, browser testConfigDevice)
+		// what the person reads, nil where the key is shown
+		want func(checked uint64) string
+	}{
+		{name: "another device's key", post: func(net *testEnclaveNet, browser testConfigDevice) {
+			net.registerRemoteHarnessKey(browser, "browser ssh", bridge.KeyPurpose_KEY_PURPOSE_SSH)
+		}},
+		{name: "an entry that never comes", want: func(checked uint64) string {
+			return fmt.Sprintf("SSH device key refused: this device knows of configuration %d and has checked %d", checked+1, checked)
+		}},
+		{name: "this device revoked", post: func(net *testEnclaveNet, _ testConfigDevice) {
+			net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(net.sponsorDevice, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+		}, want: func(uint64) string { return "SSH device key refused: this device's admission does not stand" }},
+	} {
+		t.Run(change.name, func(t *testing.T) {
+			device, net, client, transport := newTestSshRegistration(t)
+			testSshComponent(t, device)
+			browser := net.admitRemoteHarnessDevice("browser")
+			if err := transport.publish(); err != nil {
+				t.Fatal(err)
+			}
+			checked := net.n
+			client.position = NewMonitorValue(checked)
+			client.stopped = NewMonitorValue[*ConfigForkError](nil)
+			if change.post == nil {
+				device.settings.Ssh.ConfigWaitTimeout = time.Millisecond
+			}
+			client.noteHint(checked + 1)
+			var reply *HarnessRemoteReply
+			answered := make(chan error, 1)
+			go func() {
+				var err error
+				reply, err = testHarnessDaemonKeyReview(t, device)
+				answered <- err
+			}()
+			if change.post != nil {
+				testAwaitHarnessKeyWait(t, change.name, "testHarnessDaemonKeyReview", answered)
+				change.post(net, browser)
+				if err := transport.publish(); err != nil {
+					t.Fatal(err)
+				}
+				client.position.Set(net.n)
+			}
+			err := <-answered
+			if change.want != nil {
+				if want := change.want(checked); err == nil || err.Error() != want {
+					t.Fatalf("the review gave %v, want the words %q", err, want)
+				}
+			} else if err != nil || reply.Key == nil || reply.Key.Device != device.Identity().SidecarId.String() {
+				t.Fatalf("the review gave %+v and %v", reply, err)
+			}
+			if len(transport.posts) != 0 {
+				t.Fatalf("the review filed %d statements", len(transport.posts))
+			}
+		})
 	}
 }

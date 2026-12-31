@@ -404,8 +404,11 @@ func TestPageAttachDeviceKeySaysWhyItIsRefused(t *testing.T) {
 	if reply := ask("register_key_preview"); !reply.Ok || reply.Message != "" {
 		t.Fatalf("a review that stands: %+v", reply)
 	}
+	core.settings.Ssh.ConfigWaitTimeout = time.Millisecond
 	client := core.ConfigFollower().Client()
 	checked := client.State().n
+	client.position = NewMonitorValue(checked)
+	client.stopped = NewMonitorValue[*ConfigForkError](nil)
 	func() {
 		client.stateLock.Lock()
 		defer client.stateLock.Unlock()
@@ -428,10 +431,12 @@ func TestPageAttachDeviceKeySaysWhyItIsRefused(t *testing.T) {
 		{err: fmt.Errorf("%w: %w", ErrSshDeviceKeyRefused, inner), want: ErrSshDeviceKeyRefused.Error()},
 		{err: fmt.Errorf("%w: %w", ErrSidecarActPresence, inner), want: ErrSidecarActPresence.Error()},
 		{err: fmt.Errorf("%w: %w", ErrSidecarActPending, inner), want: ErrSidecarActPending.Error()},
+		{err: fmt.Errorf("%w: %w", ErrSidecarActRefused, inner), want: ErrSidecarActRefused.Error()},
+		{err: fmt.Errorf("%w: %w", ErrSidecarStoreLocked, inner), want: ErrSidecarStoreLocked.Error()},
 		{err: ErrHarnessRpcRefused},
 		{err: inner},
 	} {
-		if got := pageHarnessKeyRefusal(test.err); got != test.want {
+		if got := harnessKeyRefusal(test.err); got != test.want {
 			t.Errorf("%v tells the page %q, want %q", test.err, got, test.want)
 		}
 	}

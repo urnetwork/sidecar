@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 
 	"golang.org/x/crypto/ssh"
@@ -71,6 +72,27 @@ func harnessKeyDecision(body json.RawMessage) (HarnessRemoteKeyConfirmation, boo
 	}
 	_, err := d.Token()
 	return result, seen && result.Reference != "" && err == io.EOF
+}
+
+// Whether an operation of a control is one of deviceKey's.
+func harnessKeyOperation(operation string) bool {
+	return operation == "register_key_preview" || operation == "register_key"
+}
+
+// What whoever asked is told of a refused review or registration of this device's SSH key, over the daemon's socket and
+// on ur.io's page: the words that were written for a person, and never those of an error they came with. Empty for any
+// other error.
+func harnessKeyRefusal(err error) string {
+	var refusal *sshKeyRefusal
+	if errors.As(err, &refusal) {
+		return refusal.Error()
+	}
+	for _, told := range []error{ErrSshDeviceKeyRefused, ErrSidecarActPresence, ErrSidecarActPending, ErrSidecarActRefused, ErrSidecarStoreLocked} {
+		if errors.Is(err, told) {
+			return told.Error()
+		}
+	}
+	return ""
 }
 
 // Use only this app's installed prompt or this daemon's own provider.

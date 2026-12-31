@@ -6,6 +6,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"errors"
 )
 
 // The approval is for one key on one committed enrollment, as its member's
@@ -56,10 +57,34 @@ func sshKeyReviewMember(state *ConfigState, sidecarId Id) (Id, error) {
 
 // Only an already admitted, consented member device can opt in. This
 // creates at most a local sealed key and never files an action.
+//
+// Another device's entry may be on its way to this one as its person asks. The review waits for it, for a bounded
+// time, and is then made under it, as a registration is (register).
 func (self *SshKeys) reviewKey(ctx context.Context, control context.Context) (*sshKeyReview, error) {
 	if self == nil || control == nil || control.Err() != nil || ctx.Err() != nil {
 		return nil, ErrSshDeviceKeyRefused
 	}
+	authority, ok := self.sidecar.authority().(*ConfigAuthority)
+	if !ok || authority == nil {
+		return nil, sshKeyRefused("this device follows no configuration")
+	}
+	var review *sshKeyReview
+	var settled error
+	if err := sshCheckFollowed(ctx, authority.client, self.settings(), func() error {
+		var err error
+		if review, err = self.reviewFollowed(ctx, control); !errors.Is(err, ErrSshDeviceKeyRefused) {
+			settled = err
+			return nil
+		}
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	return review, settled
+}
+
+// One review under the configuration this device follows now.
+func (self *SshKeys) reviewFollowed(ctx context.Context, control context.Context) (*sshKeyReview, error) {
 	core := self.sidecar
 	core.authorities.stateLock.Lock()
 	authority, _ := core.authorities.authority.(*ConfigAuthority)
