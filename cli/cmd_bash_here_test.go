@@ -28,6 +28,8 @@ type testScriptDaemon struct {
 	copy   string
 	copied bool
 	gits   []string
+	// Where what stood there before is, once, "" for nothing.
+	kept string
 	// What scripts asked for in vain.
 	missing []string
 }
@@ -133,7 +135,9 @@ func startTestScriptDaemon(t *testing.T) (*testScriptDaemon, string) {
 				return reply, nil
 			}),
 			serve(sidecar.DaemonMethodScriptCopy, func(json.RawMessage) (any, error) {
-				return &sidecar.ScriptCopyReply{Directory: script.copy, Clone: !script.copied}, nil
+				reply := &sidecar.ScriptCopyReply{Directory: script.copy, Clone: !script.copied, Kept: script.kept}
+				script.kept = ""
+				return reply, nil
 			}),
 			serve(sidecar.DaemonMethodGitRun, func(params json.RawMessage) (any, error) {
 				run := &sidecar.DaemonGitRunParams{}
@@ -351,10 +355,13 @@ func TestUrBashGitInAFolder(t *testing.T) {
 		says   string
 		gits   string
 		saves  int
+		kept   string
 	}{
 		{script: "cd /evs/plum; echo x > a; echo y > b; git add a b; git commit -m 'Two files'", saves: 2, stdout: "in /evs/plum\nin /evs/plum\n",
 			says: "bash: /evs/plum is a Git repository: its changes stay on this device until git -C /evs/plum add -A, git -C /evs/plum commit -m \"...\" and git -C /evs/plum push\n", gits: "clone URL copy|add a b|commit -m Two files"},
 		{script: "git -C /evs/plum log /evs/plum/src", stdout: "in /evs/plum\n", gits: "clone URL copy|log src"},
+		{script: "git -C /evs/plum log; git -C /evs/plum status", kept: "/var/old copies/plum", stdout: "in /evs/plum\nin /evs/plum\n", gits: "clone URL copy|log|status",
+			says: "bash: git writes this repository now. What was kept of it here before is in '/var/old copies/plum'\n"},
 		{script: "cd /evs/notes; git commit -am x", says: "bash: /evs/notes saves each file as it is written, so nothing is left to commit: git log shows each save\n"},
 		{script: "cd /evs/notes; git add -A && git commit -qm x && git push && echo went on", stdout: "went on\n", says: "bash: /evs/notes saves each file as it is written, so nothing is left to add: git log shows each save\n" +
 			"bash: /evs/notes saves each file as it is written, so nothing is left to commit: git log shows each save\n" +
@@ -364,6 +371,7 @@ func TestUrBashGitInAFolder(t *testing.T) {
 		{script: "cd /evs/notes/2026; git log", says: "fatal: cannot change to '/evs/notes/2026': No such file or directory\n", gits: "clone URL copy"},
 	} {
 		daemon, socketPath := startTestScriptDaemon(t)
+		daemon.kept = one.kept
 		cli, stdout, stderr := newTestUrCli(socketPath)
 		cli.settings.ScriptTemporary = t.TempDir()
 		cli.main(t.Context(), []string{"ur", "bash", one.script})

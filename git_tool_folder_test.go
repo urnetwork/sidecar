@@ -150,7 +150,7 @@ func TestGitRunsInTheOnlyRepository(t *testing.T) {
 	oneModes := map[string]string{"house": scriptRefModeFile, "plum": scriptRefModeGit}
 	for name, one := range map[string]struct {
 		modes  map[string]string
-		clone  bool
+		clones []string
 		folder string
 		argv   []string
 		want   string
@@ -161,7 +161,8 @@ func TestGitRunsInTheOnlyRepository(t *testing.T) {
 		"one, by its words":         {argv: []string{"status"}, want: only + "On branch main\n"},
 		"two":                       {modes: map[string]string{"house": scriptRefModeGit, "plum": scriptRefModeGit}, argv: []string{"commit", "-m", "Tar"}, refuse: "git -C /evs/house commit -m Tar"},
 		"one that may be git's":     {modes: map[string]string{"house": scriptRefModeFile}, argv: []string{"status"}, refuse: "fatal: not a git repository"},
-		"one beside a clone":        {clone: true, argv: []string{"status", "-s"}, want: "?? a.txt\n"},
+		"one beside a clone":        {clones: []string{"lamp"}, argv: []string{"status", "-s"}, want: "?? a.txt\n"},
+		"one beside two clones":     {clones: []string{"lamp", "oar"}, argv: []string{"status", "-s"}, refuse: "Your clones are lamp and oar, and your person's Git repository is /evs/plum"},
 		"the workspace by itself":   {argv: []string{"-C", "/tmp", "status"}, refuse: "Your person's Git repository is /evs/plum: git -C /evs/plum status"},
 		"a script's own folder":     {folder: "/tmp", argv: []string{"status"}, refuse: "Your person's Git repository is /evs/plum: git -C /evs/plum status"},
 		"a history of its own":      {argv: []string{"init", "shelf"}, want: "Initialized empty Git repository in "},
@@ -172,9 +173,9 @@ func TestGitRunsInTheOnlyRepository(t *testing.T) {
 			one.modes = oneModes
 		}
 		world, network := newWorld(one.modes)
-		if one.clone {
-			world.clone(network, "plum", "lamp")
-			world.write("lamp/a.txt", "one\n")
+		for _, clone := range one.clones {
+			world.clone(network, "plum", clone)
+			world.write(clone+"/a.txt", "one\n")
 		}
 		text, err := world.answer(one.folder, one.argv...)
 		if one.refuse != "" && (err == nil || !strings.Contains(err.Error(), one.refuse)) || one.refuse == "" && (err != nil || !strings.HasPrefix(text, one.want)) {
