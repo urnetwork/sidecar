@@ -316,7 +316,7 @@ func (self *EvsRepo) dropSigner(cancel bool) error {
 		return err
 	}
 	repo := state.Repo(self.repoId)
-	signerId, err := self.client.sidecarId()
+	signerId, err := self.client.ownSidecarId()
 	if err != nil {
 		return err
 	}
@@ -487,7 +487,7 @@ func (self *EvsRepo) dropChangeless(ctx context.Context, refName []byte, spec *e
 				Generation: repoKey.Generation(), keys: result.keys, floors: map[string]uint64{},
 				slotKeyed: evsRepoSlotKeyed(repo), refName: refName, repoKind: repo.GetKind(),
 			}
-			sidecarId, err := self.client.sidecarId()
+			sidecarId, err := self.client.ownSidecarId()
 			if err != nil {
 				return nil, err
 			}

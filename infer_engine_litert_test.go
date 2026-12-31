@@ -6,9 +6,12 @@ package sidecar
 // them overlap: engine.h's threading model has a handle take one call at a time.
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -385,5 +388,294 @@ func TestInferLiteRtFirstMessageHoldsTheTurns(t *testing.T) {
 	library.before = "<other rules><user>"
 	if _, err := opening.first(config, last); !errors.Is(err, errInferEngineOpeningUnfit) {
 		t.Errorf("a text that starts otherwise answered %v", err)
+	}
+}
+
+// One answer of the library: its messages, why it says that it ended, and the tokens that it wrote.
+type testInferLiteRtAnswer struct {
+	messages  []string
+	finish    string
+	stepCount int
+}
+
+// A backend of one model over a stand-in of the library that gives answers, one for each message it is sent, and then "Done."
+type testInferLiteRtAnswers struct {
+	model *inferEngineLiteRtModel
+	// the conversations and what was asked of them
+	library *testInferLiteRtCopies
+	// each message sent, and the longest answer asked for with it, 0 for none
+	sent   []string
+	limits []int32
+	// the earlier turns of each conversation that was opened with some
+	histories []string
+}
+
+// See inferEngineBackend.
+func (self *testInferLiteRtAnswers) load(params *inferEngineLoadParams) ([]inferEngineModel, error) {
+	return []inferEngineModel{self.model}, nil
+}
+
+// The backend over answers.
+func newTestInferLiteRtAnswers(t *testing.T, answers ...*testInferLiteRtAnswer) *testInferLiteRtAnswers {
+	library := &testInferLiteRtCopies{t: t, shared: map[uintptr]int{}, read: map[uintptr]string{}, loaded: -1}
+	self := &testInferLiteRtAnswers{model: library.model(), library: library}
+	api, backend := self.model.api, self.model.backend
+	limit := int32(0)
+	texts, finish, stats := [][]byte{}, []byte{}, []byte{}
+	api.engineDelete = func(engine uintptr) {}
+	setMessages := api.conversationConfigSetMessages
+	api.conversationConfigSetMessages = func(config uintptr, messagesJson string) int32 {
+		self.histories = append(self.histories, messagesJson)
+		return setMessages(config, messagesJson)
+	}
+	api.optionalArgsSetMaxOutput = func(args uintptr, maxOutputTokens int32) int32 {
+		limit = maxOutputTokens
+		return inferEngineLiteRtStatusOk
+	}
+	api.conversationSendStream = func(conversation uintptr, messageJson string, extraContext uintptr, args uintptr, callback uintptr, callbackData uintptr) int32 {
+		answer := &testInferLiteRtAnswer{messages: []string{`{"role":"assistant","content":[{"type":"text","text":"Done."}]}`}, finish: "stop", stepCount: 2}
+		if len(self.sent) < len(answers) {
+			answer = answers[len(self.sent)]
+		}
+		self.sent, self.limits, limit = append(self.sent, messageJson), append(self.limits, limit), 0
+		texts = [][]byte{}
+		for _, message := range answer.messages {
+			texts = append(texts, append([]byte(message), 0))
+		}
+		finish = append([]byte(answer.finish), 0)
+		stats = append(fmt.Appendf(nil, `{"metrics":{"plain_steps":%d}}`, answer.stepCount), 0)
+		go func() {
+			// the last chunk ends the answer and holds nothing of it
+			for chunk := range len(answer.messages) + 1 {
+				backend.chunk(callbackData, uintptr(chunk+1))
+			}
+		}()
+		return inferEngineLiteRtStatusOk
+	}
+	api.chunkGetText = func(chunk uintptr, out **byte) int32 {
+		if int(chunk) <= len(texts) {
+			*out = &texts[chunk-1][0]
+		}
+		return inferEngineLiteRtStatusOk
+	}
+	api.chunkIsFinal = func(chunk uintptr, out *bool) int32 {
+		*out = len(texts) < int(chunk)
+		return inferEngineLiteRtStatusOk
+	}
+	api.chunkGetFinishReason = func(chunk uintptr, out **byte) int32 {
+		*out = &finish[0]
+		return inferEngineLiteRtStatusOk
+	}
+	api.chunkGetExecutorStats = func(chunk uintptr, out **byte) int32 {
+		*out = &stats[0]
+		return inferEngineLiteRtStatusOk
+	}
+	return self
+}
+
+// A message of text as the library gives it.
+func testInferLiteRtText(t *testing.T, text string) string {
+	t.Helper()
+	encoded, err := json.Marshal(map[string]any{"role": "assistant", "content": []map[string]string{{"type": "text", "text": text}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(encoded)
+}
+
+// A person saw half of a tool call as the model's answer: the library gives a call that the longest answer cut as text, with
+// the end of a finished answer. Now it is a call that was cut, with arguments that nobody can run, and the answer's end says
+// so, as it does for a text that was cut. One that the full window cut fails without a word of the call.
+func TestInferLiteRtCutCallIsNoText(t *testing.T) {
+	const longest = 16
+	whole := `{"role":"assistant","tool_calls":[{"type":"function","function":{"name":"read_file","arguments":{"path":"notes/plan.md"}}}]}`
+	wholeCall := []string{`read_file {"path":"notes/plan.md"}`}
+	// as v0.21.0 gave them for Gemma 4 and Qwen3.5
+	gemma := `<|tool_call>call:write_file{path:<|"|>fruit.txt<|"|>,text:<|"|>Apple: A crisp, sweet`
+	gemmaCall := []string{`write_file {path:"fruit.txt",text:"Apple: A crisp, sweet`}
+	// Bolt writes its calls in Gemma's form, by its own template
+	bolt := `<|tool_call>call:ur_bash{command:<|"|>ur find lamps --limit 5<|"|>,quiet:true,within:[<|"|>notes<|"|>,<|"|>har`
+	qwen := "<tool_call>\n<function=write_file>\n<parameter=path>\nfruit.txt\n</parameter>\n<parameter=text"
+	for _, each := range []struct {
+		name string
+		// the library's messages: a text, or one that begins with { as it is
+		messages []string
+		steps    int
+		full     bool
+		noTools  bool
+		text     string
+		calls    []string
+		cut      bool
+		// the conversation is gone on with though the answer was cut
+		goesOn bool
+	}{
+		{name: "gemma's call", messages: []string{gemma}, steps: longest, calls: gemmaCall, cut: true},
+		{name: "bolt's call", messages: []string{bolt}, steps: longest, calls: []string{`ur_bash {command:"ur find lamps --limit 5",quiet:true,within:["notes","har`}, cut: true},
+		{name: "qwen3.5's call", messages: []string{qwen}, steps: longest, calls: []string{"write_file <parameter=path>\nfruit.txt\n</parameter>\n<parameter=text"}, cut: true},
+		{name: "a call in JSON", messages: []string{"<tool_call>\n" + `{"name": "write_file", "arguments": {"path": "fru`}, steps: longest, calls: []string{`write_file {"path": "fru`}, cut: true},
+		{name: "a call whose arguments are whole", messages: []string{"<tool_call>\n" + `{"name": "read_file", "arguments": {"path": "fruit.txt"}`}, steps: longest, calls: []string{`read_file {"path": "fruit.txt"`}, cut: true},
+		{name: "a call without arguments", messages: []string{`<|tool_call>call:list_files{}`}, steps: longest, calls: []string{`list_files {`}, cut: true},
+		{name: "a call after its name", messages: []string{"<tool_call>\n<function=list_files>\n"}, steps: longest, calls: []string{`list_files {`}, cut: true},
+		{name: "a call within its name", messages: []string{`<|tool_call>call:wri`}, steps: longest, cut: true},
+		{name: "a call after a text", messages: []string{"I'll write", " it down.", gemma}, steps: longest, text: "I'll write it down.", calls: gemmaCall, cut: true},
+		{name: "a call in two parts", messages: []string{gemma[:20], gemma[20:]}, steps: longest, calls: gemmaCall, cut: true},
+		{name: "a call after a whole one", messages: []string{whole, gemma}, steps: longest, calls: append(slices.Clone(wholeCall), gemmaCall...), cut: true},
+		{name: "a call that the full window cut", messages: []string{gemma}, steps: longest - 1, full: true},
+		{name: "a text", messages: []string{"Apples are", " sweet and"}, steps: longest, text: "Apples are sweet and", cut: true, goesOn: true},
+		{name: "a whole call", messages: []string{whole}, steps: longest - 1, calls: wholeCall},
+		{name: "a whole text", messages: []string{"Apples are sweet."}, steps: longest - 1, text: "Apples are sweet."},
+		// an answer that ends by itself in the middle of a call, or whose count says so (a drafter's)
+		{name: "a call that ends open", messages: []string{gemma}, steps: longest - 1, calls: gemmaCall, cut: true},
+		// a person asks how a model writes its calls
+		{name: "a text on the mark", messages: []string{"Qwen opens a call with <tool_call> and", " closes it with its end."}, steps: longest - 1,
+			text: "Qwen opens a call with <tool_call> and closes it with its end."},
+		{name: "a text on the mark that is cut", messages: []string{"Qwen opens a call with <tool_call> and"}, steps: longest,
+			text: "Qwen opens a call with <tool_call> and", cut: true, goesOn: true},
+		{name: "a text that ends in the mark", messages: []string{"Gemma opens a call with ", "<|tool_call>"}, steps: longest - 1, text: "Gemma opens a call with <|tool_call>"},
+		{name: "a text with a whole call in a code block", messages: []string{"Like this:\n```\n" + qwen, "></parameter>\n</function>\n</tool_call>\n```\nThat's all."}, steps: longest - 1,
+			text: "Like this:\n```\n" + qwen + "></parameter>\n</function>\n</tool_call>\n```\nThat's all."},
+		{name: "a text on the mark before a call", messages: []string{"A call opens with <tool_call>, so: ", gemma}, steps: longest,
+			text: "A call opens with <tool_call>, so: ", calls: gemmaCall, cut: true},
+		{name: "a text on calls where there are no tools", messages: []string{"Qwen opens a call with <tool_call>"}, steps: longest - 1, noTools: true, text: "Qwen opens a call with <tool_call>"},
+	} {
+		answer := &testInferLiteRtAnswer{finish: "stop", stepCount: each.steps}
+		if each.full {
+			answer.finish = inferEngineLiteRtFinishContextWindow
+		}
+		for _, message := range each.messages {
+			if !strings.HasPrefix(message, "{") {
+				message = testInferLiteRtText(t, message)
+			}
+			answer.messages = append(answer.messages, message)
+		}
+		backend := newTestInferLiteRtAnswers(t, answer)
+		router, _ := newTestInferBundledRouter(t, backend)
+		request := testInferRequest("local-gemma-4-e2b-off", "")
+		request.MaxOutput = longest
+		if !each.noTools {
+			for _, name := range []string{"read_file", "write_file", "list_files"} {
+				request.Tools = append(request.Tools, &InferTool{Name: name, Schema: json.RawMessage(`{"type":"object"}`)})
+			}
+		}
+		stream, err := router.Infer(t.Context(), request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		events := testInferDrain(t, stream)
+		if text := testInferText(events); text != each.text {
+			t.Errorf("%s: the answer's text is %q, want %q", each.name, text, each.text)
+		}
+		calls, cut := []string{}, false
+		for _, event := range events {
+			switch event.Kind {
+			case InferEventToolCallEnd:
+				calls = append(calls, event.ToolCall.Name+" "+event.ToolCall.Arguments)
+			case InferEventUsage:
+				cut = event.Usage.CutByLength(0)
+			}
+		}
+		if !slices.Equal(calls, each.calls) {
+			t.Errorf("%s: the answer calls %q, want %q", each.name, calls, each.calls)
+		}
+		if cut != each.cut {
+			t.Errorf("%s: the answer's end says cut %t, want %t", each.name, cut, each.cut)
+		}
+		if failed := events[len(events)-1].Error; (failed != nil) != each.full || failed != nil && failed.Code != InferErrorContextLength {
+			t.Errorf("%s: the answer failed with %v", each.name, failed)
+		}
+		// a conversation that holds half a call isn't gone on with
+		if gone := len(backend.library.deleted) != 0; gone != (each.full || each.cut && !each.goesOn) {
+			t.Errorf("%s: its conversation was let go: %t", each.name, gone)
+		}
+	}
+}
+
+// A run over the router, whose models it takes.
+type testInferLiteRtRunRouter struct {
+	*harnessScriptedRouter
+	router *inferRouter
+}
+
+// See HarnessRouter.
+func (self *testInferLiteRtRunRouter) Infer(ctx context.Context, request *InferRequest) (<-chan *InferEvent, error) {
+	return self.router.Infer(ctx, request)
+}
+
+// A run could end on half a tool call that it took for the model's last word. Now nothing of the half runs or is shown, the
+// model is told that the call was too long, and the run goes on with the shorter one that it makes. The half goes back to the
+// model as a call without arguments.
+func TestInferLiteRtCutCallIsAskedForAgain(t *testing.T) {
+	short := `{"role":"assistant","tool_calls":[{"type":"function","function":{"name":"write_file","arguments":{"text":"Apple"}}}]}`
+	// with a drafter the library counts its rounds, which are fewer than the tokens, so the count alone says nothing of the cut
+	const stepCount = 100
+	for name, half := range map[string]string{
+		"gemma and bolt": `<|tool_call>call:write_file{text:<|"|>Apple: A crisp, sweet`,
+		"qwen":           "<tool_call>\n<function=write_file>\n<parameter=text>\nApple: A crisp, sweet",
+	} {
+		backend := newTestInferLiteRtAnswers(t,
+			&testInferLiteRtAnswer{messages: []string{testInferLiteRtText(t, half)}, finish: "stop", stepCount: stepCount},
+			&testInferLiteRtAnswer{messages: []string{short}, finish: "stop", stepCount: 12})
+		router, _ := newTestInferBundledRouter(t, backend)
+		catalog, err := router.Catalog(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		over := &testInferLiteRtRunRouter{harnessScriptedRouter: newHarnessScriptedRouter(t), router: router}
+		over.catalog = catalog
+		written := []string{}
+		world := newHarnessTestWorld(t, over.harnessScriptedRouter, map[string]*HarnessToolSpec{"write_file": harnessLoopTool("write_file", "", HarnessToolTierWrite,
+			func(ctx context.Context, args []byte) (*HarnessToolResult, error) {
+				written = append(written, string(args))
+				return &HarnessToolResult{Text: "wrote", Trust: HarnessToolTrusted}, nil
+			})}, &HarnessArgs{Router: over})
+		agent := world.agent(t, &HarnessAgentSpec{Model: "local-gemma-4-e2b-off"})
+		log := harnessCollect(t, agent)
+		if err := agent.Prompt(t.Context(), "Write about apples.", nil); err != nil {
+			t.Fatal(err)
+		}
+		events := log.until(t, HarnessEventAgentSettled)
+		harnessAwaitIdle(t, agent)
+		if stop := harnessStopReason(events[len(events)-1]); stop != HarnessStopEnded {
+			t.Errorf("%s: the run stopped with %q", name, stop)
+		}
+		for _, event := range events {
+			if event.Type != HarnessEventMessageEnd || event.Message().Role() != HarnessPiRoleAssistant {
+				continue
+			}
+			if text := event.Message().Text(); strings.Contains(text, "tool_call>") {
+				t.Errorf("%s: the person reads %q", name, text)
+			}
+		}
+		if len(backend.sent) < 3 || !strings.Contains(backend.sent[1], "Shorten or split the tool call") {
+			t.Errorf("%s: the model was sent %q", name, backend.sent)
+		}
+		// as an object, which is all that the models' templates take
+		if !slices.ContainsFunc(backend.histories, func(history string) bool { return strings.Contains(history, `"name":"write_file","arguments":{}`) }) {
+			t.Errorf("%s: the cut call went back in %q", name, backend.histories)
+		}
+		if want := []string{`{"text":"Apple"}`}; !slices.Equal(written, want) {
+			t.Errorf("%s: what ran is %q, want %q", name, written, want)
+		}
+	}
+}
+
+// A run names no longest answer, and the library was told none: an answer that didn't end went on until it had filled the
+// window, and the run shortened its conversation where it was the answer that was too long. The library is told the model's
+// own longest, or the request's where that is shorter.
+func TestInferLiteRtIsToldTheLongestAnswer(t *testing.T) {
+	const own = 8 * 1024
+	for _, each := range []struct{ asked, want int }{{asked: 0, want: own}, {asked: 32000, want: own}, {asked: 100, want: 100}} {
+		backend := newTestInferLiteRtAnswers(t)
+		router, _ := newTestInferBundledRouter(t, backend)
+		request := testInferRequest("local-gemma-4-e2b-off", "")
+		request.MaxOutput = each.asked
+		stream, err := router.Infer(t.Context(), request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		testInferDrain(t, stream)
+		if want := []int32{int32(each.want)}; !slices.Equal(backend.limits, want) {
+			t.Errorf("for %d the library is told %d, want %d", each.asked, backend.limits, want)
+		}
 	}
 }

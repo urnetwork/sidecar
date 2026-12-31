@@ -117,7 +117,7 @@ func (self *programImportMemberVault) administers(repo *EvsRepo) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	sidecarId, err := repo.client.sidecarId()
+	sidecarId, err := repo.client.ownSidecarId()
 	if err != nil {
 		return false, err
 	}

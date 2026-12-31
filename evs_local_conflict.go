@@ -67,7 +67,7 @@ func (self *EvsGitSyncEngine) gitConflictWithLock(
 	ctx context.Context, ref *EvsGitRef, gitRef string, local, evsTip *EvsGitOid, source *evsCacheStoreRef, prefixSeq uint64,
 ) (*evsGitConflictMade, error) {
 	mount := self.mount
-	sidecarId, err := self.client.sidecarId()
+	sidecarId, err := self.client.ownSidecarId()
 	if err != nil {
 		return nil, err
 	}
@@ -329,7 +329,7 @@ func (self *EvsGitSyncEngine) recoverConflictHandoff(ctx context.Context, from I
 
 // The conflict branches of the mount's refs that stand, by ref name: what `ur status` lists.
 func (self *EvsGitSyncEngine) ConflictBranches(ctx context.Context) ([][]byte, error) {
-	sidecarId, err := self.client.sidecarId()
+	sidecarId, err := self.client.ownSidecarId()
 	if err != nil {
 		return nil, err
 	}

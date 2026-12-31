@@ -633,6 +633,8 @@ func (self *inferEngineLiteRtConversation) send(message json.RawMessage, args *i
 		usage.InputTokens = tokenCount - usage.OutputTokens
 	}
 	usage.CachedTokens = min(usage.CachedTokens, usage.InputTokens)
+	// the library calls an answer that reached its longest a finished one
+	usage.outputCut = 0 < args.MaxOutput && uint64(args.MaxOutput) <= usage.OutputTokens
 	return usage, nil
 }
 

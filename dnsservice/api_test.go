@@ -280,6 +280,7 @@ func TestDnsInternalVerifierRefusals(t *testing.T) {
 	}
 }
 
+// The bearer of a caller's credential file, and a refusal of any other form, which repeats nothing of the file.
 func TestLoadDnsInternalCredential(t *testing.T) {
 	current := apiTestBearers[dnsservice.DnsCallerEdge]
 	bearer, err := dnsservice.LoadDnsInternalCredential([]byte("current: " + current + "\nprevious: " + apiTestBearers[dnsservice.DnsCallerCerts] + "\n"))
@@ -292,13 +293,21 @@ func TestLoadDnsInternalCredential(t *testing.T) {
 		"current: " + current + "=\n",
 		"current: " + current + "\nprevious: short\n",
 		"current: " + current + "\nnext: " + current + "\n",
+		// no mapping, a name that the file doesn't have, a reference, and a value of another kind
+		current + "\n",
+		current + ": current\n",
+		"current: *" + current + "\n",
+		"current: !!int " + current + "\n",
 	} {
 		bearer, err := dnsservice.LoadDnsInternalCredential([]byte(text))
 		if !errors.Is(err, dnsservice.ErrDnsCredentialRefused) {
 			t.Errorf("%q: %q %v", text, bearer, err)
 		}
-		if err != nil && strings.Contains(err.Error(), current) {
-			t.Errorf("%q: the refusal holds the bearer", text)
+		for start := 0; err != nil && start+6 <= len(current); start++ {
+			if strings.Contains(err.Error(), current[start:start+6]) {
+				t.Errorf("%q: the refusal repeats the file", text)
+				break
+			}
 		}
 	}
 }

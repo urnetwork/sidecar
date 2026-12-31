@@ -7,6 +7,8 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -168,33 +170,40 @@ func (self *scriptFiles) copy(ctx context.Context, params *ScriptCopyParams) (*S
 		}
 		return nil, harnessEvsError(err)
 	}
-	made := filepath.Join(reply.Directory, scriptGitName, scriptHistoryName)
 	version := strconv.FormatUint(listing.HeadVersion, 10)
-	if content, err := os.ReadFile(made); err == nil && string(content) == version {
+	if mark, _, _ := readScriptExportMark(reply.Directory); mark == version {
 		return reply, nil
 	}
-	// all of it is evs's, so that nothing is lost with an older one
-	if err := os.RemoveAll(reply.Directory); err != nil {
+	// the repository may be one that git writes whose mode isn't known now, and what stands there its clone
+	if !isScriptCopyEmpty(reply.Directory) && !isScriptExportAlone(ctx, reply.Directory) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return &ScriptCopyReply{Refusal: &ScriptRefusal{Kind: ScriptDenied, Text: fmt.Sprintf(scriptCopyStaysText, reply.Directory)}}, nil
+	}
+	// made beside its place and moved there whole, so that no stop leaves a part of one
+	part := reply.Directory + scriptCopyPartSuffix
+	if err := errors.Join(removeScriptCopy(reply.Directory), os.RemoveAll(part), os.Mkdir(part, 0o700)); err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(reply.Directory, 0o700); err != nil {
-		return nil, err
-	}
-	if _, err := exporter.Export(ctx, &EvsExportArgs{Dir: filepath.Join(reply.Directory, scriptGitName), RefNames: [][]byte{[]byte(harnessEvsMainRef)}}); err != nil {
-		os.RemoveAll(reply.Directory)
+	defer os.RemoveAll(part)
+	if _, err := exporter.Export(ctx, &EvsExportArgs{Dir: filepath.Join(part, scriptGitName), RefNames: [][]byte{[]byte(harnessEvsMainRef)}}); err != nil {
 		return nil, harnessEvsError(err)
 	}
 	if guard := evsContentGuardOf(ctx); guard != nil && guard.contentTainted() {
 		// a later call that reads it is tainted by the mark, as this one was
-		if err := os.MkdirAll(filepath.Dir(filepath.Join(reply.Directory, filepath.FromSlash(gitUntrustedName))), 0o700); err != nil {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(part, filepath.FromSlash(gitUntrustedName))), 0o700); err != nil {
 			return nil, err
 		}
-		if err := os.WriteFile(filepath.Join(reply.Directory, filepath.FromSlash(gitUntrustedName)), []byte("untrusted\n"), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(part, filepath.FromSlash(gitUntrustedName)), []byte("untrusted\n"), 0o600); err != nil {
 			return nil, err
 		}
 	}
+	if err := writeScriptExportMark(part, version); err != nil {
+		return nil, err
+	}
 	reply.Reset = true
-	return reply, os.WriteFile(made, []byte(version), 0o600)
+	return reply, os.Rename(part, reply.Directory)
 }
 
 // What gives a repo's history as git: *EvsRepo.

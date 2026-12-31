@@ -32,6 +32,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 )
 
 // A conversation's mode: one per conversation (§6.5).
@@ -62,7 +63,7 @@ type inferEngineConversationConfig struct {
 
 // One send's arguments.
 type inferEngineSendArgs struct {
-	// The most tokens the answer may hold; 0 for the model's own maximum.
+	// The most tokens the answer may hold; 0 for as many as the window takes.
 	MaxOutput int
 	// auto, none, required or a tool's name; tools mode only.
 	ToolChoice string
@@ -230,14 +231,14 @@ func inferEngineDefusedJson(encoded []byte) (json.RawMessage, bool) {
 	return defused, err == nil
 }
 
-// A tool call's arguments as a JSON object, as the engine takes them: the text's JSON where it is some, else the text as
-// a JSON string.
+// A tool call's arguments as a JSON object, as the engine takes them. Where the text is no object, as in a call that was
+// cut, they are none: the models' own templates fail on anything else, and with them every later request of the
+// conversation. The call's result tells the model what was wrong with it.
 func inferEngineArguments(arguments string) json.RawMessage {
-	if defused, ok := inferEngineDefusedJson([]byte(arguments)); ok {
+	if defused, ok := inferEngineDefusedJson([]byte(arguments)); ok && defused[0] == '{' {
 		return defused
 	}
-	quoted, _ := json.Marshal(inferEngineDefused(arguments))
-	return quoted
+	return json.RawMessage("{}")
 }
 
 // message as the engine takes it, toolNames the name of the tool each earlier call named, by its id. An assistant's
@@ -345,12 +346,92 @@ func inferEngineToolsJson(tools []*InferTool) (json.RawMessage, error) {
 	return json.Marshal(converted)
 }
 
+// The longest answer that call asks its engine for: the request's, never past the model's own, which stands where the
+// request names none. An engine that is told none goes on with an answer that doesn't end until the window is full, and the
+// call fails for the conversation's length, not its answer's.
+func inferEngineMaxOutput(call *InferCall) int {
+	maxOutput, longest := call.Request.MaxOutput, int(call.Entry.MaxOutput)
+	if 0 < longest && (maxOutput <= 0 || longest < maxOutput) {
+		return longest
+	}
+	return maxOutput
+}
+
 // A call's tool choice as the engine takes it, OpenAI's JSON: the word, or the one tool it names.
 func inferEngineToolChoiceJson(toolChoice string) (json.RawMessage, error) {
 	if slices.Contains(inferOpenAiToolChoiceWords, toolChoice) {
 		return json.Marshal(toolChoice)
 	}
 	return json.Marshal(map[string]any{"type": "function", "function": map[string]string{"name": inferEngineDefused(toolChoice)}})
+}
+
+// How Gemma 4 and Qwen open a tool call, and how they close it.
+var (
+	inferEngineCallOpeningPattern = &lazyRegexp{expression: `<\|?tool_call>`}
+	inferEngineCallClosingPattern = &lazyRegexp{expression: `<tool_call\|>|</tool_call>`}
+)
+
+// A call's opening up to the arguments, once its tool's name is whole: Gemma 4's call:name{, Qwen3.5's <function=name>, and
+// the {"name": "name", "arguments": of Qwen3 before it.
+var inferEngineCallNamePattern = &lazyRegexp{expression: `^<\|?tool_call>\s*(?:call:([^\s{]+)(?:\{)|<function=([^\s>]+)>|\{\s*"name"\s*:\s*"([^"]+)"\s*,\s*"arguments"\s*:)`}
+
+// What a text that ends within a call's opening, before its tool's name is whole, has from the mark on. More of the text may
+// make a call of it, or show that it is none.
+var inferEngineCallBeginningPattern = &lazyRegexp{expression: `^<\|?tool_call>\s*(?:c|ca|cal|call|call:[^\s{]*|<[a-z]*|<function=[^\s>]*|\{[^{}]*)?$`}
+
+// An answer's text without the tool call that it ends in the middle of, and that call from its opening mark on, "" where
+// there is none. The engine parses the calls that are closed, and gives one that its longest answer cut as the text it is.
+// An answer about calls has the marks too, and is a text: there something else than a call follows the mark, or the call is
+// closed.
+func inferEngineCutCallOf(text string) (string, string) {
+	for from := 0; ; {
+		opening := inferEngineCallOpeningPattern.FindStringSubmatchIndex(text[from:])
+		if opening == nil {
+			return text, ""
+		}
+		begin, end := from+opening[0], from+opening[1]
+		switch {
+		case inferEngineCallNamePattern.MatchString(text[begin:]):
+			closing := inferEngineCallClosingPattern.FindStringSubmatchIndex(text[end:])
+			if closing == nil {
+				return text[:begin], text[begin:]
+			}
+			from = end + closing[1]
+		case inferEngineCallBeginningPattern.MatchString(text[begin:]):
+			return text[:begin], text[begin:]
+		default:
+			from = end
+		}
+	}
+}
+
+// The tool of a call that was cut, and its arguments as far as they were written; false where the cut came before the
+// name's end. The arguments are never a whole JSON object, so that no reader can run them: some start a call before the
+// answer's end says that it was cut.
+func inferEngineCutCallParts(cut string) (string, string, bool) {
+	found := inferEngineCallNamePattern.FindStringSubmatchIndex(cut)
+	if found == nil {
+		return "", "", false
+	}
+	name, arguments := "", cut[found[1]:]
+	for group := 2; group < len(found); group += 2 {
+		if 0 <= found[group] {
+			name = cut[found[group]:found[group+1]]
+		}
+	}
+	if 0 <= found[2] {
+		// Gemma's own quote is a control token
+		arguments = "{" + strings.ReplaceAll(arguments, `<|"|>`, `"`)
+	}
+	arguments = strings.TrimSpace(arguments)
+	if json.Valid([]byte(arguments)) {
+		arguments = arguments[:len(arguments)-1]
+	}
+	if arguments == "" {
+		// nothing at all would read as a call without arguments
+		arguments = "{"
+	}
+	return name, arguments, true
 }
 
 // A chunk of a stream as the engine gives it, a message's JSON: its text, whose content is parts or a string; its

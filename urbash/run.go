@@ -60,7 +60,15 @@ func Run(ctx context.Context, args *Args, script string) (int, error) {
 		return bash.StatusUsage, err
 	}
 	status, err := bash.Run(ctx, bashArgs, script)
+	sayLost(evsFiles, bashArgs.Stderr)
 	return max(status, args.drop(evsFiles, bashArgs.Stderr, "script")), err
+}
+
+// Says what was written to files that were gone by then. The status stays, as it does on a disk.
+func sayLost(evsFiles *EvsFiles, stderr io.Writer) {
+	for _, text := range evsFiles.takeLostTexts() {
+		fmt.Fprintf(stderr, "bash: %s\n", text)
+	}
 }
 
 // Says how many changes a buffer still held, and answers 1 for some: a script that ends in one saves nothing of it.

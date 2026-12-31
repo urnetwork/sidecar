@@ -148,8 +148,10 @@ func TestGoAppLogIsReadFromAnotherDevice(t *testing.T) {
 	if err != nil || left.AsOfMillis == 0 || !slices.Contains(goAppTestTexts(left), "news") {
 		t.Fatalf("of a device that is off the log is %+v, %v", left, err)
 	}
+	// off, and so it answers no question that it finds in the vault either
 	laptop := world.addDevice("laptop", world.host())
 	laptop.off.Store(true)
+	laptop.close()
 	if _, err := phone.logOf(laptop, "", 0, 100); !errors.Is(err, ErrGoAppLogAway) {
 		t.Fatalf("of a device that is off and ran nothing: %v", err)
 	}

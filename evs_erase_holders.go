@@ -260,10 +260,10 @@ func (self *EvsRepo) erasureHolders(state GkmAuthView, mark *evsErasureMark, ref
 		return 0 < version && slices.ContainsFunc(syncs, func(sync evsSyncMark) bool { return version <= sync.version })
 	}
 	holders := []*SidecarErasureHolder{}
-	// no id where the identity just ended: this device is then listed as any other
-	ownId, _ := self.client.sidecarId()
+	// a device that left its network is one of the others: the zero id is no reader's
+	sidecarId, _ := self.client.ownSidecarId()
 	for _, readerId := range slices.Compact(readerIds) {
-		if readerId == ownId || readerId == mark.eraserId {
+		if readerId == sidecarId || readerId == mark.eraserId {
 			continue
 		}
 		erased := refIdSyncs[EvsErasureRefId(self.repoId)][readerId]

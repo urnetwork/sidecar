@@ -3,7 +3,7 @@
 // The working copies that scripts left behind (script_files_copy.go). A Git repository's copy can hold work that is nowhere
 // else, so the monitor of open work looks at it as it looks at a folder of the person's (§36.7): what isn't pushed shows
 // among their open threads. A copy that nobody used for ScriptSettings.CopyKeep goes, once nothing in it is only there. An
-// export of a repository's history goes without a look, since it can always be made again.
+// export of a repository's history can always be made again, and goes once it is seen that it holds nothing else.
 package sidecar
 
 import (
@@ -61,8 +61,8 @@ func keepScriptCopies(ctx context.Context, sidecar *Sidecar, networkId Id, setti
 	})
 }
 
-// Removes each copy below base, <caller>/<repo>, that was last used before then: an export at once, and a clone where
-// isDone says that nothing in it is only there.
+// Removes each copy below base, <caller>/<repo>, that was last used before then: an export that holds nothing else, and a
+// clone where isDone says that nothing in it is only there.
 func pruneScriptCopies(ctx context.Context, base string, before time.Time, isDone func(directory string) bool) {
 	copies, err := filepath.Glob(filepath.Join(base, "*", "*"))
 	if err != nil {
@@ -75,9 +75,8 @@ func pruneScriptCopies(ctx context.Context, base string, before time.Time, isDon
 		if info, err := os.Lstat(directory); err != nil || !info.IsDir() || !scriptCopyUsed(directory).Before(before) {
 			continue
 		}
-		_, err := os.Lstat(filepath.Join(directory, scriptGitName, scriptHistoryName))
-		if err == nil || isDone(directory) {
-			_ = os.RemoveAll(directory)
+		if isScriptCopyLeft(directory) || isScriptExportAlone(ctx, directory) || isDone(directory) {
+			_ = removeScriptCopy(directory)
 			// the caller's folder too, once it is empty
 			_ = os.Remove(filepath.Dir(directory))
 		}

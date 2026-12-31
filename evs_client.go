@@ -805,9 +805,9 @@ func (self *EvsClient) creatorCall(call *evsCall) *evsCall {
 	return call
 }
 
-// This device's id now. ErrSidecarNoIdentity where it has none: a sign-out, a start over or a close ends the identity while
-// calls still run, and each of them stops then.
-func (self *EvsClient) sidecarId() (Id, error) {
+// This sidecar's id now. Work that was begun before the device left its network may ask after it has no identity any more:
+// ErrSidecarNoIdentity then, which ends that work alone.
+func (self *EvsClient) ownSidecarId() (Id, error) {
 	identity := self.args.Identity()
 	if identity == nil {
 		return Id{}, ErrSidecarNoIdentity

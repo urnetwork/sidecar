@@ -453,7 +453,9 @@ func (self *inferEngineHelper) begin(running *inferEngineRunning, instance *infe
 
 // Runs one turn of a generate on instance as config has it, giving each event to emit, and answers it. The conversation
 // is continued where the instance holds key's of config with exactly these earlier turns, and opened from them otherwise.
-// A turn that fails or is stopped closes its conversation, never to be reused (#2807).
+// A turn that fails or is stopped closes its conversation, never to be reused (#2807). An answer that its longest cut in the
+// middle of a tool call ends in that call, its arguments cut too, and says in its usage that it was cut: the half is no
+// text, and whoever reads the usage runs none of the answer's calls. One that only speaks of a call's mark is a text.
 func (self *inferEngineHelper) turn(running *inferEngineRunning, instance *inferEngineInstance, params *inferEngineGenerateParams,
 	config *inferEngineConversationConfig, history []*inferEngineMessage, last *inferEngineMessage, emit func(event *InferEvent)) (*inferEngineTurn, error) {
 	message, err := json.Marshal(last)
@@ -489,26 +491,34 @@ func (self *inferEngineHelper) turn(running *inferEngineRunning, instance *infer
 	}
 	turn := &inferEngineTurn{message: &inferEngineMessage{Role: string(InferRoleAssistant)}}
 	text := strings.Builder{}
+	called := func(name string, arguments string) {
+		id := inferFreshToolCallId()
+		turn.called = true
+		turn.message.ToolCalls = append(turn.message.ToolCalls, &inferEngineFunctionCall{
+			Id:       id,
+			Type:     "function",
+			Function: inferEngineFunctionCallBody{Name: name, Arguments: inferEngineArguments(arguments)},
+		})
+		emit(&InferEvent{Kind: InferEventToolCallStart, ToolCall: &InferToolCall{Id: id, Name: name}})
+		emit(&InferEvent{Kind: InferEventToolCallArgs, ToolCall: &InferToolCall{Id: id, Arguments: arguments}})
+		emit(&InferEvent{Kind: InferEventToolCallEnd, ToolCall: &InferToolCall{Id: id, Name: name, Arguments: arguments}})
+	}
+	// held until the answer ends well: one that fails says nothing of it
+	cutCall := ""
 	usage, err := instance.conversation.send(message, args, func(chunk *inferEngineChunk) {
 		if chunk.Reasoning != "" {
 			emit(&InferEvent{Kind: InferEventReasoning, Text: chunk.Reasoning})
 		}
-		if chunk.Text != "" {
-			text.WriteString(chunk.Text)
-			emit(&InferEvent{Kind: InferEventText, Text: chunk.Text})
+		given := chunk.Text
+		if config.Mode == inferEngineModeTools {
+			given, cutCall = inferEngineCutCallOf(cutCall + given)
+		}
+		if given != "" {
+			text.WriteString(given)
+			emit(&InferEvent{Kind: InferEventText, Text: given})
 		}
 		for _, call := range chunk.ToolCalls {
-			id := inferFreshToolCallId()
-			arguments := string(call.Arguments)
-			turn.called = true
-			turn.message.ToolCalls = append(turn.message.ToolCalls, &inferEngineFunctionCall{
-				Id:       id,
-				Type:     "function",
-				Function: inferEngineFunctionCallBody{Name: call.Name, Arguments: inferEngineArguments(arguments)},
-			})
-			emit(&InferEvent{Kind: InferEventToolCallStart, ToolCall: &InferToolCall{Id: id, Name: call.Name}})
-			emit(&InferEvent{Kind: InferEventToolCallArgs, ToolCall: &InferToolCall{Id: id, Arguments: arguments}})
-			emit(&InferEvent{Kind: InferEventToolCallEnd, ToolCall: &InferToolCall{Id: id, Name: call.Name, Arguments: arguments}})
+			called(call.Name, string(call.Arguments))
 		}
 	})
 	running.sending(nil)
@@ -516,8 +526,30 @@ func (self *inferEngineHelper) turn(running *inferEngineRunning, instance *infer
 		instance.closeConversation()
 		return nil, err
 	}
+	name, arguments, named := inferEngineCutCallParts(cutCall)
+	if cutCall != "" && !named && (usage == nil || !usage.outputCut) {
+		// the answer ended by itself, with the mark as its last word
+		text.WriteString(cutCall)
+		emit(&InferEvent{Kind: InferEventText, Text: cutCall})
+		cutCall = ""
+	}
 	if 0 < text.Len() {
 		turn.message.Content = []*inferEngineContentPart{{Type: "text", Text: text.String()}}
+	}
+	if cutCall != "" {
+		// a cut before the tool's name leaves no call to give, and still no answer to take for a whole one
+		turn.called = true
+		if named {
+			called(name, arguments)
+		}
+		if usage == nil {
+			usage = &InferUsage{}
+		}
+		usage.outputCut = true
+		// it holds the half as text, where the call's next request has a call and its result
+		instance.closeConversation()
+		turn.usage = usage
+		return turn, nil
 	}
 	// the conversation now holds the earlier turns, the message sent and the answer
 	instance.history, err = inferEngineHistoryHash(config, slices.Concat(history, []*inferEngineMessage{last, turn.message}))
@@ -553,7 +585,7 @@ func (self *inferEngineHelper) stream(ctx context.Context, params *inferEngineGe
 		return
 	}
 	if usage != nil {
-		emit(&InferEvent{Kind: InferEventUsage, Usage: usage})
+		emit(&InferEvent{Kind: InferEventUsage, Usage: usage, Cut: usage.outputCut})
 	}
 	emit(&InferEvent{Kind: InferEventEnd})
 }
@@ -628,7 +660,7 @@ func (self *inferEngineHelper) run(ctx context.Context, params *inferEngineGener
 	return turn.usage, nil
 }
 
-// Both turns' usage together, either nil.
+// Both turns' usage together, either nil. The second's answer is the call's, so its end is too.
 func inferEngineUsageSum(first *InferUsage, second *InferUsage) *InferUsage {
 	switch {
 	case first == nil:
@@ -641,5 +673,6 @@ func inferEngineUsageSum(first *InferUsage, second *InferUsage) *InferUsage {
 		OutputTokens:    first.OutputTokens + second.OutputTokens,
 		CachedTokens:    first.CachedTokens + second.CachedTokens,
 		ReasoningTokens: first.ReasoningTokens + second.ReasoningTokens,
+		outputCut:       second.outputCut,
 	}
 }

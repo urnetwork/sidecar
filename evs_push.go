@@ -884,7 +884,7 @@ func (self *EvsRepo) pinPushRef(ctx context.Context, refId Id, refName []byte) (
 				Generation: repoKey.Generation(), keys: result.keys, floors: map[string]uint64{},
 				slotKeyed: evsRepoSlotKeyed(repo), refName: refName, repoKind: repo.GetKind(),
 			}
-			sidecarId, err := self.client.sidecarId()
+			sidecarId, err := self.client.ownSidecarId()
 			if err != nil {
 				return nil, err
 			}

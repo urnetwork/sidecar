@@ -420,8 +420,8 @@ func (self *indexEvsStore) Read(ctx context.Context, file *indexFileVersion) ([]
 
 // See indexRefStore.
 func (self *indexEvsStore) Commit(ctx context.Context, push *indexPush) (*indexCommitted, error) {
-	// who signs, read before the push: this device can close as the push is answered, and has no identity then
-	signer, err := self.repo.client.sidecarId()
+	// before the write, since the device may leave its network while evs answers
+	signer, err := self.repo.client.ownSidecarId()
 	if err != nil {
 		return nil, err
 	}
@@ -514,8 +514,8 @@ func indexEraseRefusalOfEvs(err error) error {
 
 // See indexEraseStore.
 func (self *indexEvsStore) Closure(ctx context.Context, closure *indexClosurePush) (*indexCommitted, error) {
-	// who signs, read before the push: this device can close as the push is answered, and has no identity then
-	signer, err := self.repo.client.sidecarId()
+	// before the write, as in Commit
+	signer, err := self.repo.client.ownSidecarId()
 	if err != nil {
 		return nil, err
 	}
@@ -646,7 +646,7 @@ func (self *indexEvsStore) Retained(ctx context.Context, args *indexRetainedArgs
 		}
 		return true, nil
 	}
-	sidecarId, err := self.repo.client.sidecarId()
+	sidecarId, err := self.repo.client.ownSidecarId()
 	if err != nil {
 		return false, false, err
 	}

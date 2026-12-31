@@ -69,11 +69,22 @@ func (self *harnessQuestions) threadFiled(ctx context.Context, wait *harnessQues
 	}
 }
 
-// Closes the threads wait was filed as with what settled it.
+// Closes the threads wait was filed as with what settled it, once. Whoever comes second returns as they are closed.
 func (self *harnessQuestions) closeThread(ctx context.Context, wait *harnessQuestionWait, answer *HarnessQuestionResolution) {
 	self.stateLock.Lock()
-	filed := wait.filed
+	filed, others, closed := wait.filed, wait.threadsClosed, make(chan struct{})
+	if others == nil {
+		wait.threadsClosed = closed
+	}
 	self.stateLock.Unlock()
+	if others != nil {
+		select {
+		case <-others:
+		case <-ctx.Done():
+		}
+		return
+	}
+	defer close(closed)
 	if filed {
 		self.harness.threads.questionAnswered(ctx, &wait.request, answer)
 	}

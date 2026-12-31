@@ -621,7 +621,7 @@ func (self *EvsRepo) Erasures(ctx context.Context) ([]*SidecarErasure, error) {
 	if err := self.deriveHolders(ctx, states, marks); err != nil {
 		return nil, err
 	}
-	sidecarId, err := self.client.sidecarId()
+	sidecarId, err := self.client.ownSidecarId()
 	if err != nil {
 		return nil, err
 	}

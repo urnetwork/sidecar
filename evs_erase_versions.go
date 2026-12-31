@@ -550,7 +550,7 @@ func (self *EvsRepo) EraseOlderVersions(ctx context.Context, args *EvsEraseOlder
 		return nil, fmt.Errorf("%w: older versions of no erasure", ErrEvsWriteInvalid)
 	}
 	settings := self.client.settings
-	sidecarId, err := self.client.sidecarId()
+	sidecarId, err := self.client.ownSidecarId()
 	if err != nil {
 		return nil, err
 	}

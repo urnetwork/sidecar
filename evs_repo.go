@@ -651,7 +651,7 @@ func (self *EvsRepo) DeleteOwned(ctx context.Context, now bool) error {
 	if self.administers() {
 		return self.Delete(ctx, now)
 	}
-	sidecarId, err := self.client.sidecarId()
+	sidecarId, err := self.client.ownSidecarId()
 	if err != nil {
 		return err
 	}

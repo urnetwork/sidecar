@@ -501,6 +501,7 @@ type harnessQuestionWait struct {
 	filed            bool                       // its run ended while it waited, so threads name it; protected by the broker lock
 	driven           bool                       // a driven harness's own prompt, which only its own turn can take an answer to
 	answer           *HarnessQuestionResolution // written before closing done
+	threadsClosed    chan struct{}              // of the close of its threads with answer, nil before that begins; protected by the broker lock
 }
 
 // Coordinates question admission, durable outcomes, and person-text provenance.
@@ -649,8 +650,9 @@ func (self *HarnessQuestionRequest) asked() *HarnessToolResult {
 	return &HarnessToolResult{Text: string(text), Details: text, Trust: HarnessToolTrusted}
 }
 
-// Only the agent that asked may close a question. A withdrawal never refunds its prompt allowance.
-func (self *harnessQuestions) withdraw(call *HarnessCall, id Id, why string) (*HarnessToolResult, error) {
+// Only the agent that asked may close a question. A withdrawal never refunds its prompt allowance. The question's threads
+// are closed before the call answers: the run may end with it, and its end lists what still waits for the person.
+func (self *harnessQuestions) withdraw(ctx context.Context, call *HarnessCall, id Id, why string) (*HarnessToolResult, error) {
 	self.stateLock.Lock()
 	wait := self.active[id]
 	valid := wait != nil && wait.ready && wait.request.RunId == call.Run().Id() && wait.request.AgentId == call.AgentId()
@@ -661,6 +663,7 @@ func (self *harnessQuestions) withdraw(call *HarnessCall, id Id, why string) (*H
 	if err := self.resolve(wait, HarnessQuestionWithdrawn, nil, why); err != nil {
 		return nil, err
 	}
+	self.closeThread(ctx, wait, wait.answer)
 	details, _ := json.Marshal(wait.answer)
 	return &HarnessToolResult{Text: "Withdrawn: " + why, Details: details, Trust: HarnessToolTrusted}, nil
 }

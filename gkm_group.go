@@ -710,6 +710,10 @@ type gkmGroupManager struct {
 	// under flowLock: the first look at which the rows named no other device that held a vault's missing key, zero
 	// where the last look found one (vaultKeyWaiting)
 	noKeyHolderSince time.Time
+	// under flowLock: the drafted group whose id was taken while gkm showed no form of the repo, and when that was first
+	// so (isAbsentLong)
+	absentGroupId Id
+	absentSince   time.Time
 	// guards the two below; held for the wait's keychain record, and no lock but that record's is taken under it
 	otherLogLock sync.Mutex
 	// how long the records' refusal under the state's log goes without an alarm, nil for none noted (gkm_log.go)

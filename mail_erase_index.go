@@ -146,10 +146,6 @@ func eraseIndexOf(ctx context.Context, repo *EvsRepo, refName []byte, args *eras
 	if err != nil {
 		return nil, err
 	}
-	eraserId, err := repo.client.sidecarId()
-	if err != nil {
-		return nil, err
-	}
 	repoKey, err := repo.client.args.Gkm.CurrentRepoKey(ctx, repo.repoId)
 	if err != nil {
 		return nil, err
@@ -162,6 +158,10 @@ func eraseIndexOf(ctx context.Context, repo *EvsRepo, refName []byte, args *eras
 	if format == nil {
 		format = DefaultIndexFormatSettings()
 	}
+	sidecarId, err := repo.client.ownSidecarId()
+	if err != nil {
+		return nil, err
+	}
 	repoId := repo.repoId
 	authority := args.authority
 	return mailEraseIndexOver(&indexEraserArgs{
@@ -169,7 +169,7 @@ func eraseIndexOf(ctx context.Context, repo *EvsRepo, refName []byte, args *eras
 		isAdmin: func(file *indexFileVersion) bool {
 			return authority != nil && authority.Erases(repoId, file.signerSidecarId)
 		},
-		format: format, settings: args.settings, eraser: eraserId,
+		format: format, settings: args.settings, eraser: sidecarId,
 		complete: func(ctx context.Context, erasureIds []Id) (map[Id]bool, error) {
 			erasures, err := repo.ReadErasures(ctx, 0)
 			if err != nil {

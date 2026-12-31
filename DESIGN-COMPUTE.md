@@ -26842,6 +26842,7 @@ All before the first release.
 | Git writes it, such as `plum` | its main branch as it is now, until a script changes a file there or runs git. From then on a working copy on this device: one for the person, and one for each agent's run | everything our git does. `git commit` and `git push` publish. Until then nobody else has the change, and `ur bash` says so once |
 | any other, such as `notes` | as it is now, always | what reads: `log`, `diff`, `show`, `status`, `blame`. Each save is a commit (§11.12's export), so there is nothing to commit, and git says that |
 
+- **A folder is removed only where all of it is an export** (2026-12-31). A working copy can hold commits and changes that are nowhere else, and which of the two rows a repository is in isn't always known. So the history is made again only over an export that holds nothing else: as many objects as it was made with, no ref of another name, and no file whose content isn't in it. Over anything else the command changes nothing and names the folder. An export is made beside its place and moved there whole.
 - **Names stay here.** A path is turned into the repository's id on the device, so no server sees a name (I-13).
 - **One network at a time,** the session's own, or the one `--network` names.
 - **A script starts** in its session's repository, such as `/evs/plum`, where it has one, otherwise in `/tmp`.

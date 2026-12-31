@@ -137,7 +137,8 @@ func newEvsGitReceiver(mounts *EvsMounts, mount *EvsLocalRepo) *EvsGitReceiver {
 // What git shows of a push to a device whose identity ended, as a sign-out, a start over or a close ends it.
 const evsGitNoIdentity = "this device is signed out or closing"
 
-// This sidecar's clients, whose commits a push may carry as new: the host's Sidecar.ClientIds, else this client.
+// This sidecar's clients, whose commits a push may carry as new: the host's Sidecar.ClientIds, else this client, and none
+// once the device left its network.
 func (self *EvsGitReceiver) ownClient() func(clientId Id) bool {
 	clientIds := []Id{}
 	if identity := self.client.args.Identity(); identity != nil {
@@ -445,7 +446,7 @@ func (self *EvsGitReceiver) receive(ctx context.Context, session *EvsGitReceiveS
 			return ng("a ref only the daemon names")
 		}
 	}
-	sidecarId, err := self.client.sidecarId()
+	sidecarId, err := self.client.ownSidecarId()
 	if err != nil {
 		return ng(evsGitNoIdentity)
 	}
@@ -2106,7 +2107,7 @@ func (self *EvsGitReceiver) recoverRef(ctx context.Context, refId Id, source *ev
 // Queues each conflict branch of this sidecar's that settle made before a crash took its queue entry: one with no
 // journal, now or at the restart, whose refs restartRefIds are.
 func (self *EvsGitReceiver) queueLeftConflicts(ctx context.Context, restartRefIds map[Id]bool) error {
-	sidecarId, err := self.client.sidecarId()
+	sidecarId, err := self.client.ownSidecarId()
 	if err != nil {
 		return err
 	}

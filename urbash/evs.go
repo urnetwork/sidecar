@@ -84,6 +84,8 @@ type Change struct {
 	saveCount int
 	// The open file whose content this is, nil for none.
 	opened *openFile
+	// The file came here from another name, which is saved with it.
+	isMoved bool
 }
 
 // The limits of the files of a script. DefaultSettings gives a desktop's; a phone and a page pass smaller ones.

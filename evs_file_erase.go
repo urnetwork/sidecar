@@ -972,11 +972,11 @@ func (self *EvsRepo) fileEraseMaxPaddedSize() uint64 {
 // Who this device is to the erasure (§11.12's reconcile row): its eraser, another admin's device, or any admin's once
 // the eraser no longer administers the repo.
 func (self *EvsRepo) fileEraseRole(ctx context.Context, erasureId Id) (IndexResumeRole, error) {
-	erasures, err := self.ReadErasures(ctx, 0)
+	sidecarId, err := self.client.ownSidecarId()
 	if err != nil {
 		return IndexResumeEraser, err
 	}
-	sidecarId, err := self.client.sidecarId()
+	erasures, err := self.ReadErasures(ctx, 0)
 	if err != nil {
 		return IndexResumeEraser, err
 	}

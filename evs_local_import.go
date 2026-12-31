@@ -228,7 +228,7 @@ func (self *EvsMounts) importRepo(ctx context.Context, repo *EvsRepo, args *EvsI
 	if sync == nil {
 		return nil, fmt.Errorf("%w: an import runs through the mount's sync engine", ErrEvsNotBuilt)
 	}
-	sidecarId, err := repo.client.sidecarId()
+	sidecarId, err := repo.client.ownSidecarId()
 	if err != nil {
 		return nil, err
 	}
@@ -1088,7 +1088,7 @@ func (self *EvsMounts) ImportStatus(ctx context.Context, repoId Id) (*EvsImportS
 	if !ok {
 		return nil, fmt.Errorf("%w: a repo no mount serves", ErrEvsImportRefused)
 	}
-	sidecarId, err := self.client.sidecarId()
+	sidecarId, err := self.client.ownSidecarId()
 	if err != nil {
 		return nil, err
 	}
