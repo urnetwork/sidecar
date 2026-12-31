@@ -102,7 +102,7 @@ func urApproveInPlace(ctx context.Context, cli *urCli, approvalId sidecar.Id, ag
 		return "", err
 	}
 	// the request waits on, and another device can still approve it
-	fmt.Fprintf(cli.stderr, "%s\n", sidecar.HarnessSanitizeLine(err.Error()))
+	fmt.Fprintf(cli.stderr, "%s\n", sidecar.HarnessSanitizeLine(urErrorText(err)))
 	return urApproveCommand(approvalId, urApproveElsewhere), nil
 }
 

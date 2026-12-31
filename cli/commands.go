@@ -626,7 +626,7 @@ func (self *urCli) commandExit(name string, err error) int {
 	if err != nil {
 		// a credential never reaches an error's text: errors carry codes, and RedactCredentials covers a key or an invite.
 		// What an error quotes may be a server's or another member's text, which a terminal takes no control from
-		reason := urTerminalText(urPlainReason(sidecar.RedactCredentials(err.Error())))
+		reason := urTerminalText(urPlainReason(sidecar.RedactCredentials(urErrorText(err))))
 		// a command whose exit code is part of its contract names it (ur record verify's 2)
 		code := urExitFailed
 		var exit *urExitError

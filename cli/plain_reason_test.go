@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -10,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/urnetwork/sidecar"
 )
 
 // No text of ur holds a number of the project's papers: a person can look none of them up. Every string of the
@@ -79,5 +82,54 @@ func TestUrPlainReason(t *testing.T) {
 	cli, _, stderr := newTestUrCli("")
 	if code := cli.commandExit("acl", errors.New("a raw link with no pin (§13.7)")); code == urExitOk || !strings.HasSuffix(strings.SplitN(stderr.String(), "\n", 2)[0], "ur acl: a raw link with no pin") {
 		t.Errorf("exit %d, printed %q", code, stderr.String())
+	}
+}
+
+// A command that fails because the person's storage can't be used yet says that alone, in the apps' words, whether this
+// process or the daemon met it. The exit code and the error itself stay.
+func TestUrSaysWhyStorageWaits(t *testing.T) {
+	for reason, c := range map[string]struct {
+		err   error
+		words string
+	}{
+		sidecar.RecordVaultWaitingNotReady:    {sidecar.ErrRecordVaultNotReady, "Your private storage is still being set up. Try again in a moment."},
+		sidecar.RecordVaultWaitingOtherDevice: {sidecar.ErrRecordVaultOtherDevice, "Open URnetwork on the device you set up first. It finishes setting up your private storage."},
+		sidecar.RecordVaultWaitingKey:         {sidecar.ErrRecordVaultKeyWaiting, "Open URnetwork on another of your devices. It gives this one the key to your private storage."},
+		sidecar.RecordVaultWaitingKeyNoDevice: {sidecar.ErrRecordVaultKeyNoDevice, "No other device of yours is known to hold the key to your private storage. Open your other devices: one of them may still have it."},
+		sidecar.StorageSwitching:              {&sidecar.StorageSwitchingError{}, "Your storage is moving. Try again in a moment."},
+		sidecar.StorageSwitchingWaits:         {&sidecar.StorageSwitchingError{Waits: true}, "Your storage is still moving. It continues when the device that holds it is online."},
+	} {
+		// what each failed says something of its own after the reason
+		for _, cause := range []error{sidecar.ErrProgramJournalUnavailable, sidecar.ErrSessionJournalSpooled} {
+			here := fmt.Errorf("%w: %w", c.err, cause)
+			answered := &sidecar.DaemonRpcError{Code: sidecar.DaemonRpcFailed, Message: here.Error(), Data: &sidecar.DaemonRpcErrorData{Reason: reason}}
+			for _, err := range []error{here, answered, fmt.Errorf("save: %w", answered)} {
+				if named := sidecar.RecordVaultWaitingReason(err); named != reason {
+					t.Fatalf("%v is named %q, not %q", err, named, reason)
+				}
+				for name, code := range map[string]int{"programs": urExitFailed, "install": urExitFailed, "record": 2} {
+					failed := err
+					if code != urExitFailed {
+						failed = &urExitError{code: code, err: err}
+					}
+					cli, stdout, stderr := newTestUrCli("")
+					if exit := cli.commandExit(name, failed); exit != code || stderr.String() != "ur "+name+": "+c.words+"\n" || stdout.Len() != 0 {
+						t.Errorf("%v: exit %d, printed %q and %q", err, exit, stderr.String(), stdout.String())
+					}
+				}
+				if plain := (&urPlainError{err: err}); plain.Error() != c.words || !errors.Is(plain, err) {
+					t.Errorf("a script reads %q", plain)
+				}
+			}
+		}
+	}
+	if len(urStorageWaitingWords) != 6 {
+		t.Errorf("%d reasons have words, and this test knows 6", len(urStorageWaitingWords))
+	}
+	// one that may have been done, and one with no reason, keep their own text
+	for _, err := range []error{sidecar.ErrSessionJournalSpooled, fmt.Errorf("%w: %w", sidecar.ErrRecordVaultNotReady, sidecar.ErrSidecarStoreUncertain)} {
+		if text := urErrorText(err); text != err.Error() {
+			t.Errorf("%v reads %q", err, text)
+		}
 	}
 }

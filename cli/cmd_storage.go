@@ -157,7 +157,7 @@ func runUrStorage(ctx context.Context, cli *urCli, options docopt.Opts) error {
 func printUrStorageReserve(ctx context.Context, cli *urCli, network string) error {
 	balance := &sidecar.ComputeBalance{}
 	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeBalance, &sidecar.DaemonComputeParams{Network: network}, false, balance); err != nil {
-		cli.printf("What is set aside for it cannot be read now: %v\n", err)
+		cli.printf("What is set aside for it cannot be read now: %s\n", urErrorText(err))
 		return nil
 	}
 	lines := urComputeStorageDeleteLines(balance)

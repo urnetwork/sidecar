@@ -173,7 +173,7 @@ func urWaitingDevices(ctx context.Context, cli *urCli, network string) ([]*sidec
 		if ctx.Err() != nil {
 			return nil, err
 		}
-		fmt.Fprintf(cli.stderr, "Devices that wait to be let in can't be listed now: %v\n", err)
+		fmt.Fprintf(cli.stderr, "Devices that wait to be let in can't be listed now: %s\n", urErrorText(err))
 		return nil, nil
 	}
 	return waiting.Devices, nil
