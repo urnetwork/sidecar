@@ -568,8 +568,8 @@ func (self *SearchCache) loadRefWithLock(repoId Id, refId Id) (*SearchCacheRef, 
 			ref.erasures = *wire.Erasures
 		}
 		for _, erased := range wire.Erased {
-			key, err := hex.DecodeString(erased.Key)
-			if err != nil || len(key) != indexIdByteCount {
+			key, err := ParseIdDigits(erased.Key)
+			if err != nil {
 				// a mask that does not read could unmask an erased document: the ref masks everything instead
 				ref.ErasedOverflow = true
 				continue
@@ -1050,11 +1050,7 @@ func (self *SearchCache) RepoIds() ([]Id, error) {
 	for _, entry := range entries {
 		// searchCacheRefName's first part
 		name, _, _ := strings.Cut(entry.Name, "/")
-		decoded, err := hex.DecodeString(name)
-		if err != nil {
-			continue
-		}
-		if repoId, err := IdFromBytes(decoded); err == nil && !held[repoId] {
+		if repoId, err := ParseIdDigits(name); err == nil && !held[repoId] {
 			held[repoId] = true
 			repoIds = append(repoIds, repoId)
 		}
@@ -1288,11 +1284,11 @@ func (self *SearchCacheRecordFrames) FileId() (Id, error) {
 	if self.meta.FileId == "" {
 		return Id{}, ErrSearchCacheKeysLacking
 	}
-	decoded, err := hex.DecodeString(self.meta.FileId)
-	if err != nil || len(decoded) != len(Id{}) {
+	fileId, err := ParseIdDigits(self.meta.FileId)
+	if err != nil {
 		return Id{}, self.cache.readFailed(self.key, ErrSidecarStoreFailed)
 	}
-	return Id(decoded), nil
+	return fileId, nil
 }
 
 // The record body's length.

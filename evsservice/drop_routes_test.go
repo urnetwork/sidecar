@@ -283,10 +283,12 @@ func TestDropRoutesQueueADryRun(t *testing.T) {
 	if _, found, _ := fixture.host.Redis.Get(fixture.ctx, DropHintKey(fixture.repoId)); !found {
 		t.Fatal("a dry run set no hint")
 	}
-	recorder = fixture.serve(http.MethodGet, fixture.path("/preview/"+sidecar.EvsKeyId(previewId)), adminToken, nil)
-	got := &protocol.EvsDropPreviewReply{}
-	if recorder.Code != http.StatusOK || proto.Unmarshal(recorder.Body.Bytes(), got) != nil || got.State != protocol.EvsDropPreviewState_EVS_DROP_PREVIEW_QUEUED {
-		t.Fatalf("GET of a queued dry run: %d", recorder.Code)
+	for _, text := range []string{sidecar.EvsKeyId(previewId), previewId.String()} {
+		recorder = fixture.serve(http.MethodGet, fixture.path("/preview/"+text), adminToken, nil)
+		got := &protocol.EvsDropPreviewReply{}
+		if recorder.Code != http.StatusOK || proto.Unmarshal(recorder.Body.Bytes(), got) != nil || got.State != protocol.EvsDropPreviewState_EVS_DROP_PREVIEW_QUEUED {
+			t.Fatalf("GET of a queued dry run by %s: %d", text, recorder.Code)
+		}
 	}
 	requireRefusal(t, fixture.serve(http.MethodGet, fixture.path("/preview/"+sidecar.EvsKeyId(testId("unknown"))), adminToken, nil),
 		http.StatusNotFound, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND)

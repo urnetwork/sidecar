@@ -261,7 +261,7 @@ func runUrApprovalsTakeBack(ctx context.Context, cli *urCli, network string, opt
 	if err != nil {
 		return err
 	}
-	index := slices.IndexFunc(reading.Approvals, func(approval *sidecar.StandingApproval) bool { return approval.Id == id })
+	index := slices.IndexFunc(reading.Approvals, func(approval *sidecar.StandingApproval) bool { return sidecar.ToolKindIdSame(approval.Id, id) })
 	if index < 0 {
 		// one that the list leaves out can stand all the same
 		if reading.More || 0 < len(reading.Unread) {

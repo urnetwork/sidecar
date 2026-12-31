@@ -102,6 +102,7 @@ func TestEvsLocalHttpRefusals(t *testing.T) {
 	evsTestHttpFront(t, receiver, listener)
 	base := "http://127.0.0.1:" + strconv.Itoa(listener.Port())
 	path := "/" + evsUrlId(receiver.mount.RepoId) + ".git/info/refs?service=git-upload-pack"
+	dashed := "/" + receiver.mount.RepoId.String() + ".git/info/refs?service=git-upload-pack"
 	get := func(host string, user string, password string, path string) int {
 		request, err := http.NewRequest(http.MethodGet, base+path, nil)
 		if err != nil {
@@ -135,6 +136,10 @@ func TestEvsLocalHttpRefusals(t *testing.T) {
 		{name: "a wrong Host", host: "attacker.example", user: EvsGitHttpUser, password: password, want: http.StatusMisdirectedRequest, path: path},
 		{name: "a repo no mount serves", user: EvsGitHttpUser, password: password, want: http.StatusUnauthorized, path: "/" + evsUrlId(evsTestId("other repo")) + ".git/info/refs"},
 		{name: "the mount's credential", user: EvsGitHttpUser, password: password, want: http.StatusOK, path: path},
+		// the id's other form opens what the first does and nothing more
+		{name: "no credential, the id with dashes", want: http.StatusUnauthorized, path: dashed},
+		{name: "a wrong password, the id with dashes", user: EvsGitHttpUser, password: strings.Repeat("0", len(password)), want: http.StatusUnauthorized, path: dashed},
+		{name: "the mount's credential, the id with dashes", user: EvsGitHttpUser, password: password, want: http.StatusOK, path: dashed},
 	}
 	for _, c := range cases {
 		if got := get(c.host, c.user, c.password, c.path); got != c.want {
@@ -432,4 +437,28 @@ func TestEvsLocalSshCloneAndPush(t *testing.T) {
 	if out, ok := evsTestGitWith(t, []string{"GIT_SSH_COMMAND=" + stranger}, "clone", "-q", url, filepath.Join(t.TempDir(), "stranger")); ok {
 		t.Fatalf("an unknown key cloned: %s", out)
 	}
+}
+
+// Both fronts find a mount by its repo's id in either form.
+func TestEvsLocalFrontsReadARepoIdInEachForm(t *testing.T) {
+	asked := Id{}
+	find := func(repoId Id) (*EvsMounts, *EvsLocalRepo, bool) {
+		asked = repoId
+		return nil, &EvsLocalRepo{RepoId: repoId}, true
+	}
+	httpFront, sshFront := &EvsGitHttpFront{find: find}, &EvsGitSshFront{find: find}
+	checkIdReader(t, "the http front", func(text string) (Id, error) {
+		asked = Id{}
+		if _, _, ok := httpFront.mountOf("/" + text + ".git/info/refs"); !ok {
+			return asked, errors.New("no mount")
+		}
+		return asked, nil
+	})
+	checkIdReader(t, "the ssh front", func(text string) (Id, error) {
+		asked = Id{}
+		if _, _, _, ok := sshFront.commandOf("git-upload-pack '/" + text + ".git'"); !ok {
+			return asked, errors.New("no mount")
+		}
+		return asked, nil
+	})
 }

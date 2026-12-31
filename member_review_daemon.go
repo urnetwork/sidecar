@@ -151,7 +151,7 @@ func (self *memberReviewDaemon) opening(ctx context.Context, call *DaemonCall) (
 // The daemon's member scope, where params name exactly its network, device, generation and member. Busy is no answer about
 // the member, so it looks again for memberReviewScopeBusyWait; what lasts is refused at once.
 func memberReviewScopeOf(ctx context.Context, call *DaemonCall, params *MemberReviewScope) (*MemberTeamScope, error) {
-	if params.Network != call.NetworkId.String() || params.SidecarId == (Id{}) || params.Generation <= 0 || params.MemberId == (Id{}) {
+	if !ToolIdNames(params.Network, call.NetworkId) || params.SidecarId == (Id{}) || params.Generation <= 0 || params.MemberId == (Id{}) {
 		return nil, ErrMemberTeamScopeRefused
 	}
 	scope, err := call.Sidecar.captureDaemonMemberTeamScope(ctx, params.MemberId)

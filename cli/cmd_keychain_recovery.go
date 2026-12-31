@@ -101,7 +101,7 @@ func urRecoveryCodeStanding(ctx context.Context, cli *urCli, network string) (no
 		return false, false
 	}
 	networks := slices.DeleteFunc(status.Networks, func(one urNetworkStatus) bool {
-		return network != "" && one.NetworkId.String() != network && one.Name != network
+		return network != "" && !sidecar.ToolIdNames(network, one.NetworkId) && one.Name != network
 	})
 	if len(networks) != 1 {
 		return false, false

@@ -632,7 +632,7 @@ func (self *DirectoryClient) loadErasedWithLock(part *directoryRevocations) {
 		return
 	}
 	for text, row := range document.Requests {
-		if requestId, err := directoryParseIdText(text); err == nil && row != nil {
+		if requestId, err := ParseIdDigits(text); err == nil && row != nil {
 			if _, ok := part.erased[requestId]; !ok {
 				part.erased[requestId] = row
 			}
@@ -672,7 +672,7 @@ func (self *DirectoryClient) loadLapsedWithLock(part *directoryRevocations) {
 		return
 	}
 	for text, version := range document.Requests {
-		if requestId, err := directoryParseIdText(text); err == nil && version != 0 {
+		if requestId, err := ParseIdDigits(text); err == nil && version != 0 {
 			if _, ok := part.lapsedVersions[requestId]; !ok {
 				part.lapsedVersions[requestId] = version
 			}

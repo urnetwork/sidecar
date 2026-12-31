@@ -857,6 +857,10 @@ func (self *SearchTools) toolGroupOf(env *SearchToolEnv, group *SearchGroup, rea
 	key := id(group.Key)
 	if runId, ok := strings.CutPrefix(group.Key, searchGroupRunPrefix); ok {
 		key = searchGroupRunPrefix + id(runId)
+	} else if parts := strings.SplitN(group.Key, "/", 3); len(parts) == 3 {
+		if agentId, ok := strings.CutPrefix(parts[2], searchGroupAgentIdPrefix); ok {
+			key = parts[0] + "/" + parts[1] + "/" + searchGroupAgentIdPrefix + id(agentId)
+		}
 	}
 	out := &SearchToolGroup{
 		Key: key, AgentLabel: text(group.AgentLabel), AgentId: id(group.AgentId), Trust: string(group.Trust), Stub: group.Stub,

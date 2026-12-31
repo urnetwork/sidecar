@@ -61,7 +61,7 @@ func runUrLoginRecover(ctx context.Context, cli *urCli, options docopt.Opts) err
 	}
 	network, state := urOptionString(options, "--network"), status.State
 	for _, hosted := range status.Networks {
-		if network != "" && (network == hosted.Name || network == hosted.NetworkId.String()) {
+		if network != "" && (network == hosted.Name || sidecar.ToolIdNames(network, hosted.NetworkId)) {
 			// the network's own: the state above is the first one's
 			state = hosted.State
 		}

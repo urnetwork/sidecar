@@ -12,7 +12,6 @@
 package sidecar
 
 import (
-	"encoding/hex"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -135,11 +134,8 @@ func evsServedRepo(remote string) (Id, bool) {
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https" && parsed.Scheme != "ssh") {
 		return Id{}, false
 	}
-	value, err := hex.DecodeString(strings.TrimSuffix(strings.Trim(parsed.Path, "/"), evsLocalBareRepoExtension))
-	if err != nil || len(value) != len(Id{}) {
-		return Id{}, false
-	}
-	return Id(value), true
+	repoId, err := ParseId(strings.TrimSuffix(strings.Trim(parsed.Path, "/"), evsLocalBareRepoExtension))
+	return repoId, err == nil
 }
 
 // The repo client mounts for tree, whichever path to it either names: the mount of that very tree, else the one of another

@@ -387,7 +387,7 @@ func (self *Harness) gitStoreDirectory(url string) string {
 	if err != nil {
 		return ""
 	}
-	if identity := network.Identity(); client == nil || identity == nil || remote.Network != identity.NetworkId.String() {
+	if identity := network.Identity(); client == nil || identity == nil || !ToolIdNames(remote.Network, identity.NetworkId) {
 		return ""
 	}
 	return client.gitStoreDirectory(remote.RepoId)

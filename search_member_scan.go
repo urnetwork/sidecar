@@ -224,8 +224,8 @@ func (self *memberSearchSource) recordIndexRows(ctx context.Context, repo *Searc
 		}
 		if repo.Kind == protocol.RepoKind_REPO_KIND_VAULT && row.fields[indexFieldFirstRegistered] == "turn" {
 			run := row.fields[indexFieldFirstRegistered+4]
-			prefix := "turn/" + run + "/"
-			return len(run) == 2*len(Id{}) && strings.HasPrefix(row.locator, prefix) && len(row.locator) == len(prefix)+2*len(Id{}) &&
+			node, ok := strings.CutPrefix(row.locator, "turn/"+run+"/")
+			return ok && isIdDigits(run) && isIdDigits(node) &&
 				membership()[name{ref: ref, path: "run/" + run}] == RecordKindRun
 		}
 		kind, ok := membership()[name{ref: ref, path: row.locator}]

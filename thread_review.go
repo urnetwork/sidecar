@@ -92,16 +92,13 @@ func (self *ThreadReviewRow) Marks() []string {
 // The short identity used by a row, the CLI and its ID parameter.
 func threadReviewId(id Id) string { return hex.EncodeToString(id[:]) }
 
-// The only accepted id format at an action boundary.
+// The one id of a thread that a caller names, whole, in either form.
 func threadReviewParseId(text string) (Id, error) {
-	if !threadFinishHex(text, recordIdByteCount) {
+	id, err := ParseId(text)
+	if err != nil || id == (Id{}) {
 		return Id{}, ErrThreadInvalid
 	}
-	data, err := hex.DecodeString(text)
-	if err != nil {
-		return Id{}, ErrThreadInvalid
-	}
-	return Id(data), nil
+	return id, nil
 }
 
 // A source may be a signed-in run, a harness session or a registered folder.

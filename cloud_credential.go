@@ -154,11 +154,8 @@ func (self *CloudCredentialStore) StackIds() ([]Id, error) {
 	ids := make([]Id, 0, len(names))
 	for _, name := range slices.Compact(names) {
 		suffix, ok := strings.CutPrefix(name, cloudCredentialRecordPrefix)
-		var id Id
-		if !ok || len(suffix) != hex.EncodedLen(len(id)) {
-			return nil, ErrCloudCredentialUnreadable
-		}
-		if _, err := hex.Decode(id[:], []byte(suffix)); err != nil || id == (Id{}) || cloudCredentialRecordName(id) != name {
+		id, err := ParseIdDigits(suffix)
+		if !ok || err != nil || id == (Id{}) {
 			return nil, ErrCloudCredentialUnreadable
 		}
 		ids = append(ids, id)

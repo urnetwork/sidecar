@@ -133,7 +133,7 @@ func (self *GkmEngine) serveRecoveryWrapBatch(request *GkmRequest) {
 // Only the moved form's current repo admin may carry recovery wraps of the exact verified generation.
 func (self *GkmEngine) checkMovedRecoveryBatch(request *GkmRequest, batch *gkmWrapBatchContext) bool {
 	query := request.Http.URL.Query()
-	migration, err := parseGkmHexId(query.Get("migration"))
+	migration, err := parseGkmRequestId(query.Get("migration"))
 	if err != nil || migration == (sidecar.Id{}) || len(query["migration"]) != 1 {
 		request.BadRequest()
 		return false

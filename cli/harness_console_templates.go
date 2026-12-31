@@ -75,6 +75,7 @@ func (self *urTemplateConsole) load(ctx context.Context, view *urHarnessView) {
 		return
 	}
 	self.repositoryInput = false
+	self.request.Repository = sidecar.ToolIdTextOf(self.request.Repository)
 	self.request.Template = row.Id
 	self.request.PreviewSha256 = ""
 	preview := &sidecar.ProgramTemplatePreview{}

@@ -108,7 +108,7 @@ func enclaveKeeperChoice(choice string) (Id, error) {
 		return Id{}, nil
 	}
 	id, err := ParseId(choice)
-	if err != nil || id == (Id{}) || choice != id.String() {
+	if err != nil || id == (Id{}) {
 		return Id{}, ErrEnclaveSettingsInvalid
 	}
 	return id, nil
@@ -195,6 +195,7 @@ func (self *EnclaveKeeperSettings) review(ctx context.Context, enclaveId Id, cho
 	if err != nil || enclaveId == (Id{}) {
 		return nil, nil, ErrEnclaveSettingsInvalid
 	}
+	choice = ToolIdTextOf(choice)
 	read, err := self.local.store.Read(ctx, enclaveId)
 	if err != nil {
 		return nil, nil, err
@@ -330,7 +331,7 @@ func (self *EnclaveKeeperSettings) Confirm(ctx context.Context, review EnclaveKe
 // The CLI and SDK both verify a displayed review before accepting it as a
 // proposal. The underlying device checks the current facts again on use.
 func (self *EnclaveKeeperReview) Matches(name string, id Id, choice string) bool {
-	if self == nil || id == (Id{}) || self.EnclaveId != id || self.Name != name || self.Choice != choice ||
+	if self == nil || id == (Id{}) || self.EnclaveId != id || self.Name != name || !ToolIdSame(self.Choice, choice) ||
 		self.NetworkId == (Id{}) || self.MemberId == (Id{}) || self.DeviceId == (Id{}) || self.Incarnation == 0 ||
 		self.Terms == "" || self.CommitmentNanoUsd < 0 || !self.CommitmentKnown && self.CommitmentNanoUsd != 0 ||
 		self.MonthNanoUsd < 0 || self.Eligible && self.Refusal != "" {

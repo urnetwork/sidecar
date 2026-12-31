@@ -25,6 +25,9 @@ DAYS = {
     '2026-12-30': [
         1709, 1710, 1711, 1715, 1716, 1717, 1734,
     ],
+    '2026-12-31': [
+        1740,
+    ],
 }
 DATES = {_n: _day for _day, _ns in DAYS.items() for _n in _ns}
 MAXD = max(DATES)

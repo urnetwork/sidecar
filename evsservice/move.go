@@ -110,7 +110,7 @@ func (self *EvsEngine) moveSource(request *EvsRequest, protected bool) {
 	if protected {
 		query := request.Http.URL.Query()
 		if query.Has("cut") {
-			cut, err = parseEvsHexId(query.Get("cut"))
+			cut, err = sidecar.ParseId(query.Get("cut"))
 			if err != nil || cut == (sidecar.Id{}) || len(query["cut"]) != 1 {
 				request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 				return

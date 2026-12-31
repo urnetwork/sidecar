@@ -790,12 +790,11 @@ func teamAgentRequestDevice(action *protocol.CanonicalAction) (Id, bool) {
 		return Id{}, false
 	}
 	text, ok := strings.CutPrefix(action.GetGrantDst()[0], "sidecar:")
-	raw, err := hex.DecodeString(text)
-	if !ok || err != nil {
+	device, err := ParseIdDigits(text)
+	if !ok || err != nil || device == (Id{}) {
 		return Id{}, false
 	}
-	device, err := IdFromBytes(raw)
-	return device, err == nil && device != (Id{})
+	return device, true
 }
 
 // Takes a waiting request that this device filed back.

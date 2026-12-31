@@ -989,7 +989,7 @@ func (self *DirectoryAccessRequests) receivedRequests() map[Id]bool {
 	received := map[Id]bool{}
 	if kept, err := self.loadReceipts(); err == nil {
 		for text := range kept.Receipts {
-			if requestId, err := directoryParseIdText(text); err == nil {
+			if requestId, err := ParseIdDigits(text); err == nil {
 				received[requestId] = true
 			}
 		}

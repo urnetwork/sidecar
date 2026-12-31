@@ -118,7 +118,7 @@ func urBurnerLogin(ctx context.Context, cli *urCli, network string, name string)
 		if login.EntryId == nil {
 			continue
 		}
-		if login.EntryId.String() == name {
+		if sidecar.ToolIdNames(name, *login.EntryId) {
 			return login, nil
 		}
 		if strings.EqualFold(login.Address, name) || strings.EqualFold(login.Username, name) || strings.EqualFold(login.Title, name) {
@@ -154,7 +154,7 @@ func urOwnScope(ctx context.Context, cli *urCli, network string) (*sidecar.Membe
 	}
 	hosted := []urNetworkStatus{}
 	for _, own := range status.Networks {
-		if own.SidecarId != nil && (own.NetworkId.String() == network || len(status.Networks) == 1) {
+		if own.SidecarId != nil && (sidecar.ToolIdNames(network, own.NetworkId) || len(status.Networks) == 1) {
 			hosted = append(hosted, own)
 		}
 	}

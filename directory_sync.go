@@ -260,10 +260,10 @@ func (self DirectoryCardsUnavailable) Lease(repoId Id, prefix string, callback f
 // ref's root, d/ or r/ (D-MCP-31).
 func DirectoryLeasePathAllowed(prefix string) bool {
 	parts := strings.Split(prefix, "/")
-	if len(parts) != 4 || parts[0] != "q" || len(parts[1]) != 2 || len(parts[2]) != 2*len(Id{}) {
+	if len(parts) != 4 || parts[0] != "q" || len(parts[1]) != 2 || !isIdDigits(parts[2]) {
 		return false
 	}
-	return parts[3] == "" || len(parts[3]) == 2*len(Id{})
+	return parts[3] == "" || isIdDigits(parts[3])
 }
 
 // Whether the cards ref path is one a sync keeps: a notice, a card or a repo file, as directory_format.go builds them.
@@ -274,7 +274,7 @@ func directoryCardPathKept(path string) bool {
 	case len(parts) == 4 && parts[0] == "q":
 		return DirectoryLeasePathAllowed(path) && parts[3] != ""
 	case len(parts) == 3 && (parts[0] == "d" || parts[0] == "r"):
-		return len(parts[1]) == 2 && len(parts[2]) == 2*len(Id{})
+		return len(parts[1]) == 2 && isIdDigits(parts[2])
 	}
 	return false
 }

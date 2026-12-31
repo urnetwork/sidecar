@@ -65,6 +65,10 @@ func TestGkmReaderKeyUploadLandsAndReadsBack(t *testing.T) {
 	if recorder.Code != http.StatusOK || !bytes.Equal(recorder.Body.Bytes(), readerKey) {
 		t.Errorf("read back: %d", recorder.Code)
 	}
+	recorder = fixture.serve(http.MethodGet, "/gkm/reader-key/"+world.device.sidecarId.String(), world.token, nil)
+	if recorder.Code != http.StatusOK || !bytes.Equal(recorder.Body.Bytes(), readerKey) {
+		t.Errorf("read back by the id with dashes: %d", recorder.Code)
+	}
 	if recorder := fixture.serve(http.MethodGet, "/gkm/reader-key/"+sidecar.EvsKeyId(testId("sc-none")), world.token, nil); recorder.Code != http.StatusNotFound {
 		t.Errorf("a sidecar with none: %d", recorder.Code)
 	}

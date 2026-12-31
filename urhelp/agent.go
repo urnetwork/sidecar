@@ -23,7 +23,7 @@ func AgentLine(line string) string {
 // HarnessSettings.CommandText: ur's daemon, each app and ur.io's page.
 func AgentText(words []string, usage string) string {
 	book := Embedded()
-	if book.Text(words) == nil {
+	if len(words) == 0 || book.Text(words) == nil {
 		return ""
 	}
 	command := NewCommand(words[0], "  "+AgentLine(usage), "")

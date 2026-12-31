@@ -6,7 +6,6 @@
 package sidecar
 
 import (
-	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -153,14 +152,14 @@ func indexFileName(row *indexRow) (*FileName, error) {
 	for field, value := range row.fields {
 		switch field {
 		case 6, 9:
-			id, err := hex.DecodeString(value)
-			if err != nil || len(id) != indexIdByteCount || value != strings.ToLower(value) || bytes.Equal(id, make([]byte, indexIdByteCount)) {
+			id, err := ParseIdDigits(value)
+			if err != nil || id == (Id{}) {
 				return nil, indexMalformed("invalid name identity")
 			}
 			if field == 6 {
-				file.FileId = Id(id)
+				file.FileId = id
 			} else {
-				file.WriterId = Id(id)
+				file.WriterId = id
 			}
 		case 7:
 		case 8:

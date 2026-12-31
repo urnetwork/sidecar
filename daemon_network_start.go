@@ -51,7 +51,7 @@ func (self *Daemon) networkStart(ctx context.Context, call *DaemonCall) (any, er
 		// the decoder's error can quote what it read
 		return nil, errors.New("network.start takes {network, expected_member_id, recovery_key_sha256, client_jwt}")
 	}
-	if params.ExpectedMemberId == "" || params.ExpectedMemberId != call.Sidecar.Enrollment().MemberId {
+	if params.ExpectedMemberId == "" || !ToolIdSame(params.ExpectedMemberId, call.Sidecar.Enrollment().MemberId) {
 		return nil, ErrSidecarOtherMember
 	}
 	var client *SidecarAuthClientResult
@@ -126,7 +126,7 @@ func (self *Daemon) unlockNetworkStart(ctx context.Context, call *DaemonCall, pa
 		return err
 	}
 	// the prompt can stand for minutes
-	if params.ExpectedMemberId != call.Sidecar.Enrollment().MemberId {
+	if !ToolIdSame(params.ExpectedMemberId, call.Sidecar.Enrollment().MemberId) {
 		return ErrSidecarOtherMember
 	}
 	if call.SessionDone != nil {

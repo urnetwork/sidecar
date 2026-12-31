@@ -1754,7 +1754,7 @@ func (self *EvsClient) cacheRead(
 			}
 			cached.objects = append(cached.objects, name)
 		case protocol.EvsReadObjectKind_EVS_READ_OBJECT_SLOT:
-			if len(objectId) != 16 || DefaultEvsFormatSettings().SlotMaxByteCount < int(blob.Size()) {
+			if !isIdDigits(key.id) || DefaultEvsFormatSettings().SlotMaxByteCount < int(blob.Size()) {
 				continue
 			}
 			// a slot copy as this read fetched it, replacing the one held: evs rewrites a slot only to drop erased keys

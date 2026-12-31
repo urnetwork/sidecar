@@ -23,7 +23,6 @@ package cli
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -344,10 +343,8 @@ func (self *urEnclaveExitLinkSource) ComputeExitLinks(selector string) []*bridge
 // An enclave route's exit as the exit links spell it: a sidecar's id in its text form, where the route holds it in hex.
 func urEnclaveExitSelector(exit string) string {
 	if encoded, ok := strings.CutPrefix(exit, "sidecar:"); ok {
-		if decoded, err := hex.DecodeString(encoded); err == nil {
-			if sidecarId, err := sidecar.IdFromBytes(decoded); err == nil {
-				return "sidecar:" + sidecarId.String()
-			}
+		if sidecarId, err := sidecar.ParseIdDigits(encoded); err == nil {
+			return "sidecar:" + sidecarId.String()
 		}
 	}
 	return exit

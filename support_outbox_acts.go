@@ -187,6 +187,7 @@ func (self *SupportClient) Resend(ctx context.Context, clientRef string) (*Suppo
 	if !self.settings.ServiceEnabled {
 		return nil, ErrSupportUnavailable
 	}
+	clientRef = ToolIdDigits(clientRef)
 	if !supportOutboxClientRef(clientRef) {
 		return nil, supportRefused(SupportRefusalNotFound)
 	}
@@ -301,6 +302,7 @@ func (self *SupportClient) resendLimitRefusal(state *supportState, item *support
 // outbox does not hold or has posted. A request that cannot be withdrawn stays on the approver's screen, and its
 // approval spends on no message: the effect finds none (supportOutboxEffect).
 func (self *SupportClient) Discard(ctx context.Context, clientRef string) error {
+	clientRef = ToolIdDigits(clientRef)
 	if !supportOutboxClientRef(clientRef) {
 		return supportRefused(SupportRefusalNotFound)
 	}

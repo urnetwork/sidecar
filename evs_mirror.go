@@ -1529,14 +1529,14 @@ func (self *evsMirrorRun) readSlots(ctx context.Context, refId Id, pinVersion ui
 				if key.kind != protocol.EvsReadObjectKind_EVS_READ_OBJECT_SLOT {
 					continue
 				}
-				slotId, err := hex.DecodeString(key.id)
-				if err != nil || len(slotId) != 16 {
+				slotId, err := ParseIdDigits(key.id)
+				if err != nil {
 					continue
 				}
 				if blob.Size() == 0 {
 					continue
 				}
-				if err := mirror.store.Put(EvsMirrorSlotKey(slotId), blob.Reader()); err != nil {
+				if err := mirror.store.Put(EvsMirrorSlotKey(slotId.Bytes()), blob.Reader()); err != nil {
 					return err
 				}
 				served[key.id] = true
@@ -2041,9 +2041,8 @@ func (self *evsMirrorRun) rereadStaleSlots(ctx context.Context) error {
 	}
 	slotIds := [][]byte{}
 	for slotIdHex := range self.staleSlotIds {
-		slotId, err := hex.DecodeString(slotIdHex)
-		if err == nil && len(slotId) == 16 {
-			slotIds = append(slotIds, slotId)
+		if slotId, err := ParseIdDigits(slotIdHex); err == nil {
+			slotIds = append(slotIds, slotId.Bytes())
 		}
 	}
 	slices.SortFunc(slotIds, bytes.Compare)

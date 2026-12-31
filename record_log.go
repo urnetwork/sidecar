@@ -40,7 +40,6 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1622,9 +1621,6 @@ func (self *SidecarRecord) ResolveLog(name string) (Id, error) {
 	}
 	if logId, err := ParseId(name); err == nil {
 		return logId, nil
-	}
-	if decoded, err := hex.DecodeString(name); err == nil && len(decoded) == len(Id{}) {
-		return Id(decoded), nil
 	}
 	return Id{}, fmt.Errorf("%w: %q is no log's name or id", ErrRecordLogUnsupported, name)
 }

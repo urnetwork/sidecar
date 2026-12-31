@@ -35,7 +35,6 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
-	"encoding/hex"
 	"fmt"
 	"slices"
 	"strings"
@@ -213,12 +212,9 @@ func aclImplicitTagMarkClaims(table *protocol.ConfigAtomTable, claimed func(tagI
 // read here on every leg, since the compile runs on each and enclave_formats.go is off the sidecar_http and
 // ios_extension legs; acl_compile_implicit_tags_enclave_test.go holds the two readings alike.
 func aclImplicitTagEnclaveId(name string) (Id, bool) {
-	var enclaveId Id
 	digits, found := strings.CutPrefix(name, "enclave-")
-	if !found || len(digits) != 2*len(enclaveId) {
-		return Id{}, false
-	}
-	if _, err := hex.Decode(enclaveId[:], []byte(digits)); err != nil || hex.EncodeToString(enclaveId[:]) != digits {
+	enclaveId, err := ParseIdDigits(digits)
+	if !found || err != nil {
 		return Id{}, false
 	}
 	return enclaveId, true

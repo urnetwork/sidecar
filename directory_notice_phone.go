@@ -215,7 +215,7 @@ func (self *DirectoryAccessRequests) phoneReceived(received map[Id]bool) {
 	}
 	if document, err := phone.load(); err == nil {
 		for text, row := range document.Requests {
-			if requestId, err := directoryParseIdText(text); err == nil && row.Outcome != "" {
+			if requestId, err := ParseIdDigits(text); err == nil && row.Outcome != "" {
 				received[requestId] = true
 			}
 		}

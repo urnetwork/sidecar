@@ -537,7 +537,7 @@ func (self *EvsEngine) guard(route *EvsRoute) http.HandlerFunc {
 			return
 		}
 		if route.Rights != 0 {
-			repoId, err := parseEvsHexId(httpRequest.PathValue(evsRepoIdPathValue))
+			repoId, err := sidecar.ParseId(httpRequest.PathValue(evsRepoIdPathValue))
 			if err != nil {
 				request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 				return
@@ -650,13 +650,23 @@ func (self *EvsEngine) clockSure() bool {
 	return clockCheck != nil && clockCheck.Sure()
 }
 
-// An id in a path or query: 32 lowercase hex characters, the form object keys and query values take
-// (EVS-FORMAT.md).
+// Whether a query's values are one, which names id in either form of its text.
+func evsQueryNames(values []string, id sidecar.Id) bool {
+	if len(values) != 1 {
+		return false
+	}
+	named, err := sidecar.ParseId(values[0])
+	return err == nil && named == id
+}
+
+// An id in an object's key or a stored field: 32 lowercase hex characters, the one form they are written in
+// (EVS-FORMAT.md). A request's id is read with sidecar.ParseId.
 func parseEvsHexId(text string) (sidecar.Id, error) {
-	if len(text) != 32 || strings.ToLower(text) != text {
+	id, err := sidecar.ParseIdDigits(text)
+	if err != nil {
 		return sidecar.Id{}, fmt.Errorf("%w: not 32 lowercase hex characters", sidecar.ErrEvsTokenInvalid)
 	}
-	return sidecar.ParseId(text)
+	return id, nil
 }
 
 // The P1 cost of creating one small object: place/ and repo/ at creation (plan-EVSB-write-classes).

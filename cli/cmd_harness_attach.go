@@ -104,7 +104,7 @@ func urHarnessChooseRemote(tty urTty, agents []sidecar.HarnessManageAgent) (side
 		return none, err
 	}
 	for _, row := range agents {
-		if id == row.Id.String() {
+		if sidecar.ToolIdNames(id, row.Id) {
 			return row, nil
 		}
 	}

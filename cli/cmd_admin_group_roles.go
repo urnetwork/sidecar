@@ -186,7 +186,7 @@ func urGroupRoleOf(read *sidecar.DirectoryRoles, text string) (*sidecar.Director
 	for _, role := range read.Roles {
 		switch {
 		case role == nil:
-		case role.RoleId != nil && role.RoleId.String() == id:
+		case role.RoleId != nil && sidecar.ToolIdNames(id, *role.RoleId):
 			return role, nil
 		case urAclLooksLike(urGroupRoleText(role), strings.ReplaceAll(text, "_", " ")):
 			alike = append(alike, role)

@@ -72,6 +72,7 @@ func TestUrRunPrompt(t *testing.T) {
 		success    bool
 	}{
 		{true, true, prompt, true}, {true, false, prompt, false}, {false, true, prompt, false}, {true, true, strings.Repeat("c", 32), false},
+		{true, true, "BBBBBBBB-bbbb-bbbb-bbbb-bbbbbbbbbbbb", true}, {true, true, prompt[:8], false},
 	} {
 		card := map[string]any{"id": id, "state": "waiting", "prompt": map[string]any{"id": prompt, "text": "allow?", "local": test.local, "personal": true, "relayed": true, "deadline_ms": time.Now().Add(time.Minute).UnixMilli()}}
 		stand := &testUrModelsStand{replies: map[string][]any{"runs.list": {[]any{card}}, "runs.answer": {true}}}
@@ -86,7 +87,7 @@ func TestUrRunPrompt(t *testing.T) {
 		if (code == urExitOk) != test.success || slices.Contains(names, "runs.answer") != test.success {
 			t.Fatal(test, code, names, out.stderr)
 		}
-		if test.success && (!confirmed[1] || !strings.Contains(string(params[1]), `"allow":false`)) {
+		if test.success && (!confirmed[1] || !strings.Contains(string(params[1]), `"allow":false`) || !strings.Contains(string(params[1]), `"`+prompt+`"`)) {
 			t.Fatal("wrong one-shot decision", string(params[1]))
 		}
 	}

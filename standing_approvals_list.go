@@ -398,7 +398,7 @@ func (self *StandingApprovals) TakeBack(ctx context.Context, id string, origin S
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrStandingApprovalUnread, err)
 	}
-	at := slices.IndexFunc(approvals, func(approval *StandingApproval) bool { return approval.Id == id })
+	at := slices.IndexFunc(approvals, func(approval *StandingApproval) bool { return ToolKindIdSame(approval.Id, id) })
 	if at < 0 {
 		return nil, ErrStandingApprovalGone
 	}

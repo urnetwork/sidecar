@@ -79,11 +79,11 @@ func readUnshownRepos(ctx context.Context, vault unshownRepoVault) (map[Id]bool,
 	}
 	noted := map[Id]bool{}
 	for _, entry := range listing.Entries {
-		repoId := Id{}
-		if entry == nil || entry.Kind != protocol.EvsEntryKind_EVS_ENTRY_FILE || len(entry.Name) != hex.EncodedLen(len(repoId)) {
+		if entry == nil || entry.Kind != protocol.EvsEntryKind_EVS_ENTRY_FILE {
 			return nil, ErrDirectoryUnshownUnread
 		}
-		if _, err := hex.Decode(repoId[:], entry.Name); err != nil || unshownRepoPath(repoId) != unshownRepoDirectory+"/"+string(entry.Name) {
+		repoId, err := ParseIdDigits(string(entry.Name))
+		if err != nil {
 			return nil, ErrDirectoryUnshownUnread
 		}
 		noted[repoId] = true

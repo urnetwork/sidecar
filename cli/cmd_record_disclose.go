@@ -278,13 +278,11 @@ func parseUrRecordIds(texts []string) ([]sidecar.Id, error) {
 
 // One id as typed.
 func parseUrRecordId(text string) (sidecar.Id, error) {
-	if id, err := sidecar.ParseId(text); err == nil {
-		return id, nil
+	id, err := sidecar.ParseId(text)
+	if err != nil {
+		return sidecar.Id{}, fmt.Errorf("%q is not an id", text)
 	}
-	if decoded, err := hex.DecodeString(text); err == nil && len(decoded) == len(sidecar.Id{}) {
-		return sidecar.Id(decoded), nil
-	}
-	return sidecar.Id{}, fmt.Errorf("%q is not an id", text)
+	return id, nil
 }
 
 // What a packet opens, a line an entry, for the terminal and for --dry-run.

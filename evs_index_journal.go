@@ -303,8 +303,8 @@ func (self *IndexJournal) decode(seq uint64, file []byte) (*indexJournalUnit, er
 	}
 	tail := file[4+headLength:]
 	for _, documentWire := range wire.Documents {
-		key, err := hex.DecodeString(documentWire.Key)
-		if err != nil || len(key) != indexIdByteCount {
+		key, err := ParseIdDigits(documentWire.Key)
+		if err != nil {
 			return nil, errIndexJournalUndecodable
 		}
 		document := &indexJournalDocument{

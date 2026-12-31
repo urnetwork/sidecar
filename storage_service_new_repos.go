@@ -13,7 +13,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"encoding/hex"
 	"errors"
 	"io"
 	"net/http"
@@ -91,11 +90,8 @@ func storageRequestNewRepo(request *http.Request) (Id, bool) {
 	default:
 		return Id{}, false
 	}
-	idBytes, err := hex.DecodeString(rest)
-	if err != nil {
-		return Id{}, false
-	}
-	repoId, err := IdFromBytes(idBytes)
+	// as the engine reads it: a text that one of the two alone takes would pass this gate
+	repoId, err := ParseId(rest)
 	return repoId, err == nil
 }
 

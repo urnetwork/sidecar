@@ -179,7 +179,7 @@ func (self *Sidecar) saveProgramMentor(ctx context.Context, harness *Harness, na
 	}
 	var found *ProgramVersion
 	for _, version := range versions {
-		if version.Program.Name == name || version.Program.Id.String() == name {
+		if version.Program.Name == name || ToolIdNames(name, version.Program.Id) {
 			if found != nil {
 				return fmt.Errorf("%w: ambiguous program, use its id", ErrProgramInvalid)
 			}

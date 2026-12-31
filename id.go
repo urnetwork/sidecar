@@ -102,9 +102,10 @@ func IdFromBytes(idBytes []byte) (Id, error) {
 	return Id(idBytes), nil
 }
 
-// Takes connect.ParseId's two forms, with dashes (36 characters) or without (32). A separator other
-// than a dash is refused, where connect drops it unread. The error never repeats the input, which
-// may not be an id at all (I-13).
+// The one reader of an id's text (owner decision 1740): 32 hex digits, or 36 characters with a dash after the
+// 8th, 12th, 16th and 20th digit, in either case, and nothing else. connect.ParseId takes the same texts, which
+// TestParseIdReadsConnectsTexts holds; the page Worker's leg links no connect, so the reader stands here too. The
+// error never repeats the input, which may not be an id at all (I-13).
 func ParseId(idStr string) (Id, error) {
 	switch len(idStr) {
 	case 36:

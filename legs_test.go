@@ -636,6 +636,7 @@ func TestHttpLegPassesInAWorker(t *testing.T) {
 		"TestIdTwinOrdersByByte",
 		"TestIdTwinRefusesInOperatorIdsWords",
 		"TestIdTwinHoldsOperatorIdsMethods",
+		"TestEachReaderOfAnIdTakesTheSameTexts",
 		"TestClockTwinHoldsOperatorCoresMethods",
 		"TestQuotaTwinEncodesAsOperatorCoresDoes",
 		"TestAbuseStandingTwinHoldsOperatorCoresValues",

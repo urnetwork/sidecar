@@ -385,14 +385,20 @@ func (self *GkmEngine) authenticate(request *GkmRequest) bool {
 	return true
 }
 
-// An id in a path or query: 32 lowercase hex characters, the form object keys take (QD-442).
-func parseGkmHexId(text string) (sidecar.Id, error) {
-	if len(text) != 32 || strings.ToLower(text) != text {
-		return sidecar.Id{}, fmt.Errorf("%w: not 32 lowercase hex characters", sidecar.ErrGkmMalformed)
-	}
+// An id in a path or query, in either form of its text. The zero id is none.
+func parseGkmRequestId(text string) (sidecar.Id, error) {
 	id, err := sidecar.ParseId(text)
 	if err != nil || id == (sidecar.Id{}) {
 		return sidecar.Id{}, fmt.Errorf("%w: not an id", sidecar.ErrGkmMalformed)
+	}
+	return id, nil
+}
+
+// An id in an object's key: 32 lowercase hex characters, the one form it is written in (QD-442).
+func parseGkmHexId(text string) (sidecar.Id, error) {
+	id, err := sidecar.ParseIdDigits(text)
+	if err != nil || id == (sidecar.Id{}) {
+		return sidecar.Id{}, fmt.Errorf("%w: not an id in 32 lowercase hex characters", sidecar.ErrGkmMalformed)
 	}
 	return id, nil
 }
@@ -462,7 +468,7 @@ func (self *GkmRequest) Route() string {
 	return self.route.Pattern
 }
 
-// Step 3: the path's ids, each 32 lowercase hex characters.
+// Step 3: the path's ids.
 func (self *GkmRequest) parsePath() bool {
 	for _, value := range []struct {
 		name string
@@ -476,7 +482,7 @@ func (self *GkmRequest) parsePath() bool {
 		if text == "" {
 			continue
 		}
-		id, err := parseGkmHexId(text)
+		id, err := parseGkmRequestId(text)
 		if err != nil {
 			self.BadRequest()
 			return false

@@ -422,7 +422,7 @@ func (self *Sidecar) AttachedRunAsPerson(ctx context.Context, method string, inp
 		if *answer.Allow {
 			decision = "allow"
 		}
-		_, err = vault.postPerson(ctx, "", card, &AgentAttachedRun{Op: "answer", Prompt: answer.Prompt, Decision: decision})
+		_, err = vault.postPerson(ctx, "", card, &AgentAttachedRun{Op: "answer", Prompt: ToolIdDigits(answer.Prompt), Decision: decision})
 	default:
 		return nil, errAttachedInput
 	}

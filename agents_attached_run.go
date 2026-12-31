@@ -123,7 +123,7 @@ func (self *AgentAttachedRun) valid(settings *SkillSettings) bool {
 	case "prompt":
 		return word(self.Tool) && self.Text != nil && strings.TrimSpace(*self.Text) != "" && (self.At == "relay" || self.At == "session")
 	case "answer":
-		_, err := ParseAgentMessageId(self.Prompt)
+		_, err := parseAgentMessageHex16(self.Prompt, "prompt")
 		return err == nil && (self.Decision == "allow" || self.Decision == "deny")
 	case "steer":
 		return (self.Mode == "steer" || self.Mode == "follow_up") && self.Text != nil && strings.TrimSpace(*self.Text) != ""

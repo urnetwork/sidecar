@@ -930,11 +930,7 @@ func recordEvsMergePrefix(repoId Id, migrationId *Id) string {
 
 // An id as a merge file's name holds it.
 func recordEvsMergeId(text string) (Id, bool) {
-	idBytes, err := hex.DecodeString(text)
-	if err != nil {
-		return Id{}, false
-	}
-	id, err := IdFromBytes(idBytes)
+	id, err := ParseIdDigits(text)
 	return id, err == nil
 }
 

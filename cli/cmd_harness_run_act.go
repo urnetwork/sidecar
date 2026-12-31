@@ -105,7 +105,7 @@ func urHarnessQueuedOf(queued []*sidecar.HarnessQueuedMessage, word string) (*si
 	}
 	number, err := strconv.Atoi(word)
 	for index, message := range queued {
-		if message.Id == word || err == nil && number == index+1 {
+		if sidecar.ToolIdSame(message.Id, word) || err == nil && number == index+1 {
 			if !message.Mine {
 				return nil, errors.New("only words that you wrote yourself can be taken back")
 			}

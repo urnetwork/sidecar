@@ -495,7 +495,9 @@ func (self *ProgramStanding) planTemplate(ctx context.Context, request *ProgramT
 	if program == nil {
 		return nil, nil, nil, ErrProgramInvalid
 	}
-	repository := request.Repository
+	// an id in its one text from here on, since an approval, a room and an update compare the name
+	named := ToolIdTextOf(request.Repository)
+	repository := named
 	var previous *ProgramVersion
 	var installed *Program
 	if request.Update {
@@ -513,7 +515,7 @@ func (self *ProgramStanding) planTemplate(ctx context.Context, request *ProgramT
 		}
 		for _, version := range versions {
 			template := version.Program.Template
-			if template != nil && template.Id == request.Template && template.Selection != nil && (request.Repository == "" || template.Selection.Repository == request.Repository) {
+			if template != nil && template.Id == request.Template && template.Selection != nil && (named == "" || template.Selection.Repository == named) {
 				if previous != nil {
 					return nil, nil, nil, fmt.Errorf("%w: choose a single repository", ErrProgramInvalid)
 				}

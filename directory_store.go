@@ -231,7 +231,7 @@ func (self *DirectoryStore) Load(directoryId Id) error {
 		state.CardsVersion, state.ErasureVersion, state.Format = document.CardsVersion, document.ErasureVersion, document.Format
 		state.Losses = document.Losses
 		for writerText, version := range document.StreamVersions {
-			writerId, err := directoryParseIdText(writerText)
+			writerId, err := ParseIdDigits(writerText)
 			if err != nil {
 				return fmt.Errorf("%w: a stream's writer", ErrDirectoryStoreCorrupt)
 			}
@@ -265,14 +265,6 @@ func (self *DirectoryStore) Load(directoryId Id) error {
 	self.cards = cards
 	self.loaded = true
 	return nil
-}
-
-// 32 lowercase hex characters as an id.
-func directoryParseIdText(text string) (Id, error) {
-	if len(text) != 2*len(Id{}) || strings.ToLower(text) != text {
-		return Id{}, fmt.Errorf("an id of %d characters", len(text))
-	}
-	return aclParseHexId(text)
 }
 
 // A copy of the state.

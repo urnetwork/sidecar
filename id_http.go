@@ -118,9 +118,10 @@ func IdFromBytes(idBytes []byte) (Id, error) {
 	return Id(idBytes), nil
 }
 
-// Takes connect.ParseId's two forms, with dashes (36 characters) or without (32). A separator other
-// than a dash is refused, where connect drops it unread. The error never repeats the input, which
-// may not be an id at all (I-13).
+// The one reader of an id's text (owner decision 1740): 32 hex digits, or 36 characters with a dash after the
+// 8th, 12th, 16th and 20th digit, in either case, and nothing else. connect.ParseId takes the same texts, which
+// TestParseIdReadsConnectsTexts holds; the page Worker's leg links no connect, so the reader stands here too. The
+// error never repeats the input, which may not be an id at all (I-13).
 func ParseId(idStr string) (Id, error) {
 	switch len(idStr) {
 	case 36:
@@ -184,7 +185,7 @@ func (self Id) MarshalJSON() ([]byte, error) {
 	return encoded[:], nil
 }
 
-// Takes a quoted id in the dashed form and refuses everything else, JSON null included, as
+// Takes a quoted id in ParseId's two forms and refuses everything else, JSON null included, as
 // operator-core's Id does and in its words: a null and a wrong length keep server.Id's, and an unquoted
 // value, a separator other than a dash and a byte hex refuses answer errInvalidId. Every refusal matches
 // errInvalidId, and none repeats its input, which may not be an id at all (I-13). A field absent from the
@@ -194,13 +195,13 @@ func (self *Id) UnmarshalJSON(src []byte) error {
 	if bytes.Equal(src, []byte("null")) {
 		return &invalidIdError{message: "Unmarshal with nil source not supported by Id (use *Id)"}
 	}
-	if len(src) != 38 {
+	if len(src) != 34 && len(src) != 38 {
 		return &invalidIdError{message: fmt.Sprintf("invalid length for UUID: %v", len(src))}
 	}
-	if src[0] != '"' || src[37] != '"' {
+	if src[0] != '"' || src[len(src)-1] != '"' {
 		return errInvalidId
 	}
-	id, err := ParseId(string(src[1:37]))
+	id, err := ParseId(string(src[1 : len(src)-1]))
 	if err != nil {
 		return errInvalidId
 	}

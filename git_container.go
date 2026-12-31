@@ -68,7 +68,7 @@ func (self *gitContainerTool) remote(ctx context.Context, call *HarnessCall, own
 	}
 	network := self.harness.network
 	identity := network.Identity()
-	if identity == nil || remote.Network != identity.NetworkId.String() {
+	if identity == nil || !ToolIdNames(remote.Network, identity.NetworkId) {
 		return nil, errGitToolRepoUnlisted
 	}
 	client, err := self.networkEvs(ctx, call, remote)
@@ -212,7 +212,7 @@ func (self *gitContainerTool) run(ctx context.Context, call *HarnessCall, params
 		return nil, errHarnessEvsUnavailable
 	}
 	identity := network.Identity()
-	if identity == nil || params.Network != "" && params.Network != identity.NetworkId.String() {
+	if identity == nil || params.Network != "" && !ToolIdNames(params.Network, identity.NetworkId) {
 		return nil, errGitToolRepoUnlisted
 	}
 	service, spec, err := role.gitWorker(ctx, dir, parsed.Command == "clone" || parsed.Command == "init")

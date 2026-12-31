@@ -698,11 +698,7 @@ func (self *BudgetLedger) agents(now time.Time) ([]Id, error) {
 		if len(parts) != 3 || parts[0] != ComputeBudgetNameAgent || tally.EndsMs <= now.UnixMilli() {
 			continue
 		}
-		raw, err := hex.DecodeString(parts[1])
-		if err != nil {
-			return nil, ErrBudgetLedgerUnreadable
-		}
-		agentId, err := IdFromBytes(raw)
+		agentId, err := ParseIdDigits(parts[1])
 		if err != nil {
 			return nil, ErrBudgetLedgerUnreadable
 		}

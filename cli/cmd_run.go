@@ -257,6 +257,7 @@ func urRunSummary(card *sidecar.DaemonRunCard) string {
 // checks that the message id, origin, enrollment and deadline still match.
 func (self *urRunCommand) answer(ctx context.Context, card *sidecar.DaemonRunCard, prompt, decision string) error {
 	p := card.Prompt
+	prompt = sidecar.ToolIdDigits(prompt)
 	if card.State != "waiting" || p == nil || p.Id != prompt || !p.Local || !p.Personal || !p.Relayed || time.Now().UnixMilli() >= p.DeadlineMs {
 		return errUrRunPrompt
 	}

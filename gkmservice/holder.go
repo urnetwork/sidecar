@@ -47,7 +47,7 @@ func (self *GkmEngine) serveHolderRead(request *GkmRequest) {
 	}
 	search := &gkmHolderSearch{engine: self, request: request, recipientHolds: map[string]bool{}}
 	if query.Has("without") {
-		if search.without, err = parseGkmHexId(query.Get("without")); err != nil {
+		if search.without, err = parseGkmRequestId(query.Get("without")); err != nil {
 			request.BadRequest()
 			return
 		}

@@ -63,7 +63,7 @@ type partReads struct {
 
 // See the file header.
 func (self *EvsEngine) servePart(request *EvsRequest) {
-	pushId, err := parseEvsHexId(request.Http.PathValue(evsPushIdPathValue))
+	pushId, err := sidecar.ParseId(request.Http.PathValue(evsPushIdPathValue))
 	if err != nil {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 		return

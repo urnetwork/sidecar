@@ -14,7 +14,6 @@
 package sidecar
 
 import (
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -52,14 +51,11 @@ func ParseGitRemoteUrl(url string) (*GitRemoteUrl, error) {
 	if !found {
 		return nil, fmt.Errorf("%w: ur git takes a repo as id:<repo_id>, never by its name", ErrGitRemoteInvalid)
 	}
-	if repoId, err := ParseId(idText); err == nil {
-		return &GitRemoteUrl{Network: network, RepoId: repoId}, nil
-	}
-	decoded, err := hex.DecodeString(idText)
-	if err != nil || len(decoded) != len(Id{}) {
+	repoId, err := ParseId(idText)
+	if err != nil {
 		return nil, fmt.Errorf("%w: id:<repo_id> takes a repo id", ErrGitRemoteInvalid)
 	}
-	return &GitRemoteUrl{Network: network, RepoId: Id(decoded)}, nil
+	return &GitRemoteUrl{Network: network, RepoId: repoId}, nil
 }
 
 // The remote as a URL, its repo by its dashed id.
