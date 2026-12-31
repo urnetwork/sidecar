@@ -256,6 +256,12 @@ func TestNoNameSpeaksInALineOfOurs(t *testing.T) {
 		{name: "a held deletion", said: func(t *testing.T, name string) string {
 			return (&harnessHeldDeletion{names: []string{"/evs/shed/" + name}, origins: []string{"/evs/attic/" + name}, by: "a mail"}).text()
 		}},
+		{name: "a deletion that nobody asked for", said: func(_ *testing.T, name string) string {
+			return (&harnessHeldDeletion{names: []string{"/evs/shed/" + name}, origins: []string{""}, unaskedCount: 1}).text()
+		}},
+		{name: "a deletion that a moved text speaks of", said: func(_ *testing.T, name string) string {
+			return (&harnessHeldDeletion{names: []string{"/evs/shed/a.md"}, origins: []string{""}, by: "a file", byBefore: "/evs/shed/" + name}).text()
+		}},
 		{name: "a move into a year", said: func(_ *testing.T, name string) string {
 			from, to, now := "/evs/shed/"+name, "/evs/shed/2026/"+name, day
 			return harnessHeldMoveOf(from, to, "Rope\n", "", nil, time.Time{}, now).text() + "\n" + harnessHeldMoveOf(from, to, "Rope, 4 June 2025\n", "", nil, time.Time{}, now).text()
