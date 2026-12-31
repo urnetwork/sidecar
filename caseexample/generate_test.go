@@ -89,8 +89,10 @@ func TestResultsAreGreenOnlyToTheVeryEnd(t *testing.T) {
 		if err := results.Read(strings.NewReader(each.round)); err != nil {
 			t.Fatal(err)
 		}
-		if green := results.Green("TestE2eUserStart1"); green != each.green {
-			t.Errorf("%s: green is %t", name, green)
+		for _, test := range []string{"TestE2eUserStart1", "TestE2eUserStart1/AtOnce"} {
+			if green := results.Green(test); green != each.green {
+				t.Errorf("%s: %s: green is %t", name, test, green)
+			}
 		}
 	}
 }
@@ -215,6 +217,16 @@ func TestCheckFindsWhatDiffers(t *testing.T) {
 	for _, want := range []string{"start/first-computer/run.sh: other than its case says", "start/gone/README.md: made by no case", "notes.txt: no example makes", "START-2: has no example"} {
 		if !strings.Contains(said, want) {
 			t.Errorf("%q isn't said:\n%s", want, said)
+		}
+	}
+	write(CasesFolder+"/"+withoutName, `[{"why": "They measure.", "cases": ["START-1", "START-2", "START-3"]}]`)
+	if made, err = generator.Make(); err != nil {
+		t.Fatal(err)
+	}
+	said = errors.Join(made.Problems...).Error()
+	for want, is := range map[string]bool{"START-2": false, "START-1 has an example": true, "START-3: there is no such case": true} {
+		if strings.Contains(said, want) != is {
+			t.Errorf("%q is said, want %t:\n%s", want, is, said)
 		}
 	}
 	delete(generator.Tests, "START-1")

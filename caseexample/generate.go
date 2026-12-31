@@ -15,10 +15,11 @@ import (
 )
 
 const (
-	areasName = "areas.json"
-	waitsName = "waits.json"
-	introName = "intro.md"
-	runSuffix = ".run.json"
+	areasName   = "areas.json"
+	waitsName   = "waits.json"
+	withoutName = "without.json"
+	introName   = "intro.md"
+	runSuffix   = ".run.json"
 )
 
 // The keys of values, in no order.
@@ -173,7 +174,7 @@ func (self *Generator) read(made *Made) ([]*Area, []*Example, error) {
 	wrong := map[string]bool{}
 	for _, entry := range entries {
 		caseId, isCase := strings.CutSuffix(entry.Name(), ".json")
-		if !isCase || strings.HasSuffix(entry.Name(), runSuffix) || entry.Name() == areasName || entry.Name() == waitsName {
+		if !isCase || strings.HasSuffix(entry.Name(), runSuffix) || slices.Contains([]string{areasName, waitsName, withoutName}, entry.Name()) {
 			continue
 		}
 		if !caseIdPattern().MatchString(caseId) {
@@ -202,12 +203,43 @@ func (self *Generator) read(made *Made) ([]*Area, []*Example, error) {
 		}
 		examples = append(examples, example)
 	}
+	return areas, examples, self.holdToCases(made, examples, wrong)
+}
+
+// Cases that no person could follow, and why they have no example.
+type Without struct {
+	Why   string   `json:"why"`
+	Cases []string `json:"cases"`
+}
+
+// Every case has an example or stands in without.json, and none has both. wrong are the cases whose example can't be read.
+func (self *Generator) holdToCases(made *Made, examples []*Example, wrong map[string]bool) error {
+	withouts, listed := []*Without{}, map[string]bool{}
+	if _, err := readCaseFile(filepath.Join(self.Folder, CasesFolder, withoutName), &withouts); err != nil {
+		return err
+	}
+	if self.Tests == nil {
+		return nil
+	}
+	hasExample := func(caseId string) bool {
+		return wrong[caseId] || slices.ContainsFunc(examples, func(example *Example) bool { return example.Case == caseId })
+	}
+	for _, without := range withouts {
+		for _, caseId := range without.Cases {
+			listed[caseId] = true
+			if _, known := self.Tests[caseId]; !known {
+				made.problem("%s: %s: there is no such case", withoutName, caseId)
+			} else if hasExample(caseId) {
+				made.problem("%s: %s has an example", withoutName, caseId)
+			}
+		}
+	}
 	for _, caseId := range slices.Sorted(mapKeys(self.Tests)) {
-		if !wrong[caseId] && !slices.ContainsFunc(examples, func(example *Example) bool { return example.Case == caseId }) {
+		if !listed[caseId] && !hasExample(caseId) {
 			made.problem("%s: has no example", caseId)
 		}
 	}
-	return areas, examples, nil
+	return nil
 }
 
 // Whether test is caseTest or one of its variants: TestE2eUserMail1Reply is of TestE2eUserMail1, TestE2eUserMail10 isn't.

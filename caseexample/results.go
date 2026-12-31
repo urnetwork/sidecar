@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"errors"
 	"io"
+	"strings"
 )
 
 // How each test of a round ended, from what `go test -v` printed. A record can't say it alone: a check may fail after
@@ -54,13 +55,15 @@ func (self Results) of(test string) *result {
 	return self[test]
 }
 
-// Whether the round ran the test at all.
+// Whether the round ran the test at all. A part of a test ends as the whole of it does.
 func (self Results) Ran(test string) bool {
-	return self[test] != nil
+	whole, _, _ := strings.Cut(test, "/")
+	return self[whole] != nil
 }
 
 // Whether the test passed each time the round ran it, to its very end.
 func (self Results) Green(test string) bool {
-	each := self[test]
+	whole, _, _ := strings.Cut(test, "/")
+	each := self[whole]
 	return each != nil && 0 < each.passed && each.passed == each.ended && each.started <= each.ended
 }
