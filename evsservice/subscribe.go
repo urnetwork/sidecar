@@ -487,7 +487,7 @@ func evsSubscriptionCap(limit int64) int64 {
 
 // GET: the caller's live leases on ?repo_id=.
 func (self *EvsEngine) serveSubscriptions(request *EvsRequest) {
-	repoId, err := parseEvsHexId(request.Http.URL.Query().Get(evsRepoIdPathValue))
+	repoId, err := sidecar.ParseId(request.Http.URL.Query().Get(evsRepoIdPathValue))
 	if err != nil {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 		return

@@ -23,7 +23,7 @@ const (
 // Reads the mover's immutable expectation and the destination's fresh repo state.
 func (self *EvsEngine) mergeActivationRequest(request *EvsRequest) (*protocol.EvsRepoObject, sidecar.Id, []byte) {
 	query := request.Http.URL.Query()
-	migration, err := parseEvsHexId(query.Get("migration"))
+	migration, err := sidecar.ParseId(query.Get("migration"))
 	if request.Http.Method == http.MethodPost && query.Get("expect") == sidecar.EvsMergeActivationHeld && len(query["expect"]) == 1 {
 		if err != nil || migration == (sidecar.Id{}) || len(query["migration"]) != 1 {
 			request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)

@@ -188,7 +188,7 @@ func (self *EvsEngine) storeSnapshotOf(request *EvsRequest, takesNew bool) (snap
 		}
 		return snapshot, true
 	}
-	id, err := parseEvsHexId(name)
+	id, err := sidecar.ParseId(name)
 	if err != nil {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 		return nil, true

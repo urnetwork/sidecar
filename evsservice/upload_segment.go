@@ -244,7 +244,7 @@ func (self *EvsEngine) serveUploadSegment(request *EvsRequest) {
 		return
 	}
 	query := request.Http.URL.Query()
-	pushId, err := parseEvsHexId(query.Get("push"))
+	pushId, err := sidecar.ParseId(query.Get("push"))
 	if err != nil {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 		return

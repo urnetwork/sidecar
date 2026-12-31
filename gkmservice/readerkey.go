@@ -98,7 +98,7 @@ func (self *GkmEngine) serveReaderKeyUpload(request *GkmRequest) {
 
 // GET /gkm/reader-key/<sidecar_id>: the Signed ReaderKey gkm serves for a sidecar, byte for byte.
 func (self *GkmEngine) serveReaderKeyRead(request *GkmRequest) {
-	sidecarId, err := parseGkmHexId(request.Http.PathValue(gkmPathValueSidecarId))
+	sidecarId, err := parseGkmRequestId(request.Http.PathValue(gkmPathValueSidecarId))
 	if err != nil {
 		request.BadRequest()
 		return

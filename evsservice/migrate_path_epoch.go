@@ -38,7 +38,7 @@ func migrationPathMapPartKey(root string, statement *sidecar.EvsStatement, stage
 
 func migrationPathMapStage(query url.Values) (sidecar.Id, bool) {
 	if values := query["map_stage"]; len(values) == 1 {
-		stage, err := parseEvsHexId(values[0])
+		stage, err := sidecar.ParseId(values[0])
 		return stage, err == nil && stage != (sidecar.Id{})
 	}
 	return sidecar.Id{}, false
@@ -90,7 +90,7 @@ func (self *EvsEngine) stageMigrationPathMapPart(request *EvsRequest) {
 		return
 	}
 	migrationId, err := sidecar.IdFromBytes(arrival.GetMigrationId())
-	if err != nil || len(query["migration"]) != 1 || query.Get("migration") != sidecar.EvsKeyId(migrationId) {
+	if err != nil || !evsQueryNames(query["migration"], migrationId) {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 		return
 	}
