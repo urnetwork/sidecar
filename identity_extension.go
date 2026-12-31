@@ -7,10 +7,11 @@ package sidecar
 
 import "context"
 
-// An open host store gives the VPN component no sidecar client generation.
-func (self *Sidecar) reconcileOpen() {
+// An open host store gives the VPN component no sidecar client generation, and no binding to judge.
+func (self *Sidecar) reconcileOpen() (bindingWaits bool) {
 	self.stopGeneration()
 	self.leaveForUnenrolled("")
+	return false
 }
 
 // The forwarding host is told of no foreground (search_foreground.go), and runs no client generation that would ask.
