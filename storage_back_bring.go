@@ -134,7 +134,7 @@ func (self *Sidecar) tryStorageBack(ctx context.Context, try func() error) (stri
 func storageBackStays(err error) string {
 	switch {
 	case errors.Is(err, errStorageBringReaders):
-		return StorageStaysReaders
+		return StorageStaysNewReaders
 	case errors.Is(err, ErrConfigRefused), errors.Is(err, ErrServiceSettingsSigner), errors.Is(err, ErrDirectoryPrivateNeedsDirectory), errors.Is(err, ErrMailNoMailbox):
 		return StorageStaysRules
 	case errors.Is(err, errStorageBackGitFile):

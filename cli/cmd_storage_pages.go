@@ -76,6 +76,8 @@ func urStorageStaysText(reason string) string {
 		return "Only its admin can bring it."
 	case sidecar.StorageStaysReaders:
 		return "You left it here because of who could read it."
+	case sidecar.StorageStaysNewReaders:
+		return "It stays out so that nobody new can read it."
 	case sidecar.StorageStaysRules:
 		return "Your network's rules don't allow it."
 	case sidecar.StorageStaysAccess:

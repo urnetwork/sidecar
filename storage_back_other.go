@@ -94,7 +94,7 @@ func (self *Sidecar) compareStorageBackOther(ctx context.Context, clients *Stora
 		case !repo.Admin:
 			part.State, part.CanChoose, part.Stayed = StorageBringBackClosed, false, StorageStaysNotAdmin
 		case 0 < len(readerIds):
-			part.CanChoose, part.Stayed = false, StorageStaysReaders
+			part.CanChoose, part.Stayed = false, StorageStaysNewReaders
 		}
 		part.Chosen = part.CanChoose
 		parts = append(parts, part)

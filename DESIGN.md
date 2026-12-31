@@ -18203,7 +18203,7 @@ give up   until the switch, `ur storage import --give-up` (storage.import) delet
 - *An export of another storage:* its 12 words, the wait of 72 hours and the device's own admission there, as the block below says, and then only the chosen repositories move in.
 - *A takeout:* files, mail and logins, all marked as from outside. The sessions' record, secrets, addresses, settings and a takeout's group mail stay out and are listed.
 - *A git repository's history* comes back on no device in the first release ([owner decision 1744](#od-1744)). Its line can't be ticked and says so at once: that it stays where it is, or of a takeout's bundle that it stays in the takeout, for `git clone`. The code that brings a bundle in is there and nothing wires it.
-- A repository that somebody new could read stays out, with that reason. The checked copy is deleted from the device once everything chosen came in, or when the person lets go of it. The person's own folder is never changed.
+- A repository that somebody new could read stays out. Nobody is asked: its line can't be ticked and says that it stays out so that nobody new can read it. The checked copy is deleted from the device once everything chosen came in, or when the person lets go of it. The person's own folder is never changed.
 
 **An export of another storage** (D-EVS-79, D-EVS-81). A device whose clients use the network's store, its own or another device's, has a log and repos its other devices share, so an old store does not take that one's place: `ur storage import <dir>`, or the page “Bring files back”, restores it beside, the 12 words open it, and what the person chooses of it moves into the store in use:
 

@@ -391,13 +391,14 @@ func TestUrStorageCopiesListsAndAdds(t *testing.T) {
 	}
 }
 
-// A git repository whose history doesn't come over yet: ur says it where it lists the clash, the part before anything is
-// chosen, and what stayed. It names no other device.
-func TestUrStorageSaysThatGitHistoryStays(t *testing.T) {
+// What can't come back says why before anything is chosen and once it stayed: somebody new could read it, or it is a git
+// repository whose history doesn't come over yet, which the clash says too. It names no other device.
+func TestUrStorageSaysWhatCantComeBack(t *testing.T) {
 	part := &sidecar.StorageBringBackPart{Kind: sidecar.StorageBroughtRepositories, Name: "code", State: sidecar.StorageBringBackMissing, Count: 1}
 	for reason, want := range map[string]string{
-		sidecar.StorageStaysGit:     "This version can't bring its git history over yet. It stays where it is.",
-		sidecar.StorageStaysGitFile: "This version can't bring git history back yet. The git file stays in the export. You can open it with git clone.",
+		sidecar.StorageStaysNewReaders: "It stays out so that nobody new can read it.",
+		sidecar.StorageStaysGit:        "This version can't bring its git history over yet. It stays where it is.",
+		sidecar.StorageStaysGitFile:    "This version can't bring git history back yet. The git file stays in the export. You can open it with git clone.",
 	} {
 		part.Stayed = reason
 		if said := urStorageStaysText(reason); said != want {
