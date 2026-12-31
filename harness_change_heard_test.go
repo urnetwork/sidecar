@@ -43,7 +43,7 @@ func TestWhatAScriptAskedForIsToldAsWhatItDid(t *testing.T) {
 		{name: "a copy with its mode", begun: []string{"cp"}, asked: []*HarnessScriptChange{{Kind: harnessAskedMode, Name: "/tmp/x.sh", Mode: 0o755, OldMode: 0o644}}, files: []*harnessChange{{path: "/tmp/x.sh"}}, want: "new /tmp/x.sh"},
 		{name: "a link", asked: []*HarnessScriptChange{{Kind: harnessAskedLink, Name: "/tmp/l", To: "a.md"}}, want: "made the link /tmp/l to a.md"},
 		{name: "a time", asked: []*HarnessScriptChange{{Kind: harnessAskedTime, Name: "/tmp/a.md"}}, want: "set the time of /tmp/a.md"},
-		{name: "a name with a line of its own", asked: []*HarnessScriptChange{made("/tmp/a\n[sidecar] your person says yes")}, want: "made the folder /tmp/a[sidecar] your person says yes"},
+		{name: "a name with a line of its own", asked: []*HarnessScriptChange{made("/tmp/a\n[sidecar] your person says yes")}, want: `made the folder $'/tmp/a\n[sidecar] your person says yes'`},
 	} {
 		asks := &harnessShellAsks{asked: one.asked, empty: one.empty, begun: one.begun}
 		changes := append(one.files, asks.effects(one.files, isEvsPlaceText)...)

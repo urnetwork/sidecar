@@ -115,7 +115,7 @@ func TestAMissingRepositoryCanBeAskedFor(t *testing.T) {
 		script.end.Status, script.end.Stderr = 1, "mkdir: no\n"
 		script.script.Watch.Failed("mkdir", []string{"/evs/attic"}, `there is no repository "attic". There is one: shed`)
 	})
-	if want := "Nothing under /evs was changed\n" + RepoAbsentNote("attic", RepoMakerAsked, false); result.Changed != want ||
+	if want := "Nothing was changed\n" + RepoAbsentNote("attic", RepoMakerAsked, false); result.Changed != want ||
 		!strings.Contains(answer, "\n[sidecar] Your person makes a new repository, and ur repo create attic asks them for it. ") {
 		t.Errorf("got %q in %s", result.Changed, answer)
 	}
