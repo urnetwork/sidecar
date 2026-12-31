@@ -921,7 +921,8 @@ func (self *harnessShellNoter) changed(ctx context.Context) *harnessShellChanged
 	changed := &harnessShellChanged{changes: shown, notes: append(self.oddReplacements(), self.stillStands(ctx)...)}
 	for _, save := range self.seen.saves {
 		if save.keptVersion() != 0 && !save.removed && saveChanges[save] == nil && len(self.seen.saves) <= settings.ReadCount {
-			back := &harnessHalfBack{look: self.look, place: save.place, name: self.shown(save.place), base: save.base, agentId: self.agentId, memory: self.memory, settings: settings}
+			back := &harnessHalfBack{look: self.look, place: save.place, name: self.shown(save.place), base: save.base, agentId: self.agentId, memory: self.memory, settings: settings,
+				reads: self.seen.reads, madeCount: len(save.made)}
 			changed.after = append(changed.after, back.said(ctx, self.stood(ctx, save), settings.text(save.content))...)
 		}
 	}
@@ -1419,8 +1420,7 @@ func (self *harnessShellNoter) goneFrom(ctx context.Context) []*harnessFileHint 
 				more += " and " + harnessCounted(len(gone)-1, "more line", "more lines")
 			}
 			lines = append(lines, &harnessFileHint{name: self.shown(*place), key: "gone\x00" + self.shown(*place) + "\x00" + phrase,
-				text: fmt.Sprintf("Version %d of %s had %s%s, which isn't in it any more. That version: ur evs read %s --version %d", version, harnessShownName(name),
-					strconv.Quote(harnessNoteLine(gone[0], 0, settings.HarnessNoteSettings)), more, harnessNoteWord(name), version)})
+				text: harnessGoneSaid(name, version, harnessNoteLine(gone[0], 0, settings.HarnessNoteSettings), more)})
 			break
 		}
 	}

@@ -6,7 +6,9 @@
 //	shown   an answer that shows the file's text tells it each time, in whole at first and in short while it says the same
 //	named   one that only read the file, as a search that prints a line of it, tells it once, and where few files were read.
 //	        What it told is told in whole again beside the text
-//	gone    once the run read a version that still has those lines, until it changes the file without them, or they are back
+//	changed each change of the file tells it in short (harness_half_back.go)
+//	gone    once those lines are back. A run that read the version which has them is told in short, since it hasn't brought
+//	        them back by that
 //	bound   HintCount lines an answer: first a line that was searched for and is gone, then lines that a version took out,
 //	        then that older ones are kept
 
@@ -60,67 +62,35 @@ func (self *harnessRunMemory) hinted(key string, isShown bool) {
 	self.hints[key] = self.hints[key] || isShown
 }
 
-// Keeps that the run read a version of a file that isn't its newest. isSaved is whether the same script changed the file,
-// maybe with what it read.
-func (self *harnessRunMemory) readOlder(name string, version uint64, isSaved bool) {
+// Keeps that the run read a version of a file that isn't its newest.
+func (self *harnessRunMemory) readOlder(name string, version uint64) {
 	if self == nil {
 		return
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.olderRead == nil {
-		self.olderRead = map[string]map[uint64]int{}
+		self.olderRead = map[string]map[uint64]bool{}
 	}
 	if self.olderRead[name] == nil {
-		self.olderRead[name] = map[uint64]int{}
+		self.olderRead[name] = map[uint64]bool{}
 	}
-	// 1 for a file that the run hasn't changed
-	count := 1 + self.changeCountWithLock(name)
-	if isSaved {
-		count -= 1
-	}
-	self.olderRead[name][version] = count
+	self.olderRead[name][version] = true
 }
 
-func (self *harnessRunMemory) changeCountWithLock(name string) int {
-	if file := self.fileWithLock(name); file != nil {
-		return file.changeCount
-	}
-	return 0
-}
-
-// How often the run had changed a file when it last read an older version of it, and one more, 0 for none that it read.
-func (self *harnessRunMemory) olderReadCount(name string) int {
-	if self == nil {
-		return 0
-	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	count := 0
-	for _, held := range self.olderRead[name] {
-		count = max(count, held)
-	}
-	return count
-}
-
-// Whether the run read an older version that said leads to. isChanged is set to whether it changed the file since, nil for
-// whoever doesn't ask.
-func (self *harnessRunMemory) isFollowed(name string, said *harnessOlderText, versions []*harnessFileVersion, isChanged *bool) bool {
+// Whether the run read an older version that said leads to.
+func (self *harnessRunMemory) isFollowed(name string, said *harnessOlderText, versions []*harnessFileVersion) bool {
 	if self == nil {
 		return false
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	count, isFollowed := 0, false
-	for version, held := range self.olderRead[name] {
+	for version := range self.olderRead[name] {
 		if said.isIn(versions, version) {
-			count, isFollowed = max(count, held), true
+			return true
 		}
 	}
-	if isChanged != nil {
-		*isChanged = isFollowed && count <= self.changeCountWithLock(name)
-	}
-	return isFollowed
+	return false
 }
 
 // How many lines after each other show a file's text, where a search shows one here and there.
@@ -283,20 +253,14 @@ func (self *harnessShellNoter) older(ctx context.Context, read *harnessShellRead
 	if newest := self.look.readOwn(ctx, read.place, read.version.Version, false); newest != nil {
 		versions[0].isOwn = newest.agentId != nil && *newest.agentId == self.agentId
 	}
-	for version := read.version.Version - 1; 0 < version && len(versions) <= self.seen.settings.OlderCount; version -= 1 {
-		versions = append(versions, self.look.versionOwn(ctx, read.place, version, self.agentId, self.seen.check))
-		if versions[len(versions)-1].isAbsent {
-			break
-		}
-	}
+	versions = append(versions, self.look.lastVersions(ctx, read.place, read.version.Version-1, self.agentId, self.seen.check, self.seen.settings.OlderCount)...)
 	said := harnessOlderTextOf(name, versions, self.seen.settings.HarnessNoteSettings)
 	if said == nil || said.lostVersion == 0 && file != nil {
 		// that the version from before the run is kept was said beside its change
 		return nil
 	}
-	isChanged := false
-	isFollowed := self.memory.isFollowed(name, said, versions, &isChanged)
-	if isFollowed && (!isChanged || said.lostVersion == 0) {
+	isFollowed := self.memory.isFollowed(name, said, versions)
+	if said.isDone(isFollowed) {
 		return nil
 	}
 	hint := &harnessFileHint{name: name, key: "older\x00" + name + "\x00" + strconv.FormatUint(said.lostVersion, 10), text: said.text, isShown: isShown, rank: 1}

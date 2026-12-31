@@ -300,7 +300,7 @@ func TestShellTellsOfALineThatIsGone(t *testing.T) {
 	person := &EvsPushProvenance{}
 	world.repo.putVersions("paint.md", world.network.identity.SidecarId, testEvsVersion("a red stranger\n", &EvsPushProvenance{Tainted: true}),
 		testEvsVersion("- red ochre\n- red lead\n- chalk\n", person), testEvsVersion("- red lead\n- chalk\n", person), testEvsVersion("- red lead\n- chalk\n- lime\n", person))
-	const gone = "Version 2 of /evs/shed/paint.md had \"- red ochre\", which isn't in it any more. That version: ur evs read /evs/shed/paint.md --version 2"
+	const gone = "/evs/shed/paint.md had \"- red ochre\" at version 2, which isn't in it any more. That version: ur evs read /evs/shed/paint.md --version 2"
 	for _, one := range []struct {
 		word   string
 		isTold bool

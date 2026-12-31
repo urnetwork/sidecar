@@ -30,6 +30,8 @@ type harnessRepeat struct {
 	Unchanged bool `json:"unchanged,omitempty"`
 	// The member that a refused call is right without.
 	LeaveOut string `json:"leaveOut,omitempty"`
+	// How many there were before it.
+	count int
 }
 
 // The line for the model, all of whose words are fixed.
@@ -76,6 +78,7 @@ func (self *HarnessPiMessage) repeatText() string {
 type harnessSaid struct {
 	turn    int
 	changes uint64
+	count   int
 }
 
 // What the prompt's results were, by the digest of what makes two of them alike.
@@ -105,11 +108,11 @@ func (self *harnessRepeats) note(result *harnessCallResult, turn int, changes ui
 	if self.said == nil || !had && history <= len(self.said) {
 		self.said = map[[sha256.Size]byte]harnessSaid{}
 	}
-	self.said[digest] = harnessSaid{turn: turn, changes: changes}
+	self.said[digest] = harnessSaid{turn: turn, changes: changes, count: before.count + 1}
 	if !had {
 		return nil
 	}
-	repeat := &harnessRepeat{Kind: kind, Unchanged: isKnown && before.changes == changes}
+	repeat := &harnessRepeat{Kind: kind, Unchanged: isKnown && before.changes == changes, count: before.count}
 	if before.turn != turn {
 		repeat.Turn = before.turn
 	}

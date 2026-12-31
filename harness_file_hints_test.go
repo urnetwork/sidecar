@@ -9,7 +9,8 @@ import (
 )
 
 // What an older version of a file still has is told with each answer that shows the file, in whole the first time and in
-// short after that, whatever a search told of it before, and no more once such a version was read. A search tells it once.
+// short after that, whatever a search told of it before, also once such a version was read, since the lines aren't back by
+// that. A search tells it once.
 func TestAHintOnAFileComesWithItsText(t *testing.T) {
 	world := newTestNoteWorld(t)
 	person, own := &EvsPushProvenance{}, world.network.identity.SidecarId
@@ -55,7 +56,7 @@ func TestAHintOnAFileComesWithItsText(t *testing.T) {
 	step("a search after that", search("hull"), "")
 	step("a count of its lines", count, "")
 	step("the older version", readOlder, `version 1 of /evs/shed/boat.md, not the file as it is now, which is version 3. Version 2 took out 2 lines, from "## Spare oars" on. To put that back, and keep all that came since: ur evs undo /evs/shed/boat.md --version 2`)
-	step("the file once it was followed", show, "")
+	step("the file once it was followed", show, short)
 	// what goes later is news, whatever was read before
 	world.repo.putVersions("boat.md", own, append(versions, testEvsVersion(third+"- a new rope\n", person), testEvsVersion(third, person))...)
 	step("another line that went", show, `/evs/shed/boat.md, 3 lines, version 5 of 2026-11-24. It took out 1 line, "- a new rope". What each version changed: ur evs history /evs/shed/boat.md`)
@@ -142,8 +143,8 @@ func TestAnOlderVersionHasTheNetworksDay(t *testing.T) {
 	}
 }
 
-// A run that read the older version and then changed the file without what that one still had is told that it isn't back: once
-// beside the change, and in short with each later answer that shows the file, until it reads the older version again or the
+// A run that changes a file without what an older version of it had is told that it isn't back: beside each change, by the
+// file's name first, and in short with each answer that shows the file, whether it read the older version or not, until the
 // lines stand again.
 func TestAHintComesBackAfterAChangeWithoutIt(t *testing.T) {
 	world := newTestNoteWorld(t)
@@ -170,13 +171,15 @@ func TestAHintComesBackAfterAChangeWithoutIt(t *testing.T) {
 			t.Errorf("%s: got\n%s\nwant\n%s", name, result.Files, files)
 		}
 	}
-	const still = "\nv" + lost + ", and they aren't back: ur evs history /evs/shed/boat.md"
-	step("the older version", readOlder, "", `version 1 of /evs/shed/boat.md, not the file as it is now, which is version 3. V`+lost+`. To put that back, and keep all that came since: ur evs undo /evs/shed/boat.md --version 2`)
-	step("the file, once that was read", show, "", "")
-	step("a change without it", save(second+"- a rope\n- a spare one\n", 3), still, "")
-	step("the file after that", show, "", "/evs/shed/boat.md, 5 lines, version 4 of 2026-11-24. V"+lost+": ur evs history /evs/shed/boat.md")
-	step("another change", save(second+"- a rope\n- a new one\n", 4), "", "")
-	step("back again", save(first+"- a rope\n- a new one\n", 5), "", "")
+	const still = "\n/evs/shed/boat.md: v" + lost + ", and they aren't back: ur evs history /evs/shed/boat.md"
+	const short = "of 2026-11-24. V" + lost + ": ur evs history /evs/shed/boat.md"
+	step("a change before any look at the older version", save(second+"- a rope\n- a lamp\n", 3), still, "")
+	step("the older version", readOlder, "", `version 1 of /evs/shed/boat.md, not the file as it is now, which is version 4. V`+lost+`. To put that back, and keep all that came since: ur evs undo /evs/shed/boat.md --version 2`)
+	step("the file, once that was read", show, "", "/evs/shed/boat.md, 5 lines, version 4 "+short)
+	step("a change without it", save(second+"- a rope\n- a spare one\n", 4), still, "")
+	step("the file after that", show, "", "/evs/shed/boat.md, 5 lines, version 5 "+short)
+	step("another change", save(second+"- a rope\n- a new one\n", 5), still, "")
+	step("back again", save(first+"- a rope\n- a new one\n", 6), "", "")
 	step("the file with it", show, "", "")
 }
 
@@ -188,7 +191,7 @@ func TestASearchOverFewFilesNamesWhatIsGone(t *testing.T) {
 	world.repo.putVersions("boat.md", own, testEvsVersion("# Boat\n- tar the hull\n## Spare oars\n- two, in the loft\n", person), testEvsVersion("# Boat\n- tar the hull\n", person))
 	world.repo.putVersions("a.md", own, testEvsVersion("# Loft\n- a lamp\n- a bell\n", person), testEvsVersion("# Loft\n- a lamp\n", person))
 	_, result := world.answer(t, "a search", func(script *testNoteScript) { script.grep(world.repoId, "/evs/shed", "oft", "a.md", "boat.md") })
-	const gone = `Version 1 of /evs/shed/boat.md had "- two, in the loft" in the part "## Spare oars", which isn't in it any more. That version: ur evs read /evs/shed/boat.md --version 1`
+	const gone = `/evs/shed/boat.md had "- two, in the loft" in the part "## Spare oars" at version 1, which isn't in it any more. That version: ur evs read /evs/shed/boat.md --version 1`
 	const other = `/evs/shed/a.md, 2 lines, version 2 of 2026-11-24. It took out 1 line, "- a bell". What each version changed: ur evs history /evs/shed/a.md`
 	if want := gone + "\n" + other; result.Files != want {
 		t.Errorf("got\n%s\nwant\n%s", result.Files, want)

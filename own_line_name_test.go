@@ -336,7 +336,12 @@ func TestNoNameSpeaksInALineOfOurs(t *testing.T) {
 				versions = append(versions, &harnessFileVersion{version: uint64(2 - i), time: "2026-11-24T12:00:00Z", text: &text})
 			}
 			said := harnessOlderTextOf("/evs/shed/"+name, versions, settings)
-			return strings.Join([]string{said.text, said.short, said.still}, "\n")
+			return strings.Join(append([]string{said.text, said.short, harnessGoneSaid("/evs/shed/"+name, 1, "two", "")}, said.stillSaid("/evs/shed/"+name)...), "\n")
+		}},
+		{name: "a part that a file had itself, and another file's line", said: func(t *testing.T, name string) string {
+			part := &harnessOwnPart{name: "/evs/shed/" + name, version: 2, gone: []string{"one", "two"}}
+			another := &harnessAnothersLine{came: "three", source: "/evs/shed/" + name, sourceNumber: 1}
+			return strings.Join([]string{part.said(false, settings), part.said(true, settings), part.undo(), "it " + another.from()}, "\n")
 		}},
 		{name: "a changed file whose lines are only counted", said: changed(func(at string) *harnessChange {
 			before := testChange(at, "one\ntwo\n", "one\nthree\n")
