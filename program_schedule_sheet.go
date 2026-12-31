@@ -644,6 +644,9 @@ func (self *ProgramSchedules) List(ctx context.Context) ([]*ProgramListSchedule,
 			row.State = ProgramStatePaused
 			row.Paused = true
 			row.WaitsOn = programSchedulePausedOn(body.GetOffReason())
+			if body.GetOffReason() == ProgramScheduleReasonApproval && !self.runnerGone(recordIdOf(body.GetRunnerSidecarId())) {
+				row.unapproved = self.changed(ctx, store, recordIdOf(body.GetApprovalId()))
+			}
 		case programScheduleStateActive:
 			row.State = ProgramStateActive
 			activation, err := view.history.activation(head)
@@ -660,7 +663,9 @@ func (self *ProgramSchedules) List(ctx context.Context) ([]*ProgramListSchedule,
 				row.NextRun = times.due
 			}
 			// The runner refuses this start until the person approves the program as it is now, and a revoked one starts none.
-			if self.runnerGone(recordIdOf(body.GetRunnerSidecarId())) || self.changed(ctx, store, recordIdOf(activation.body.GetApprovalId())) {
+			gone := self.runnerGone(recordIdOf(body.GetRunnerSidecarId()))
+			row.unapproved = !gone && self.changed(ctx, store, recordIdOf(activation.body.GetApprovalId()))
+			if gone || row.unapproved {
 				row.State = ProgramStatePaused
 				row.Paused = true
 				row.WaitsOn = programSchedulePausedOn(programScheduleWaitsOnApproval)
