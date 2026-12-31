@@ -40,6 +40,7 @@ func NewSession(ctx context.Context, args *Args) (*Session, error) {
 // Runs what was typed, as bash.Session has it. stop ends ctx with a cause.
 func (self *Session) Run(ctx context.Context, stop context.CancelCauseFunc, text string) (status int, left bool, err error) {
 	self.begin()
+	defer sayLost(self.evsFiles, self.bashArgs.Stderr)
 	return self.Session.Run(context.WithValue(ctx, stopKey{}, stop), text)
 }
 

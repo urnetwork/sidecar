@@ -263,7 +263,7 @@ func TestScriptsOverEvs(t *testing.T) {
 		// a file is what was written to it so far, as on a disk, and saved once it is closed
 		{script: "sort todo.md > todo.md; wc -c < todo.md; echo a b c | tee x x | cat; cat x", stdout: "0\na b c\na b c\n", pushes: []string{"notes: todo.md", "notes: x"}},
 		{script: "{ echo one; cat y; wc -c < y; rm y; echo two; } > y; ls; echo x >> todo.md; : >> todo.md; ls todo.md", stdout: "2026\ntodo.md\ntodo.md\n", pushes: []string{"notes: todo.md"},
-			stderr: "cat: y: input file is output file\n"},
+			stderr: "cat: y: input file is output file\nbash: /evs/notes/y was removed while the script still wrote to it: what it wrote after that is lost\n"},
 		{script: "mv todo.md t; mv t todo.md; rm todo.md; echo again > todo.md; cat todo.md todo.md/x", stdout: "again\n", status: 1, stderr: "cat: todo.md/x: Not a directory\n",
 			pushes: []string{"notes: t -todo.md", "notes: -t todo.md", "notes: -todo.md", "notes: todo.md"}},
 		{script: "touch new; wc -c new; touch todo.md; echo $?", stdout: "0 new\n0\n", pushes: []string{"notes: new"}},

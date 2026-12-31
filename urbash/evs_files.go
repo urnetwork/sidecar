@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -68,6 +69,8 @@ type evsState struct {
 	placesSaving map[placeKey]chan struct{}
 	// Folders the script made, which EVS has once a file is in them.
 	madeFolders map[placeKey]bool
+	// What to say of writes to files that were gone by then.
+	lostTexts []string
 	// How many files that were there the script has replaced or removed, and whether the person allowed many.
 	replacedCount int
 	confirmed     bool
@@ -913,8 +916,11 @@ type openFile struct {
 	useCount int
 	// There is something to save.
 	isChanged bool
-	// It was removed since, and what is still written to it is nobody's.
-	isGone bool
+	// It was removed since, or another file took its place, and what is still written to it is nobody's.
+	isGone     bool
+	isReplaced bool
+	// Something was written to it since then.
+	isLost bool
 }
 
 // A file of the default branch that is open to write, or was and isn't saved, nil for none.
@@ -986,6 +992,25 @@ func (self *evsState) leaveOpened(place *Place) {
 	}
 }
 
+// Takes a file along to where it is moved, as it was read. Whoever has it open to write goes on in it there, and it is open
+// itself until it is saved, for whoever opens it meanwhile. One that it replaces is nobody's.
+func (self *evsState) moveOpened(from *Place, moved *openFile) *openFile {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	key, opened := moved.place.key(), self.openFiles[from.key()]
+	if over := self.openFiles[key]; over != nil && over != opened {
+		over.isGone, over.isReplaced = true, true
+	}
+	if opened == nil {
+		opened = &openFile{content: bytes.Clone(moved.content)}
+	}
+	delete(self.openFiles, from.key())
+	opened.place, opened.base, opened.saveCount, opened.isChanged = moved.place, moved.base, moved.saveCount, true
+	opened.useCount += 1
+	self.openFiles[key] = opened
+	return opened
+}
+
 // One opening of a file to write.
 type writtenFile struct {
 	ctx     context.Context
@@ -1031,6 +1056,7 @@ func (self *writtenFile) Write(data []byte) (int, error) {
 	}
 	copy(opened.content[self.offset:], data)
 	self.offset, opened.isChanged = end, true
+	opened.isLost = opened.isLost || opened.isGone && 0 < len(data)
 	return len(data), nil
 }
 
@@ -1049,9 +1075,14 @@ func (self *writtenFile) Close() error {
 		self.files.endUses(opened)
 		return pathError("close", self.name, err)
 	}
+	var repo *Repo
 	change := func() *Change {
 		self.files.stateLock.Lock()
 		defer self.files.stateLock.Unlock()
+		repo = opened.place.Repo
+		if opened.isLost {
+			self.files.noteLostWithLock(self.name, opened)
+		}
 		if opened.isGone || !opened.isChanged {
 			return nil
 		}
@@ -1061,7 +1092,32 @@ func (self *writtenFile) Close() error {
 		self.files.endUses(opened)
 		return nil
 	}
-	return self.files.change(ctx, opened.place.Repo, change)
+	return self.files.change(ctx, repo, change)
+}
+
+// Keeps that a command wrote to a file that was gone by then. No disk has that either, and no command fails for it.
+func (self *evsState) noteLostWithLock(name string, opened *openFile) {
+	opened.isLost = false
+	name = "/evs" + name
+	if quoted := strconv.Quote(name); quoted != `"`+name+`"` {
+		name = quoted
+	}
+	how := "removed"
+	if opened.isReplaced {
+		how = "replaced by another file"
+	}
+	if text := name + " was " + how + " while the script still wrote to it: what it wrote after that is lost"; !slices.Contains(self.lostTexts, text) {
+		self.lostTexts = append(self.lostTexts, text)
+	}
+}
+
+// What there is to say of writes that are lost, each once.
+func (self *evsState) takeLostTexts() []string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	texts := self.lostTexts
+	self.lostTexts = nil
+	return texts
 }
 
 // Takes changes of a repository in: into the command's, or the buffer's, or saves them at once.
@@ -1151,11 +1207,11 @@ func (self *evsState) bufferWithLock(repo *Repo, change *Change) {
 }
 
 // Brings a change that is about to be saved to what the script has done since it was made: a file has all that was
-// written to it, and goes on from the script's own last save of it. A file that another command took away has nothing to
-// save.
+// written to it, and goes on from the script's own last save of it. A file that another command took away, or moved
+// elsewhere, has nothing to save here.
 func (self *evsState) freshenWithLock(repo *Repo, change *Change) (stands bool) {
 	if opened := change.opened; opened != nil {
-		if opened.isGone {
+		if opened.isGone || opened.place.Path != change.Path {
 			return false
 		}
 		change.Content, opened.isChanged = bytes.Clone(opened.content), false
@@ -1477,7 +1533,7 @@ func (self *EvsFiles) Rename(ctx context.Context, from string, to string) error 
 	if err != nil {
 		return pathError("rename", from, err)
 	}
-	byteCount := int64(0)
+	byteCount, moves := int64(0), []*openFile{}
 	for _, moved := range paths {
 		place := &Place{Repo: source.Repo, Path: moved}
 		content, err := self.content(ctx, place)
@@ -1496,9 +1552,12 @@ func (self *EvsFiles) Rename(ctx context.Context, from string, to string) error 
 		if err != nil {
 			return pathError("rename", to, err)
 		}
-		self.leaveOpened(place)
-		self.leaveOpened(reached)
-		changes = append(changes, &Change{Path: reached.Path, Content: content, Base: over, saveCount: overCount}, &Change{Path: moved, Remove: true, Base: base, saveCount: saveCount})
+		moves = append(moves, &openFile{place: reached, content: content, base: over, saveCount: overCount})
+		changes = append(changes, &Change{Path: moved, Remove: true, Base: base, saveCount: saveCount})
+	}
+	for i, moved := range paths {
+		opened := self.moveOpened(&Place{Repo: source.Repo, Path: moved}, moves[i])
+		changes = append(changes, &Change{Path: moves[i].place.Path, Content: moves[i].content, Base: moves[i].base, saveCount: moves[i].saveCount, opened: opened})
 	}
 	self.stateLock.Lock()
 	for _, folder := range folders {
