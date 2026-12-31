@@ -7358,7 +7358,7 @@ program with no goal, Dana's enclave.
 
 - The dot comes from the Harness's events, never from the program. The plan shows as plain text, marked "Reported by
   the program".
-- A call over a limit is refused with its reason: a 121-character title, 101 steps, 501 items in one call, 10,001 in a
+- A text too long for its room is cut and taken (CO-249). A call over a limit is refused with its reason: 101 steps, 501 items in one call, 10,001 in a
   step. A bare percentage is never accepted.
 - The phone shows a plan change within a minute through the status file, and at once over a live link. `Subscribe`
   sends at most two updates a second.
