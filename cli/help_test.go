@@ -162,7 +162,7 @@ func TestUrWrongUseNamesTheNearest(t *testing.T) {
 		{args: "mail", first: "ur mail needs one of its commands: enable, ", has: "Usage:\n  ur mail <command>\n"},
 		{args: "mail read", first: "ur mail read needs <message>", has: "Usage:\n  ur mail read <message> [--json] [--network=<net>]\n\nur mail read -h tells more\n"},
 		{args: "mail ls --limt=3", first: "ur mail ls has no option --limt: did you mean --limit?", has: "ur mail ls -h tells more"},
-		{args: "tun up", first: `ur tun has no command "up": it has down and ip`, has: "ur tun -h tells more"},
+		{args: "tun up", first: `ur tun has no command "up": it has down, helper and ip`, has: "ur tun -h tells more"},
 		{args: "jobs raed", first: `ur jobs has no command "raed": did you mean ur jobs read?`, has: "ur jobs -h tells more"},
 		{args: "evs ls 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 docs notes", first: `ur evs ls takes no more after "docs"`, has: "[<path>]"},
 		{args: "evs log 01a2c0c8-cf40-cc73-c035-5bf388cf31d4 a.md b.md", first: `ur evs log takes no more after "a.md"`, has: "<path>"},

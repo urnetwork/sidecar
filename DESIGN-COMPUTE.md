@@ -6546,13 +6546,15 @@ Every tool whose service needs a disclosure the person has not acknowledged answ
 
 ### 15.3 The sdk
 
-**Apple SDK dependencies (QD-2230).** Keep the extension’s entire dependency graph free of YAML. The full app may link `gopkg.in/yaml.v3` only through the native sidecar root for these three uses.
+**Apple SDK dependencies (QD-2230).** Keep the extension’s entire dependency graph free of YAML. The full app may link `gopkg.in/yaml.v3` only through the native sidecar root for these uses.
 
 - `harnessParseFile` in `harness_outcome_parse.go` checks the syntax of a completed file (§31.7).
 - `importDeclaredSkill` in `program_import_detect.go` checks a skill’s declared name and conflicts (§43.6).
 - `templateMergeConfig` in `program_template_preview.go` merges existing configuration for the reviewed migration (§41.7).
+- `skillFrontMatter` in `program_eval_draft_ask.go` reads the name and description at the head of a skill whose tests are drafted.
+- `templateOwnTasks` in `program_template_teach.go` reads a repository's own eval tasks, and `templatePracticeYaml` in `program_template_practice.go` writes a drafted one (§60.5).
 
-The CI gate's reading of a repository's own workflow (§41.15) is no fourth use. `program_template_gate.go` holds it and stays off the `sdk_mobile_bind` build. A phone app refuses the CI gate for a repository that has a workflow of its own, and says to set it up on a computer, since a gate that waits for none of the repository's jobs would pass over a red one. The Mac app asks the daemon, which reads it.
+The CI gate's reading of a repository's own workflow (§41.15) is not among them. `program_template_gate.go` holds it and stays off the `sdk_mobile_bind` build. A phone app refuses the CI gate for a repository that has a workflow of its own, and says to set it up on a computer, since a gate that waits for none of the repository's jobs would pass over a red one. The Mac app asks the daemon, which reads it.
 
 Check the active graph and the functions that use the parser. Reject additional importers, renamed or wider uses, hidden calls through helpers and any extension dependency on YAML. SDK runtime code may neither import nor parse YAML. Check the license reader and its local list helpers separately as a unit that uses only the standard library. Refresh each app’s license catalog offline from its actual dependencies and keep sidecar’s declarations accurate for each build. Preserve license parity, notices, packaging, size, FIPS and release checks.
 
