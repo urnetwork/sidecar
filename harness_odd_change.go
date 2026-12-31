@@ -325,7 +325,7 @@ func (self *harnessAgent) oddSave(ctx context.Context, look *harnessQuietLook, s
 	}
 	refusal, text := odd.Of(ctx, params)
 	if refusal != nil {
-		seen.noteSaid(text)
+		seen.noteSaid(self.oddSaveSaid(ctx, look, seen, odd, params, refusal, text))
 	}
 	return refusal
 }

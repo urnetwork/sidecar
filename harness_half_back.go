@@ -52,6 +52,9 @@ type harnessHalfBack struct {
 	agentId  Id
 	memory   *harnessRunMemory
 	settings *HarnessShellNoteSettings
+	// What the script read, and how often it saved the file, none for a tool (harness_own_older_text.go).
+	reads     []*harnessShellRead
+	madeCount int
 }
 
 // The lines on what the change brought back of an older version without the rest, none for a change that did no such thing.
@@ -65,6 +68,9 @@ func (self *harnessHalfBack) said(ctx context.Context, before *string, after *st
 	}
 	beforeText, afterText := check(*before), check(*after)
 	compared, stood, stands := harnessCompare(beforeText, afterText), harnessUnmarkedLines(beforeText), harnessUnmarkedLines(afterText)
+	if lines := self.anothers(ctx, compared, stood, afterText); len(lines) != 0 {
+		return lines
+	}
 	newer := &harnessFileVersion{version: self.base, text: &beforeText}
 	for count := 0; count < self.settings.OlderCount && 1 < newer.version; count += 1 {
 		older := self.look.version(ctx, self.place, newer.version-1, self.agentId, check)
@@ -83,25 +89,12 @@ func (self *harnessHalfBack) said(ctx context.Context, before *string, after *st
 	return self.stillGone(ctx, afterText)
 }
 
-// What an older version that the run read still has and the changed file hasn't, told once for each time that it read one:
-// it may have meant to bring it back.
+// What an older version still has and the changed file hasn't, beside each change of it: whoever changes a file may have been
+// asked for what it used to say. What the run itself took out is no news to it.
 func (self *harnessHalfBack) stillGone(ctx context.Context, after string) []string {
-	readCount := self.memory.olderReadCount(self.name)
-	if readCount == 0 {
-		return []string{}
-	}
-	versions := []*harnessFileVersion{{version: self.base + 1, text: &after, isOwn: true}}
-	for version := self.base; 0 < version && len(versions) <= self.settings.OlderCount; version -= 1 {
-		versions = append(versions, self.look.versionOwn(ctx, self.place, version, self.agentId, self.look.guard.call.run.checkedText))
-		if versions[len(versions)-1].isAbsent {
-			break
-		}
-	}
-	said := harnessOlderTextOf(self.name, versions, self.settings.HarnessNoteSettings)
-	if said == nil || said.still == "" || !self.memory.isFollowed(self.name, said, versions, nil) || self.memory.isTold(fmt.Sprintf("still\x00%s\x00%d\x00%d", self.name, said.lostVersion, readCount)) {
-		return []string{}
-	}
-	return []string{said.still}
+	versions := append([]*harnessFileVersion{{version: self.base + 1, text: &after, isOwn: true}},
+		self.look.lastVersions(ctx, self.place, self.base, self.agentId, self.look.guard.call.run.checkedText, self.settings.OlderCount)...)
+	return harnessOlderTextOf(self.name, versions, self.settings.HarnessNoteSettings).stillSaid(self.name)
 }
 
 func (self *harnessHalfBack) pair(older *harnessFileVersion, newer *harnessFileVersion, compared *harnessCompared, pair *harnessChangedPair, stood []string, stands []string) []string {
@@ -265,7 +258,7 @@ func (self *harnessShellNoter) olderVersions(ctx context.Context) []string {
 		}
 		isSaved := slices.ContainsFunc(self.seen.saves, func(save *harnessShellSave) bool { return save.place == *place })
 		if read.version < newest.version.Version {
-			self.memory.readOlder(self.shown(*place), read.version, isSaved)
+			self.memory.readOlder(self.shown(*place), read.version)
 		}
 		if isSaved {
 			continue

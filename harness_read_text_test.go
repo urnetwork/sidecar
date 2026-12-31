@@ -61,7 +61,7 @@ func TestHarnessReadsAreTextForTheModel(t *testing.T) {
 	if !strings.Contains(older, `[sidecar] version 1 of /evs/workshop/notes/clay.md, not the file as it is now, which is version 2. Version 2 took out 1 line, "- red". To put that back, and keep all that came since: ur evs undo /evs/workshop/notes/clay.md --version 2`) {
 		t.Errorf("an older version: %s", older)
 	}
-	if !strings.HasSuffix(after, line) {
+	if !strings.HasSuffix(after, line+`. It took out 1 line, "- red": ur evs history /evs/workshop/notes/clay.md`) {
 		t.Errorf("a read after the older version was read: %s", after)
 	}
 	if repos := answers["repos"]; !strings.Contains(repos, "workshop/\n") || !strings.HasSuffix(repos, "[sidecar] /evs holds 3 repositories") {

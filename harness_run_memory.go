@@ -32,9 +32,9 @@ type harnessRunMemory struct {
 	said      map[string]int
 	byteCount int64
 	// The hints on one thing that were told, and whether beside the thing itself, and the versions that it read of a file
-	// that weren't the newest, each with how often the run had changed the file by then (harness_file_hints.go).
+	// that weren't the newest (harness_file_hints.go).
 	hints     map[string]bool
-	olderRead map[string]map[uint64]int
+	olderRead map[string]map[uint64]bool
 	// What the prompt at hand left open, whether it tried a change, and whether it changed a file of the network
 	// (harness_open_facts.go).
 	open           []*harnessOpenChange
@@ -74,9 +74,8 @@ type harnessRemembered struct {
 	before  *string
 	isGone  bool
 	movedTo string
-	// The run changed what is in it, and how often it changed it or took it away.
-	isEdited    bool
-	changeCount int
+	// The run changed what is in it.
+	isEdited bool
 }
 
 type harnessRememberedTable struct {
@@ -170,7 +169,7 @@ func (self *harnessRunMemory) changed(changes []*harnessChange) {
 			self.files = append(self.files, file)
 		}
 		file.isGone, file.movedTo = change.removed, change.movedTo
-		file.isEdited, file.changeCount = file.isEdited || !change.removed, file.changeCount+1
+		file.isEdited = file.isEdited || !change.removed
 		if !change.removed {
 			if self.written == nil {
 				self.written = map[string]bool{}

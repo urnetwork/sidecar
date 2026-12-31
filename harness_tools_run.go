@@ -71,6 +71,8 @@ type harnessCallResult struct {
 	refused string
 	// Its file has no place that it could be written to, so nobody was asked about it.
 	isUnplaced bool
+	// Another way to what it was to do, "" for none that is known (harness_refused_again.go).
+	way string
 	// The one member that a call refused for its arguments is right without (harness_repeat.go).
 	leaveOut string
 	// the tool's record stub, SRCH's web search stub, which the journal keeps for a built-in's keep: false result
@@ -185,7 +187,7 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 	}
 	placed, err := self.placeWrite(ctx, run, toolCall, tool, args)
 	if err != nil {
-		result.isUnplaced = true
+		result.isUnplaced, result.way = true, harnessAnotherWay(toolCall, err)
 		result.text = harnessQuoteOwnLines(harnessBoundToolRefusal(err.Error(), self.harness.settings.ToolRefusalByteCount))
 		result.isError = true
 		return result
@@ -274,7 +276,7 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 	}
 	result.commandStarted = call.commandStarted.Load()
 	if err != nil {
-		result.text = harnessQuoteOwnLines(err.Error())
+		result.text, result.way = harnessQuoteOwnLines(err.Error()), harnessAnotherWay(toolCall, err)
 		result.details = harnessNeedDetailsOf(err)
 		result.isError = true
 		result.noteUnparsed(err)
@@ -728,7 +730,7 @@ func (self *harnessAgent) journalToolResult(ctx context.Context, result *harness
 	}
 	changes, isKnown := self.written.changes()
 	self.progress.observe(result, changes, self.harness.settings.ProgressHistoryCount)
-	repeat := self.amplifier.repeats.note(result, self.shownTurn(), changes, isKnown, self.harness.settings.ProgressHistoryCount)
+	repeat := self.amplifier.repeats.note(result, self.shownTurn(), changes, isKnown, self.harness.settings.ProgressHistoryCount).refusedAgain(result)
 	var meter *HarnessTurnMeter
 	if settleMeter != nil {
 		meter = settleMeter()

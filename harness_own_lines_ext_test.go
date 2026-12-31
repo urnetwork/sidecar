@@ -40,7 +40,7 @@ func TestEachLineOfOursIsOurs(t *testing.T) {
 	add(script(`sed -i 's/Pier 6/Dock 9/' /evs/house/keys.md`))("\"Pier 6\" stands in none of the ")
 	// what a search didn't look at, and what a file held before
 	add(script(`grep -rn "brass anchor" /evs/house/bills`))("Nothing holds \"brass anchor\", nor a word like it, in the 2 files searched: ", "Not searched: ")
-	add(script(`grep -n "drain the tank" /evs/house/plan.md`))("Version 1 of /evs/house/plan.md had \"- drain the tank\"")
+	add(script(`grep -n "drain the tank" /evs/house/plan.md`))("/evs/house/plan.md had \"- drain the tank\"")
 	// older versions, undone and brought back by half
 	add(script(`ur evs read /evs/house/plan.md --version 1`))("version 1 of /evs/house/plan.md, not the file as it is now, which is version 3. Version 2 took out 3 lines, from \"## Winter\" on. To put that back, and keep all that came since: ur evs undo ")
 	add(script(`sed -i '2s/^- lamp$/cover the boat/' /evs/house/plan.md`))("line 2 is from version 1. There it was line 7, below \"- drain the tank\", which isn't back", "to undo this and put back what version 2 took out: ur evs undo ")
@@ -145,7 +145,7 @@ func TestEachLineOfOursIsOurs(t *testing.T) {
 }
 
 // SKL-21. Scripts and the tools for files share what a run was told: a hint that a script's search gave comes in whole again
-// from the read that opens the file, in short from the next one, whichever tool that is, and not once an older version was
+// from the read that opens the file, and in short from the next one, whichever tool that is, also once an older version was
 // read.
 func TestAHintIsSharedByEveryTool(t *testing.T) {
 	call := sidecar.RunOwnLinesForTest(t)
@@ -164,8 +164,8 @@ func TestAHintIsSharedByEveryTool(t *testing.T) {
 		{call: func() (string, any) { return script("cat /evs/house/plan.md") }, want: short + ": ur evs history /evs/house/plan.md"},
 		{call: read, want: short + ": ur evs history /evs/house/plan.md"},
 		{call: func() (string, any) { return script("ur evs read /evs/house/plan.md --version 1") }, want: "version 1 of /evs/house/plan.md, not the file as it is now, which is version 3. "},
-		{call: read},
-		{call: func() (string, any) { return script("cat /evs/house/plan.md") }},
+		{call: read, want: short + ": ur evs history /evs/house/plan.md"},
+		{call: func() (string, any) { return script("cat /evs/house/plan.md") }, want: short + ": ur evs history /evs/house/plan.md"},
 	} {
 		tool, args := one.call()
 		answer := call(tool, args)
