@@ -791,7 +791,7 @@ func TestUrComputeBudgetPrintsTheDevicesBudgets(t *testing.T) {
 	}
 }
 
-// Each refusal code the server answers prints with its fix, never with a message; a code the table does not have
+// Each refusal of the server prints as what to do about it, never with a message or its code; a code that has no words
 // prints alone; and buy refuses before Checkout where this person may not buy or sales are closed.
 func TestUrComputePrintsRefusalCodes(t *testing.T) {
 	for _, c := range []struct {
@@ -801,7 +801,7 @@ func TestUrComputePrintsRefusalCodes(t *testing.T) {
 		{code: "may_not_see", fix: "your role can't see the network's charges and spending"},
 		{code: "consented_device_required", fix: "only on a device of your own"},
 		{code: "not_built", fix: "URnetwork's servers don't take this request."},
-		{code: "something_new", fix: ""},
+		{code: "something_new", fix: "something_new"},
 	} {
 		stand := newTestUrComputeStand()
 		stand.replies[sidecar.DaemonMethodComputeSpend] = []any{&sidecar.DaemonComputeRefusalReply{Refusal: &sidecar.DaemonComputeRefusal{Code: c.code}}}
@@ -809,16 +809,17 @@ func TestUrComputePrintsRefusalCodes(t *testing.T) {
 		if code := cli.main(context.Background(), []string{"ur", "compute", "spend"}); code == urExitOk {
 			t.Errorf("%s: exit ok", c.code)
 		}
-		if text := output.stderr.String(); !strings.Contains(text, "refused: "+c.code) || !strings.Contains(text, c.fix) {
+		if text := output.stderr.String(); !strings.Contains(text, "refused: ") || !strings.Contains(text, c.fix) || c.code != c.fix && strings.Contains(text, c.code) {
 			t.Errorf("%s printed %q", c.code, text)
 		}
 	}
 	for _, c := range []struct {
 		balance *sidecar.ComputeBalance
 		code    string
+		fix     string
 	}{
-		{balance: &sidecar.ComputeBalance{MayBuy: false, SalesOpen: true}, code: "may_not_buy"},
-		{balance: &sidecar.ComputeBalance{MayBuy: true, SalesOpen: false}, code: "sales_closed"},
+		{balance: &sidecar.ComputeBalance{MayBuy: false, SalesOpen: true}, code: "may_not_buy", fix: "Only an Owner or a Billing admin can add credit."},
+		{balance: &sidecar.ComputeBalance{MayBuy: true, SalesOpen: false}, code: "sales_closed", fix: "Credit isn't on sale right now."},
 	} {
 		stand := newTestUrComputeStand()
 		stand.replies[sidecar.DaemonMethodComputeBalance] = []any{c.balance}
@@ -829,7 +830,7 @@ func TestUrComputePrintsRefusalCodes(t *testing.T) {
 		if calls, _, _ := stand.recorded(); slices.Contains(calls, sidecar.DaemonMethodComputeCheckout) {
 			t.Errorf("%s: opened checkout", c.code)
 		}
-		if !strings.Contains(output.stderr.String(), "refused: "+c.code) || len(output.opened) != 0 {
+		if !strings.Contains(output.stderr.String(), "refused: "+c.fix) || len(output.opened) != 0 {
 			t.Errorf("%s printed %q, opened %v", c.code, output.stderr.String(), output.opened)
 		}
 	}

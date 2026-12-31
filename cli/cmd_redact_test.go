@@ -214,7 +214,7 @@ func TestUrRedactionsShowTheTeamsFlags(t *testing.T) {
 	for _, want := range []string{
 		"The Team was told of 2 entries of its record",
 		"An entry of the Team's record holds a value that a member redacted, in its project. Erase it: ur record erase --log=" + logId.String() + " --entry=" + hers.String() + "\n",
-		"redacted, in its project. An Owner or Admin of the Team can erase it: ur record erase --log=" + logId.String() + " --entry=" + his.String() + "\n",
+		"redacted, in its project. An Owner or Admin of the Team can erase it: entry " + his.String() + "\n",
 		"3 more follow once these are erased.",
 	} {
 		if !strings.Contains(said, want) {

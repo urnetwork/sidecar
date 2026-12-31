@@ -175,7 +175,7 @@ func TestTeePlacementAnonymousBilling(t *testing.T) {
 		t.Fatal("billing outcome overrode a private mark")
 	}
 	admin.Residency = `"custodian"`
-	if !strings.Contains(inferTeePlacementOf(admin, nil).refusal(nil), "residency") {
+	if !strings.Contains(inferTeePlacementOf(admin, nil).refusal(nil), "where models may run") {
 		t.Fatal("billing outcome overrode residency")
 	}
 }
