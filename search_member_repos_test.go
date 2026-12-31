@@ -8,6 +8,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -418,10 +419,22 @@ func TestMemberSearchReadsTheMailTableAgain(t *testing.T) {
 	}
 }
 
-// An indexer's other devices are served its member's mail under the last whole table, and a local search only within the
-// table's age: an indexer nobody searches on reads its table no more, and refused every remote search of the mailbox a
-// refresh interval after each sync.
-func TestMemberSearchServesMailPastItsTablesAge(t *testing.T) {
+// A member's device over its own mailbox: the mail its client reads, and the mailbox's index as a round left it, at the
+// pin of the ref it covers.
+type testMemberMailSearch struct {
+	net       *testConfigNet
+	source    *memberSearchSource
+	world     *testSyncWorld
+	mailbox   *mailTestStore
+	mailboxId Id
+	mainRefId Id
+	month     MailYearMonth
+	settings  *MailSettings
+}
+
+// The mailbox holds message 1, 2 and so on, one a document, and nothing has read its table.
+func newTestMemberMailSearch(t *testing.T, documents func(month MailYearMonth) []*indexPendingDocument) *testMemberMailSearch {
+	t.Helper()
 	net := newTestConfigNet(t)
 	_, laptop := net.consentedMember("dana")
 	keys, generations := gkmTestLadder(t, newGkmTestSigner("search"))
@@ -447,12 +460,16 @@ func TestMemberSearchServesMailPastItsTablesAge(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// the mailbox's index as a round left it, at the pin of the ref it covers
+	month, mailbox := MailYearMonth(202611), newMailTestStore()
+	pushed := documents(month)
+	for index := range pushed {
+		testMailAppend(t, mailbox, testMailSearchEntry(uint64(index+1), testMailDayMillis(month, index+1), 0, ""))
+	}
 	world := newTestSyncWorld(t, true)
 	world.repoId, world.refId = mailboxId, mainRefId
 	world.source = newTestSyncSource(t, world.head.ref, mailboxId, mainRefId)
 	world.restart(t)
-	world.head.push(t, evsTestId("writer"), testEngineDocument(t, "doc", 1, 1, "notes/plan.md", "Plan\nthe rollout window"))
+	world.head.push(t, evsTestId("writer"), pushed...)
 	world.round(t)
 	pin := world.snapshot(t).Pin()
 	source.evs = newEvsTestClient(t, nil, newEvsTestStore(t)).client
@@ -464,8 +481,6 @@ func TestMemberSearchServesMailPastItsTablesAge(t *testing.T) {
 	source.policy = testNewSearchPolicy(t, world.cache.settings, nil, world.cache.clock, &SearchConditions{DaemonHost: true})
 	source.followed = map[[2]Id]bool{{mailboxId, mainRefId}: false}
 
-	month, mailbox := MailYearMonth(202611), newMailTestStore()
-	testMailAppend(t, mailbox, testMailSearchEntry(1, testMailDayMillis(month, 1), 0, ""))
 	acl, err := net.log.State().Acl()
 	if err != nil {
 		t.Fatal(err)
@@ -480,6 +495,24 @@ func TestMemberSearchServesMailPastItsTablesAge(t *testing.T) {
 		views:   map[Id]*MailView{mailboxId: NewMailView(&MailViewArgs{MailboxId: mailboxId, Mailbox: mailbox, Settings: DefaultMailStoreSettings()})},
 		binding: &MailBinding{Evs: source.evs, Engine: engine},
 	})
+	return &testMemberMailSearch{
+		net: net, source: source, world: world, mailbox: mailbox, mailboxId: mailboxId, mainRefId: mainRefId, month: month, settings: settings,
+	}
+}
+
+// Lets the table grow as old as it may be for a search that starts.
+func (self *testMemberMailSearch) age() {
+	self.source.host.running.clock.(*searchTestClock).advance(self.settings.Search.RefreshInterval)
+}
+
+// An indexer's other devices are served its member's mail under the last whole table, and a search here starts only within
+// the table's age: an indexer nobody searches on reads its table no more, and refused every remote search of the mailbox a
+// refresh interval after each sync.
+func TestMemberSearchServesMailPastItsTablesAge(t *testing.T) {
+	mail := newTestMemberMailSearch(t, func(MailYearMonth) []*indexPendingDocument {
+		return []*indexPendingDocument{testEngineDocument(t, "doc", 1, 1, "notes/plan.md", "Plan\nthe rollout window")}
+	})
+	source := mail.source
 	// the mailbox as another device of the member's is served it, or as a search here lists it
 	listed := func(served bool) *SearchScopeRepo {
 		t.Helper()
@@ -491,8 +524,8 @@ func TestMemberSearchServesMailPastItsTablesAge(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		index := slices.IndexFunc(repos, func(repo *SearchScopeRepo) bool { return repo.RepoId == mailboxId })
-		if index < 0 || len(repos[index].Refs) != 1 || repos[index].Refs[0].RefId != mainRefId {
+		index := slices.IndexFunc(repos, func(repo *SearchScopeRepo) bool { return repo.RepoId == mail.mailboxId })
+		if index < 0 || len(repos[index].Refs) != 1 || repos[index].Refs[0].RefId != mail.mainRefId {
 			t.Fatalf("the mailbox and its main ref are not among %d repos", len(repos))
 		}
 		return repos[index]
@@ -506,17 +539,103 @@ func TestMemberSearchServesMailPastItsTablesAge(t *testing.T) {
 	if listed(true).Refs[0].Unbuilt || listed(false).Refs[0].Unbuilt {
 		t.Fatal("a table just read leaves the mailbox out")
 	}
-	running.clock.(*searchTestClock).advance(settings.Search.RefreshInterval)
+	mail.age()
 	served := listed(true)
 	if served.Refs[0].Unbuilt || !served.valid() {
 		t.Fatal("the member's other devices are refused the mailbox once its table is old")
 	}
 	if !listed(false).Refs[0].Unbuilt {
-		t.Fatal("a search here takes a table past its age")
+		t.Fatal("a search here starts on a table past its age")
 	}
-	running.mail.Store((*MailClient)(nil))
+	source.host.running.mail.Store((*MailClient)(nil))
 	if served.valid() || !listed(true).Refs[0].Unbuilt {
 		t.Fatal("the mailbox is served with no mail client to say what its flags are")
+	}
+}
+
+// A search of the mail that is under way when its table grows old, or when the table is read again and is the same, gives
+// its later pages, and still without the trash. Another device's change ends it once it is read.
+func TestMemberSearchPagesMailPastItsTablesAge(t *testing.T) {
+	const count, trashed = 6, 3
+	mail := newTestMemberMailSearch(t, func(month MailYearMonth) []*indexPendingDocument {
+		documents := []*indexPendingDocument{}
+		for n := range count {
+			documents = append(documents, testMailSearchDocument(t, n+1, month, uint64(n+1), "the harbor invoice", "attached"))
+		}
+		return documents
+	})
+	source, state := mail.source, mail.net.log.State()
+	testMailFlag(t, mail.mailbox, 1, &MailFlagChange{Month: mail.month, MessageId: testMailId(trashed), Kind: protocol.MailFlagKind_MAIL_FLAG_TRASH, Set: true})
+	if err := source.mailJoin().Sync(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	engine, err := NewSearchEngine(&SearchEngineArgs{
+		Settings: mail.world.cache.settings, Cache: mail.world.cache.cache, Sync: mail.world.sync, Scope: source, Join: source,
+		Gkm: &evsTestReadGkm{newest: 1}, Clock: mail.world.cache.clock, Log: NewNoopLogger(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(engine.Close)
+	request := &SearchRequest{Text: "invoice", Repos: []Id{mail.mailboxId}, Scope: SearchLatest, PageSize: 1}
+	stream, err := engine.Search(t.Context(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	// what an indexer answers the same search is judged by the same table
+	path := func(n uint64) string { return MailMessagePath(mail.month, testMailId(n)) }
+	scopes := map[Id]func() bool{}
+	accepts := func(n uint64) bool {
+		accept := source.remoteRowsFor(t.Context(), state, mail.mailboxId, request, scopes)
+		return accept != nil && accept(SearchHit{
+			Repo: mail.mailboxId, Ref: mail.mainRefId, Version: 1, Time: time.UnixMilli(state.timeMs), Path: path(n), DocKind: int(IndexDocMail),
+		})
+	}
+	given := map[string]bool{}
+	next := func(when string) {
+		t.Helper()
+		for {
+			page, _, done, err := stream.Next()
+			if err != nil {
+				t.Fatalf("the page %s: %v", when, err)
+			}
+			for _, hit := range page {
+				given[hit.Path] = true
+			}
+			if 0 < len(page) {
+				return
+			}
+			if done {
+				t.Fatalf("no page %s", when)
+			}
+		}
+	}
+	next("while the table is new")
+	mail.age()
+	next("once the table is old")
+	if !accepts(1) || accepts(trashed) {
+		t.Fatal("an indexer's answer is not judged by a table that is only old")
+	}
+	reads := mail.mailbox.readCount
+	if err := source.mailJoin().Sync(t.Context()); err != nil || mail.mailbox.readCount == reads {
+		t.Fatalf("the old table was not read again: %v", err)
+	}
+	next("once the table is read again")
+	if len(given) != 3 || given[path(trashed)] || !scopes[mail.mailboxId]() {
+		t.Fatalf("the search gave %v", given)
+	}
+
+	testMailFlag(t, mail.mailbox, 2, &MailFlagChange{Month: mail.month, MessageId: testMailId(1), Kind: protocol.MailFlagKind_MAIL_FLAG_TRASH, Set: true})
+	mail.age()
+	if err := source.mailJoin().Sync(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := stream.Next(); !errors.Is(err, ErrSearchCursorExpired) || scopes[mail.mailboxId]() {
+		t.Fatalf("a changed flag did not end the search: %v", err)
+	}
+	if accepts(1) {
+		t.Fatal("a message put into the trash is taken from an indexer")
 	}
 }
 
