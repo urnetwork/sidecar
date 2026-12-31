@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -267,6 +268,8 @@ type substitutionPipe struct {
 	inward bool
 	// Done once the statement is over that the pipe is for. None before the inner commands begin.
 	statement context.Context
+	// Nobody writes any more to one whose inner commands read.
+	isClosed atomic.Bool
 }
 
 func (self *substitutionPipe) isOver() bool {
@@ -277,7 +280,7 @@ func (self *substitutionPipe) consumer() File {
 	if self.inward {
 		return &pipeFile{reader: self.reader}
 	}
-	return &pipeFile{writer: self.writer}
+	return &pipeFile{writer: self.writer, closed: func() { self.isClosed.Store(true) }}
 }
 
 func (self *substitutionPipe) inner() File {
@@ -291,6 +294,8 @@ func (self *substitutionPipe) inner() File {
 type pipeFile struct {
 	reader *io.PipeReader
 	writer *io.PipeWriter
+	// Told that the writer was closed, nil for nobody.
+	closed func()
 }
 
 func (self *pipeFile) Read(buffer []byte) (int, error) {
@@ -310,6 +315,9 @@ func (self *pipeFile) Write(data []byte) (int, error) {
 func (self *pipeFile) Close() error {
 	if self.reader != nil {
 		return self.reader.Close()
+	}
+	if self.closed != nil {
+		self.closed()
 	}
 	return self.writer.Close()
 }

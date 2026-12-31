@@ -269,7 +269,14 @@ func (self *preparer) redirection(statement *syntax.Stmt, redirect *syntax.Redir
 	default:
 		spec.mode = map[syntax.RedirOperator]string{syntax.RdrIn: "r", syntax.RdrInOut: "x", syntax.RdrOut: "w", syntax.RdrClob: "wc", syntax.AppOut: "a"}[redirect.Op]
 		for _, part := range redirect.Word.Parts {
-			if _, ok := part.(*syntax.ProcSubst); ok {
+			if substitution, ok := part.(*syntax.ProcSubst); ok {
+				if keeps {
+					substitution.OpPos = syntax.NewPos(keptPipePosition, 1, 1)
+				}
+				if own {
+					// the interpreter has no streams above 2
+					break
+				}
 				self.word(redirect.Word)
 				if redirect.Op == syntax.RdrClob {
 					redirect.Op = syntax.RdrOut

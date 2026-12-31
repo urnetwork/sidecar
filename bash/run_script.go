@@ -50,6 +50,8 @@ type script struct {
 	ownReader io.Reader
 	runner    *interp.Runner
 	streams   streamTable
+	// The >(…) of it that still run.
+	outwardPipes outwardPipes
 
 	// How its text is read: what it uses, and what shopt changed for the lines that follow.
 	uses                        scriptUsage
@@ -823,7 +825,10 @@ func needsMore(text string) bool {
 
 // Runs the trap of the script's end, closes what it has open and answers its status.
 func (self *script) finish(ctx context.Context, end *scriptEnd) (int, error) {
-	defer self.closeStreams()
+	defer func() {
+		self.closeStreams()
+		self.outwardPipes.await(ctx)
+	}()
 	if end.err != nil {
 		return end.status, end.err
 	}

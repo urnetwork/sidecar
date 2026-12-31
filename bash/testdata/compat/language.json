@@ -4519,6 +4519,29 @@
   }
  },
  {
+  "script": "exec > >(tr a-z A-Z); echo one; for x in a b; do echo $x; done; exit 3",
+  "real": {
+   "stdout": "ONE\nA\nB\n",
+   "status": 3
+  }
+ },
+ {
+  "script": "{ echo one; echo two; } > >(sort -r); seq 4 | tee >(wc -l >&2) > /dev/null",
+  "real": {
+   "stdout": "two\none\n",
+   "stderr": "4\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "exec 3> >(cat) 4< <(echo a; echo b); read x <&4; read y <&4; echo $y $x >&3; echo end >&2",
+  "real": {
+   "stdout": "b a\n",
+   "stderr": "end\n",
+   "status": 0
+  }
+ },
+ {
   "script": "set -e; echo one; false; echo never",
   "real": {
    "stdout": "one\n",

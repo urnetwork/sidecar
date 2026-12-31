@@ -221,10 +221,11 @@ func (self *shell) access(ctx context.Context, name string, mode interp.AccessMo
 
 // Makes the pipe of a `<(…)` or `>(…)`. Its name is there until the statement is over that it stands in, whether what is
 // inside has ended or not: a command that opens it late reads all, which may be nothing.
-func (self *shell) substitute(ctx context.Context, operator syntax.ProcOperator) (*interp.ProcSubstFile, error) {
+func (self *script) substitute(ctx context.Context, operator syntax.ProcOperator) (*interp.ProcSubstFile, error) {
 	reader, writer := io.Pipe()
 	pipe := &substitutionPipe{reader: reader, writer: writer, inward: operator == syntax.CmdIn}
 	name := self.files.pipes.add(pipe, self.settings.SubstitutionNumber)
+	isKept, ended := interp.HandlerCtx(ctx).Pos.Offset() == keptPipePosition, self.outwardPipes.add(pipe)
 	// a command that never opens its end must not hold the other one up
 	stop := context.AfterFunc(ctx, func() {
 		_ = reader.Close()
@@ -233,11 +234,19 @@ func (self *shell) substitute(ctx context.Context, operator syntax.ProcOperator)
 	return &interp.ProcSubstFile{
 		Path: name,
 		OpenSubshell: func(statement context.Context) (io.ReadWriteCloser, error) {
+			if isKept {
+				// it is the shell's from here on, which closes it as it ends
+				statement = ctx
+			}
 			self.files.pipes.begin(pipe, statement)
 			stop()
 			return pipe.inner(), nil
 		},
 		OpenConsumer: func(context.Context, int) (io.ReadWriteCloser, error) { return pipe.consumer(), nil },
+		Cleanup: func() error {
+			ended()
+			return nil
+		},
 	}, nil
 }
 
