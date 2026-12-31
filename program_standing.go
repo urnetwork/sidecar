@@ -1033,7 +1033,7 @@ func (self *ProgramStanding) writeSchedule(ctx context.Context, approvalId Id, c
 		if reviewed.selection != nil {
 			selected, _, err := catalog.selectProgram(schedule.ProgramId, record.writer.sidecarId, vaultId)
 			if reviewed.draftChange != nil {
-				selected, _, _, err = catalog.selectDrafts(schedule.ProgramId, record.writer.sidecarId, vaultId, true)
+				selected, _, _, err = catalog.selectDrafts(schedule.ProgramId, record.writer.sidecarId, vaultId)
 			}
 			if err != nil || selected != *reviewed.selection {
 				return nil, errors.Join(ErrSidecarEffectNotDone, ErrProgramVersionConflict)

@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"reflect"
 	"strings"
@@ -398,6 +399,234 @@ func TestProgramTemplateDraftChangeOnAScheduleThatMoved(t *testing.T) {
 	templateDraftsRunner(t, world)(stopped(sidecar.ProgramScheduleReasonApproval))
 	if _, err := standing.PreviewTemplate(t.Context(), request); !errors.Is(err, sidecar.ErrProgramStandingNotCovered) {
 		t.Errorf("a paused suite's drafts were reviewed: %v", err)
+	}
+}
+
+// A program's page as its person's app reads it, over the world's own schedule.
+func templateDraftsPage(t *testing.T, world *testStandingWorld, standing *sidecar.ProgramStanding) func(program sidecar.Id) *sidecar.ProgramPage {
+	t.Helper()
+	schedules := sidecar.NewProgramSchedules(standing, world.records.clock, nil, func(ctx context.Context, id sidecar.Id) ([]byte, error) {
+		if action := world.gate.decided[id]; action != nil {
+			return bytes.Clone(action), nil
+		}
+		return nil, sidecar.ErrProgramStandingHistoryUnproved
+	})
+	list, err := sidecar.NewProgramList(&sidecar.ProgramListSources{
+		Definitions: world.store.List, Schedules: schedules.List, Tagged: func() bool { return false },
+	}, sidecar.DefaultProgramSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func(program sidecar.Id) *sidecar.ProgramPage {
+		t.Helper()
+		page, err := list.Show(t.Context(), program)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return page
+	}
+}
+
+// The person says no to a change of the drafts, or lets its time pass, or their app forgets that it asked. Nothing runs
+// under it, and the page offers the drafts again, though the runner paused the schedule meanwhile. Whatever they choose
+// then, the same model, another one or none, is measured against what they approved last, and their yes to it stands. A
+// late yes to the earlier request changes nothing. No review was offered or allowed, and the suite never ran again.
+func TestProgramTemplateDraftChangeAfterNoApproval(t *testing.T) {
+	for label, end := range map[string]struct {
+		refusal error
+		due     bool
+	}{
+		"said no": {refusal: sidecar.ErrApprovalDenied, due: true}, "ran out": {refusal: sidecar.ErrApprovalExpired}, "forgotten": {},
+	} {
+		for _, models := range [][]string{
+			{"none-model", "none-model"}, {"none-model", "example-model"}, {"none-model", ""}, {"none-model", "", ""}, {"none-model", "example-model", "none-model"},
+		} {
+			if err := templateDraftsAskedAgain(t, end.refusal, end.due, models); err != nil {
+				t.Errorf("%s, choices %q: %v", label, models, err)
+			}
+		}
+	}
+}
+
+// Asks for each of models in turn, all but the last of which end with refusal, and answers what went wrong. due has a
+// time of the schedule come due after the first.
+func templateDraftsAskedAgain(t *testing.T, refusal error, due bool, models []string) error {
+	t.Helper()
+	ctx := t.Context()
+	world, standing, host, request := templateDraftsInstalled(t)
+	program, installed := *request.ProgramId, world.gate.presented[0]
+	quote := host.snapshot.DraftQuote
+	host.snapshot.DraftQuote = func(model string) (sidecar.ProgramTemplateDraftQuote, error) {
+		if model == "example-model" {
+			return sidecar.ProgramTemplateDraftQuote{Model: model, Label: "A1", ExtraNanoUsd: 9}, nil
+		}
+		return quote(model)
+	}
+	page, record := templateDraftsPage(t, world, standing), templateDraftsRunner(t, world)
+	approved, err := sidecar.ParseProgramScheduleAction(installed, nil)
+	if err != nil {
+		return err
+	}
+	var firstId sidecar.Id
+	for id := range world.gate.decided {
+		firstId = id
+	}
+	schedule := approved.Schedule.ScheduleId
+	held := func() error {
+		bodies := world.schedules(schedule)
+		start, err := standing.Check(ctx, firstId, installed, bodies[len(bodies)-1])
+		if err != nil || start.Verdict == sidecar.ProgramStandingProceed || !bytes.Equal(bodies[len(bodies)-1].GetApprovalId(), firstId[:]) {
+			return fmt.Errorf("a run would start with %+v, %v", start, err)
+		}
+		return nil
+	}
+	asked := []*sidecar.ProgramTemplateRequest{}
+	for i, model := range models {
+		offer := page(program).TemplateDrafts
+		if offer == nil {
+			return fmt.Errorf("the page offers no review for choice %d", i)
+		}
+		if 0 < i && offer.DraftModel != models[i-1] {
+			return fmt.Errorf("the page names the drafts' model %q for choice %d", offer.DraftModel, i)
+		}
+		request := &sidecar.ProgramTemplateRequest{Template: "evals", DraftChange: true, ProgramId: &offer.ProgramId, EntryId: &offer.EntryId, DraftModel: model}
+		preview, err := standing.PreviewTemplate(ctx, request)
+		if err != nil {
+			return fmt.Errorf("the review of choice %d: %v", i, err)
+		}
+		if !preview.CanInstall || (preview.Drafts != nil) != (model != "") || *preview.PreviousEntryId != offer.EntryId ||
+			preview.RunNanoUsd != approved.RunBudget.Amount || preview.MonthNanoUsd != approved.MonthBudget.Amount {
+			return fmt.Errorf("the review of choice %d is %+v", i, preview)
+		}
+		id := sidecar.NewId()
+		world.gate.approvalId, world.gate.approved, world.gate.refusal = id, false, nil
+		request.PreviewSha256 = preview.PreviewSha256
+		if pending, err := standing.InstallTemplate(ctx, request, true); err != nil || pending.Pending != id.String() {
+			return fmt.Errorf("choice %d was not asked for: %+v, %v", i, pending, err)
+		}
+		if err := held(); err != nil {
+			return fmt.Errorf("while choice %d waits %v", i, err)
+		}
+		request.Pending = &id
+		asked = append(asked, request)
+		if i == len(models)-1 {
+			break
+		}
+		if world.gate.refusal = refusal; refusal != nil {
+			if _, err := standing.InstallTemplate(ctx, request, true); !errors.Is(err, refusal) {
+				return fmt.Errorf("choice %d, not approved, came to %v", i, err)
+			}
+		}
+		if due && i == 0 {
+			record(func(body *protocol.ProgramScheduleBody) {
+				body.State, body.LastOutcome, body.OffReason = 2, sidecar.ProgramScheduleStopped, sidecar.ProgramScheduleReasonApproval
+				body.LastRunId, body.LastTimeMillis = sidecar.NewId().Bytes(), world.records.clock.Now().UnixMilli()
+			})
+		}
+		if err := held(); err != nil {
+			return fmt.Errorf("after choice %d %v", i, err)
+		}
+	}
+
+	world.gate.approved, world.gate.refusal = true, nil
+	last, id := asked[len(asked)-1], world.gate.approvalId
+	before, presented := world.schedules(schedule), len(world.gate.presented)
+	for i, request := range asked[:len(asked)-1] {
+		world.gate.approvalId = *request.Pending
+		if _, err := standing.InstallTemplate(ctx, request, true); !errors.Is(err, sidecar.ErrProgramVersionConflict) || len(world.gate.presented) != presented {
+			return fmt.Errorf("a late yes to choice %d came to %v", i, err)
+		}
+	}
+	world.gate.approvalId = id
+	result, err := standing.InstallTemplate(ctx, last, true)
+	if err != nil || !result.DraftChange || result.Pending != "" || result.Schedule != schedule {
+		return fmt.Errorf("the yes came to %+v, %v", result, err)
+	}
+	action, err := sidecar.ParseProgramScheduleAction(world.gate.presented[len(world.gate.presented)-1], nil)
+	if err != nil {
+		return err
+	}
+	if model := models[len(models)-1]; (action.Template.Drafts != nil) != (model != "") || model != "" && action.Template.Drafts.Model != model ||
+		action.RunBudget != approved.RunBudget || action.MonthBudget != approved.MonthBudget || !reflect.DeepEqual(action.Scope, approved.Scope) ||
+		!reflect.DeepEqual(action.Tools, approved.Tools) || action.Schedule.Trigger != approved.Schedule.Trigger || action.Schedule.RunnerSidecarId != approved.Schedule.RunnerSidecarId {
+		return fmt.Errorf("the person was asked for %+v after %+v", action, approved)
+	}
+	bodies := world.schedules(schedule)
+	body, prior := bodies[len(bodies)-1], before[len(before)-1]
+	if len(bodies) != len(before)+1 || !bytes.Equal(body.GetApprovalId(), id[:]) || body.GetState() != 1 || body.GetLastTimeMillis() != prior.GetLastTimeMillis() ||
+		!bytes.Equal(body.GetLastRunId(), prior.GetLastRunId()) {
+		return fmt.Errorf("the schedule stands at %+v after %+v", body, prior)
+	}
+	current, err := world.store.Get(ctx, program)
+	if err != nil || current.Program.Template.Selection.DraftModel != models[len(models)-1] {
+		return fmt.Errorf("the program stands at %+v, %v", current, err)
+	}
+	start, err := standing.Check(ctx, id, world.gate.decided[id], body)
+	if err != nil || start.Verdict != sidecar.ProgramStandingProceed || start.Version.EntryId != current.EntryId {
+		return fmt.Errorf("the next run answers %+v, %v", start, err)
+	}
+	if offer := page(program).TemplateDrafts; offer == nil || offer.EntryId != current.EntryId {
+		return fmt.Errorf("the page offers %+v once the change stands", offer)
+	}
+	return nil
+}
+
+// A change that nobody approved gives way to a new review of the drafts only on a schedule that still waits for just
+// that, and only where the drafts are all that changed since what the person approved.
+func TestProgramTemplateDraftChangeAfterNoApprovalRefusals(t *testing.T) {
+	const paused, off = 2, 3
+	run := sidecar.NewId()
+	moved := func(change func(body *protocol.ProgramScheduleBody)) func(t *testing.T, world *testStandingWorld, version *sidecar.ProgramVersion) {
+		return func(t *testing.T, world *testStandingWorld, version *sidecar.ProgramVersion) {
+			templateDraftsRunner(t, world)(change)
+		}
+	}
+	saved := func(change func(selected *sidecar.ProgramTemplateSelection)) func(t *testing.T, world *testStandingWorld, version *sidecar.ProgramVersion) {
+		return func(t *testing.T, world *testStandingWorld, version *sidecar.ProgramVersion) {
+			program := *version.Program
+			template, selected := *program.Template, *program.Template.Selection
+			change(&selected)
+			selected.Original, template.Selection, program.Template = "", &selected, &template
+			digest := testStandingManifest(t, &program)
+			selected.Original = digest.String()
+			world.put(&program, &version.EntryId, sidecar.RecordSourceApprover)
+		}
+	}
+	for label, step := range map[string]func(t *testing.T, world *testStandingWorld, version *sidecar.ProgramVersion){
+		"running": moved(func(body *protocol.ProgramScheduleBody) {
+			body.LastRunId, body.LastOutcome = run.Bytes(), sidecar.ProgramScheduleRunning
+		}),
+		"paused for its budget": moved(func(body *protocol.ProgramScheduleBody) {
+			body.State, body.LastOutcome, body.OffReason = paused, sidecar.ProgramScheduleStopped, sidecar.ProgramScheduleReasonBudget
+		}),
+		"turned off":          moved(func(body *protocol.ProgramScheduleBody) { body.State = off }),
+		"narrowed":            moved(func(body *protocol.ProgramScheduleBody) { body.NarrowedScopeJson = []byte("{}") }),
+		"other files":         saved(func(selected *sidecar.ProgramTemplateSelection) { selected.Files = []string{"extra"} }),
+		"no change of drafts": saved(func(selected *sidecar.ProgramTemplateSelection) { selected.DraftChange = false }),
+		"another base":        saved(func(selected *sidecar.ProgramTemplateSelection) { selected.Base = "moved" }),
+	} {
+		world, standing, _, request := templateDraftsInstalled(t)
+		ctx := t.Context()
+		preview, err := standing.PreviewTemplate(ctx, request)
+		if err != nil {
+			t.Fatal(label, err)
+		}
+		request.PreviewSha256 = preview.PreviewSha256
+		if _, err := standing.InstallTemplate(ctx, request, true); err != nil {
+			t.Fatal(label, err)
+		}
+		version, err := world.store.Get(ctx, *request.ProgramId)
+		if err != nil {
+			t.Fatal(label, err)
+		}
+		step(t, world, version)
+		if version, err = world.store.Get(ctx, *request.ProgramId); err != nil {
+			t.Fatal(label, err)
+		}
+		again := &sidecar.ProgramTemplateRequest{Template: "evals", DraftChange: true, ProgramId: request.ProgramId, EntryId: &version.EntryId}
+		if _, err := standing.PreviewTemplate(ctx, again); !errors.Is(err, sidecar.ErrProgramStandingNotCovered) {
+			t.Errorf("%s: the review of the drafts came to %v", label, err)
+		}
 	}
 }
 

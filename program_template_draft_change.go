@@ -34,6 +34,15 @@ func (self *Program) canChangeTemplateDrafts() bool {
 		self.matchesTemplateRelease(releaseTemplate("evals"))
 }
 
+// Whether the program's page offers this review. Its schedule is idle and active, or it waits for the approval of just
+// such a change, which gives way to a newer one.
+func (self *ProgramListSchedule) offersTemplateDrafts(program *Program) bool {
+	if self == nil || self.ProgramId != program.Id || !templateDraftIdle(self.LastOutcome) || !program.canChangeTemplateDrafts() {
+		return false
+	}
+	return !self.Paused && self.WaitsOn == "" || self.unapproved && program.Template.Selection.DraftChange
+}
+
 // A running, waiting or unknown outcome is never evidence of an idle schedule.
 func templateDraftIdle(outcome string) bool {
 	switch outcome {
@@ -42,6 +51,17 @@ func templateDraftIdle(outcome string) bool {
 		return true
 	}
 	return false
+}
+
+// The same definition with drafts by model, "" for none, as the review of that preview is saved.
+func (self *Program) withTemplateDrafts(model, previewSha256 string) *Program {
+	changed := self.clone()
+	selected := changed.Template.Selection
+	selected.DraftChange = true
+	selected.DraftModel = model
+	selected.PreviewSha256 = previewSha256
+	selected.Original = changed.templateOrigin()
+	return changed
 }
 
 // A verified private receipt reader is distinct from the workspace
@@ -77,6 +97,9 @@ type programTemplateDraftChange struct {
 	prior     *ProgramStandingApproval
 	canonical []byte
 	saved     bool
+	// The version it follows is itself a change of the drafts, or comes after one, that nobody approved. The schedule
+	// runs nothing until an approval covers the program, and this change takes that one's place.
+	unapproved bool
 }
 
 // Follow the verified chain through ordinary outcome records to the
@@ -103,15 +126,14 @@ func (self *programScheduleCatalog) draftActivation(head *programScheduleVersion
 // The approval that a change of programId's drafts rests on: the schedule version it wrote, as the selection's
 // predecessor, and the schedule's newest version. What the runner records of a run of that approval changes nothing of
 // it, however long the person takes to answer. No run may be under way, and the person took back nothing of what they
-// approved. Once the change is saved, a schedule that the runner paused because no approval covers the program waits
-// for just this change's approval (owner decision 1256), and so it is selected too.
-func (self *programScheduleCatalog) selectDrafts(programId, device, vaultId Id, saved bool) (programScheduleSelection, *programScheduleVersion, *programScheduleVersion, error) {
+// approved. A schedule that the runner paused because no approval covers the program is selected too: once a change of
+// the drafts is saved, it waits for just that approval (owner decision 1256).
+func (self *programScheduleCatalog) selectDrafts(programId, device, vaultId Id) (programScheduleSelection, *programScheduleVersion, *programScheduleVersion, error) {
 	selection, head, err := self.selectProgram(programId, device, vaultId)
 	if err != nil {
 		return selection, nil, nil, err
 	}
-	if head == nil || !templateDraftIdle(head.body.GetLastOutcome()) || head.withdrawn() ||
-		!saved && head.body.GetState() != programScheduleStateActive {
+	if head == nil || !templateDraftIdle(head.body.GetLastOutcome()) || head.withdrawn() {
 		return selection, nil, nil, ErrProgramStandingNotCovered
 	}
 	activation := self.draftActivation(head)
@@ -150,16 +172,48 @@ func (self *programStandingView) draftVersion(request *ProgramTemplateRequest) (
 	return self.versions[id], nil
 }
 
+// The version that the person approved as scope says, where version is that one or differs from it in nothing but the
+// choice of its drafts, and whether any change of that choice came since, which nobody approved. A health-only successor
+// carries the exact same approved manifest. No other change, skipped or missing program may intervene.
+func (self *programStandingView) approvedDrafts(version *ProgramVersion, scope *ProgramStandingSchedule) (*ProgramVersion, bool, error) {
+	keeps := func(program *Program) bool {
+		digest, err := ProgramManifestSha256(program)
+		return err == nil && digest == scope.ManifestSha256
+	}
+	approved := self.versions[scope.ProgramEntryId]
+	if approved == nil || !approved.Program.canChangeTemplateDrafts() || !keeps(approved.Program) {
+		return nil, false, ErrProgramStandingNotCovered
+	}
+	unapproved := false
+	for current := version; current.EntryId != approved.EntryId; {
+		if current.Replaces == nil || !current.Program.canChangeTemplateDrafts() {
+			return nil, false, ErrProgramStandingNotCovered
+		}
+		if !keeps(current.Program) {
+			unapproved = true
+			selected := current.Program.Template.Selection
+			drafted, err := ProgramManifestSha256(approved.Program.withTemplateDrafts(selected.DraftModel, selected.PreviewSha256))
+			if digest, digestErr := ProgramManifestSha256(current.Program); err != nil || digestErr != nil || digest != drafted {
+				return nil, false, ErrProgramStandingNotCovered
+			}
+		}
+		if current = self.versions[*current.Replaces]; current == nil {
+			return nil, false, ErrProgramStandingHistoryUnproved
+		}
+	}
+	return approved, unapproved, nil
+}
+
 // Authenticate the idle schedule independently of the definition's
 // current recipient. Turning drafts off must not need a new quote for
 // the model the person is removing.
-func (self *ProgramStanding) draftScope(ctx context.Context, change *programTemplateDraftChange, record *SidecarRecord, vault Id) error {
+func (self *ProgramStanding) draftScope(ctx context.Context, change *programTemplateDraftChange, view *programStandingView, record *SidecarRecord, vault Id) error {
 	catalog, err := programScheduleVersions(ctx, record, vault)
 	if err != nil {
 		return err
 	}
 	program := change.version.Program
-	selection, head, activation, err := catalog.selectDrafts(program.Id, record.writer.sidecarId, vault, change.saved)
+	selection, head, activation, err := catalog.selectDrafts(program.Id, record.writer.sidecarId, vault)
 	if err != nil {
 		return err
 	}
@@ -182,13 +236,18 @@ func (self *ProgramStanding) draftScope(ctx context.Context, change *programTemp
 		return err
 	}
 	scope := prior.Schedule
-	digest, err := ProgramManifestSha256(program)
-	if err != nil || programStandingCovers(approval, prior, head.running()) != "" || scope.ProgramId != program.Id ||
-		scope.Trigger != selected.Schedule || scope.Zone != selected.Zone || scope.ManifestSha256 != digest ||
+	approved, unapproved, err := view.approvedDrafts(change.version, &scope)
+	if err != nil {
+		return err
+	}
+	if programStandingCovers(approval, prior, head.running()) != "" || scope.ProgramId != program.Id ||
+		scope.Trigger != selected.Schedule || scope.Zone != selected.Zone ||
 		scope.PauseLimitMinutes != head.body.GetPauseLimitMinutes() || scope.CatchUpMinutes != head.body.GetCatchUpMinutes() ||
-		!program.matchesTemplateApproval(prior.Template) {
+		!approved.Program.matchesTemplateApproval(prior.Template) ||
+		head.body.GetState() != programScheduleStateActive && !change.saved && !unapproved {
 		return ErrProgramStandingNotCovered
 	}
+	change.unapproved = unapproved
 	change.selection = selection
 	change.prior = prior
 	change.canonical = bytes.Clone(canonical)
@@ -234,25 +293,8 @@ func (self *ProgramStanding) reviewTemplateDrafts(ctx context.Context, request *
 		return nil, ErrProgramStandingNotCovered
 	}
 	change := &programTemplateDraftChange{request: *request, version: version, saved: view.current.EntryId != version.EntryId}
-	if err := self.draftScope(ctx, change, record, vault); err != nil {
+	if err := self.draftScope(ctx, change, view, record, vault); err != nil {
 		return nil, err
-	}
-	// A health-only successor can carry the exact same approved manifest.
-	// No changed, skipped or missing program may intervene.
-	for current := version; ; current = view.versions[*current.Replaces] {
-		if current == nil {
-			return nil, ErrProgramStandingHistoryUnproved
-		}
-		digest, err := ProgramManifestSha256(current.Program)
-		if err != nil || digest != change.prior.Schedule.ManifestSha256 {
-			return nil, ErrProgramStandingNotCovered
-		}
-		if current.EntryId == change.prior.Schedule.ProgramEntryId {
-			break
-		}
-		if current.Replaces == nil {
-			return nil, ErrProgramStandingNotCovered
-		}
 	}
 	preview := change.preview
 	repo, err := self.program.TemplateHost.TemplateRepository(ctx, preview.Repository, preview.Task)
@@ -294,16 +336,11 @@ func (self *ProgramStanding) reviewTemplateDrafts(ctx context.Context, request *
 	for _, agent := range checked.Agents {
 		preview.Reviewers[agent.Name] = agent.Reviewer
 	}
-	preview.CanInstall = request.DraftModel != program.Template.Selection.DraftModel || !reflect.DeepEqual(preview.Drafts, change.prior.Template.Drafts)
+	preview.CanInstall = change.unapproved || request.DraftModel != program.Template.Selection.DraftModel || !reflect.DeepEqual(preview.Drafts, change.prior.Template.Drafts)
 	if err := self.hashTemplatePreview(preview); err != nil {
 		return nil, err
 	}
-	proposed := program.clone()
-	selected := proposed.Template.Selection
-	selected.DraftChange = true
-	selected.DraftModel = request.DraftModel
-	selected.PreviewSha256 = preview.PreviewSha256
-	selected.Original = proposed.templateOrigin()
+	proposed := program.withTemplateDrafts(request.DraftModel, preview.PreviewSha256)
 	if proposed.Validate(&self.program) != nil || !proposed.canChangeTemplateDrafts() {
 		return nil, ErrProgramInvalid
 	}
