@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"slices"
 	"testing"
@@ -32,6 +33,9 @@ func TestABrowserMakesAKeyThatLetsDevicesIn(t *testing.T) {
 	}
 	client := &ConfigClient{args: &ConfigClientArgs{NetworkId: world.net.networkId}, clock: world.clock}
 	client.configLog.Store(world.net.log)
+	// the policy's names, by which the question says the role
+	base := world.net.log.State().Base()
+	client.localHead.Store(&configClientLocalHead{version: base.GetConfigVersion(), chain: [sha256.Size]byte(base.GetConfigHeadSha256()), head: world.head})
 	t.Cleanup(world.sidecar.setAuthority(&ConfigAuthority{client: client}))
 	saver := &testHarnessSaver{t: t, key: key}
 	saver.on(world.sidecar)

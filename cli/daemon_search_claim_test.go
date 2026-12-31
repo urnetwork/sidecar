@@ -56,7 +56,6 @@ func TestDaemonMcpSearchAgentsOpensAnotherDevicesVaultClaim(t *testing.T) {
 	if err != nil || agent == (sidecar.Id{}) {
 		t.Fatalf("resolving the writer's agent identity: %v", err)
 	}
-	agentText := sidecar.EvsKeyId(agent)
 	run := sidecar.NewId()
 	if err := runs.Create(world.ctx, &sidecar.RunFile{RunId: run, Harness: "claude"}); err != nil {
 		t.Fatal(err)
@@ -154,9 +153,9 @@ func TestDaemonMcpSearchAgentsOpensAnotherDevicesVaultClaim(t *testing.T) {
 		t.Fatalf("the claim query did not return one trusted group: %+v", result)
 	}
 	group := result.Groups[0]
-	wantGroup := pair.networkId.String() + "/" + writerId.String() + "/id:" + agentText
+	wantGroup := pair.networkId.String() + "/" + writerId.String() + "/id:" + agent.String()
 	if group.Key != wantGroup || group.Device != writerId.String() || group.Member != member.String() ||
-		group.AgentId != agentText || !group.Active || group.Stub ||
+		group.AgentId != agent.String() || !group.Active || group.Stub ||
 		len(group.Claims) != 1 || group.Claims[0].ClaimId != copy.Path || group.Claims[0].Text != claimText || group.Claims[0].State != "active" ||
 		group.Claims[0].Expires != expires.UTC().Format(time.RFC3339) || len(group.Top) != 1 {
 		t.Fatalf("the group did not attribute the active claim to the other device's agent: %+v", group)
@@ -166,16 +165,18 @@ func TestDaemonMcpSearchAgentsOpensAnotherDevicesVaultClaim(t *testing.T) {
 	// The answer's secret check takes most document ids for a secret, whichever form it reads them in. search and
 	// search_agents both prove the claim's id to it, which this device's own ref key makes again from the entry's place,
 	// so both name the document, whatever the id of this run reads as (QD-2160).
+	// A tool names the vault, which has no name, and the ref by their ids in its own fields (SearchToolEnv.Places).
+	wantRepo := "id:" + vault.String()
 	var found sidecar.SearchToolResult
 	callDaemonVaultClaimTool(t, world.ctx, client, "search", &sidecar.SearchToolArgs{Query: "sandpiper", Repos: []string{vault.String()}, WaitMs: &wait}, &found)
-	if len(found.Hits) != 1 || found.Hits[0].Kind != "claim" || found.Hits[0].RepoId != vault.String() || found.Hits[0].Ref != stream.String() ||
-		found.Hits[0].Version != copy.Version || found.Hits[0].Doc.Type != "entry" || len(found.Hits[0].Doc.Key) != 32 {
+	if len(found.Hits) != 1 || found.Hits[0].Kind != "claim" || found.Hits[0].Repo != wantRepo || found.Hits[0].RefId != stream.String() ||
+		found.Hits[0].Version != copy.Version || found.Hits[0].Doc.Type != "entry" || len(found.Hits[0].Doc.Key) != 36 {
 		t.Fatalf("search did not name the signed claim's document: %+v", found)
 	}
 	wantDoc := found.Hits[0].Doc
 	if hit.Kind != "claim" || hit.Match != "confirmed" || hit.Stub || hit.Trust != "own" || hit.Doc != wantDoc ||
-		hit.RepoId != vault.String() || hit.Network != pair.networkId.String() ||
-		hit.Ref != stream.String() || hit.Version != copy.Version || (hit.Source != "content" && hit.Source != "index") ||
+		hit.Repo != wantRepo || hit.Network != pair.networkId.String() ||
+		hit.RefId != stream.String() || hit.Version != copy.Version || (hit.Source != "content" && hit.Source != "index") ||
 		hit.Open == nil || hit.HitId == "" || hit.Open.Tool != "record_query" || hit.Open.Arguments["hit"] != hit.HitId {
 		t.Fatalf("the returned hit did not identify the signed claim copy, its document %+v: %+v", wantDoc, hit)
 	}
@@ -202,8 +203,8 @@ func TestDaemonMcpSearchAgentsOpensAnotherDevicesVaultClaim(t *testing.T) {
 		t.Fatalf("opening the claim did not return exactly one current row: %+v", opened)
 	}
 	rowRead := opened.Rows[0]
-	if rowRead.EntryId != sidecar.EvsKeyId(claim.EntryId) || rowRead.Writer != sidecar.EvsKeyId(writerId) ||
-		rowRead.AgentId != agentText || rowRead.RunId != sidecar.EvsKeyId(run) || rowRead.Kind != "claim" || rowRead.State != "live" ||
+	if rowRead.EntryId != claim.EntryId.String() || rowRead.Writer != writerId.String() ||
+		rowRead.AgentId != agent.String() || rowRead.RunId != run.String() || rowRead.Kind != "claim" || rowRead.State != "live" ||
 		rowRead.Trust != "own" || rowRead.Stub ||
 		rowRead.Body.Text != claimText || !slices.Equal(rowRead.Body.Targets, targets) {
 		t.Fatalf("opening the hit did not return the original signed claim: %+v", rowRead)
