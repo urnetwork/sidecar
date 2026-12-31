@@ -621,7 +621,11 @@ func (self *EvsRepo) Erasures(ctx context.Context) ([]*SidecarErasure, error) {
 	if err := self.deriveHolders(ctx, states, marks); err != nil {
 		return nil, err
 	}
-	begun, err := self.client.fileEraseJournal().listed(self.repoId, self.client.args.Identity().SidecarId, states, mayErase, unproven)
+	sidecarId, err := self.client.sidecarId()
+	if err != nil {
+		return nil, err
+	}
+	begun, err := self.client.fileEraseJournal().listed(self.repoId, sidecarId, states, mayErase, unproven)
 	if err != nil {
 		return nil, err
 	}

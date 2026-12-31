@@ -623,6 +623,9 @@ func (self *EvsMounts) Add(ctx context.Context, repoId Id, args *EvsMountArgs) (
 		return nil, err
 	}
 	identity := self.client.args.Identity()
+	if identity == nil {
+		return nil, ErrSidecarNoIdentity
+	}
 	label := args.AgentLabel
 	if label == "" {
 		label = identity.SidecarId.String()

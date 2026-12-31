@@ -420,6 +420,11 @@ func (self *indexEvsStore) Read(ctx context.Context, file *indexFileVersion) ([]
 
 // See indexRefStore.
 func (self *indexEvsStore) Commit(ctx context.Context, push *indexPush) (*indexCommitted, error) {
+	// who signs, read before the push: this device can close as the push is answered, and has no identity then
+	signer, err := self.repo.client.sidecarId()
+	if err != nil {
+		return nil, err
+	}
 	extras := &evsPushExtras{indexEpoch: push.indexEpoch, signedTimeMs: push.signedTimeMs}
 	switch push.kind {
 	case indexPushCut:
@@ -468,7 +473,6 @@ func (self *indexEvsStore) Commit(ctx context.Context, push *indexPush) (*indexC
 	if err != nil {
 		return nil, indexRefusalOfEvs(err)
 	}
-	signer := self.repo.client.args.Identity().SidecarId
 	committed := &indexCommitted{version: result.Version}
 	for index, file := range push.files {
 		committed.files = append(committed.files, &indexFileVersion{
@@ -510,6 +514,11 @@ func indexEraseRefusalOfEvs(err error) error {
 
 // See indexEraseStore.
 func (self *indexEvsStore) Closure(ctx context.Context, closure *indexClosurePush) (*indexCommitted, error) {
+	// who signs, read before the push: this device can close as the push is answered, and has no identity then
+	signer, err := self.repo.client.sidecarId()
+	if err != nil {
+		return nil, err
+	}
 	writes := make([]*EvsPathWrite, 0, len(closure.files))
 	for _, file := range closure.files {
 		replaces := file.replaces
@@ -524,7 +533,6 @@ func (self *indexEvsStore) Closure(ctx context.Context, closure *indexClosurePus
 	if err != nil {
 		return nil, indexEraseRefusalOfEvs(err)
 	}
-	signer := self.repo.client.args.Identity().SidecarId
 	committed := &indexCommitted{version: result.Version}
 	for index, file := range closure.files {
 		committed.files = append(committed.files, &indexFileVersion{
@@ -638,7 +646,11 @@ func (self *indexEvsStore) Retained(ctx context.Context, args *indexRetainedArgs
 		}
 		return true, nil
 	}
-	stretches := newEvsErasedStretches(args.erasureId, self.repo.client.args.Identity().SidecarId, readErasures)
+	sidecarId, err := self.repo.client.sidecarId()
+	if err != nil {
+		return false, false, err
+	}
+	stretches := newEvsErasedStretches(args.erasureId, sidecarId, readErasures)
 	for _, path := range slices.Sorted(maps.Keys(signed)) {
 		writes := newEvsEraseWrites(signed[path], head.Version)
 		walk := self.repo.eraseWalk(self.refName, path, stretches)

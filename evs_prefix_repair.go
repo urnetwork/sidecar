@@ -146,7 +146,10 @@ func (self *EvsClient) RepairPrefix(ctx context.Context, args *EvsPrefixRepairAr
 		return nil, err
 	}
 	repo := self.Repo(args.RepoId)
-	sidecarId := self.args.Identity().SidecarId
+	sidecarId, err := self.sidecarId()
+	if err != nil {
+		return nil, err
+	}
 	now := self.clock.Now()
 	spend, err := judge.repairSpend(args.RepoId, now)
 	if err != nil {
@@ -446,7 +449,11 @@ func (self *evsPrefixJudge) mayRepair() bool {
 	if err != nil {
 		return false
 	}
-	row := state.SidecarRow(self.client.args.Identity().SidecarId)
+	sidecarId, err := self.client.sidecarId()
+	if err != nil {
+		return false
+	}
+	row := state.SidecarRow(sidecarId)
 	return row == nil || !row.GetEphemeral()
 }
 

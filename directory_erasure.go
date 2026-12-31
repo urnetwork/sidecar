@@ -2345,6 +2345,10 @@ func (self *DirectoryEvsErasure) index(ctx context.Context, repoId Id, refName [
 	if err != nil {
 		return nil, err
 	}
+	eraserId, err := client.sidecarId()
+	if err != nil {
+		return nil, err
+	}
 	repoKey, err := client.args.Gkm.CurrentRepoKey(ctx, repoId)
 	if err != nil {
 		return nil, err
@@ -2358,7 +2362,7 @@ func (self *DirectoryEvsErasure) index(ctx context.Context, repoId Id, refName [
 		isAdmin:  func(file *indexFileVersion) bool { return self.isAdmin(file.signerSidecarId) },
 		format:   self.indexFormat,
 		settings: self.indexErase,
-		eraser:   client.args.Identity().SidecarId,
+		eraser:   eraserId,
 		complete: func(ctx context.Context, erasureIds []Id) (map[Id]bool, error) {
 			erasures, err := repo.ReadErasures(ctx, 0)
 			if err != nil {

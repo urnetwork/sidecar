@@ -519,6 +519,9 @@ func (self *EvsRepo) sealDeposit(ctx context.Context, dropKey *GkmDropKey, refId
 		return nil, err
 	}
 	identity := self.client.args.Identity()
+	if identity == nil {
+		return nil, ErrSidecarNoIdentity
+	}
 	timeMs := self.client.clock.Now().UnixMilli()
 	baseChain, err := EvsChainFromBytes(head.GetChain())
 	if err != nil {

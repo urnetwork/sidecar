@@ -805,6 +805,16 @@ func (self *EvsClient) creatorCall(call *evsCall) *evsCall {
 	return call
 }
 
+// This device's id now. ErrSidecarNoIdentity where it has none: a sign-out, a start over or a close ends the identity while
+// calls still run, and each of them stops then.
+func (self *EvsClient) sidecarId() (Id, error) {
+	identity := self.args.Identity()
+	if identity == nil {
+		return Id{}, ErrSidecarNoIdentity
+	}
+	return identity.SidecarId, nil
+}
+
 // This sidecar's row at its verified state, nil without one.
 func (self *EvsClient) selfRow() *bridge.SidecarRow {
 	if self.args.Config == nil || self.args.Identity == nil {

@@ -976,12 +976,16 @@ func (self *EvsRepo) fileEraseRole(ctx context.Context, erasureId Id) (IndexResu
 	if err != nil {
 		return IndexResumeEraser, err
 	}
+	sidecarId, err := self.client.sidecarId()
+	if err != nil {
+		return IndexResumeEraser, err
+	}
 	for _, erasure := range erasures {
 		if erasure.ErasureId != erasureId {
 			continue
 		}
 		switch {
-		case erasure.EraserSidecarId == self.client.args.Identity().SidecarId:
+		case erasure.EraserSidecarId == sidecarId:
 			return IndexResumeEraser, nil
 		case !(&evsFileEraseAuthority{client: self.client}).Erases(self.repoId, erasure.EraserSidecarId):
 			return IndexResumeAny, nil

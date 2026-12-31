@@ -769,7 +769,11 @@ func (self *gkmRekeyRun) namedKinds(ctx context.Context, refName []byte, paths [
 	defer result.objects.close()
 	writable := &EvsWritePlan{}
 	// a rekey's writes are all rekey writes, which a git-mode ref takes (DESIGN-DETAILS 8.2.10)
-	switch err := writable.setRef(result.head.Head, refName, self.rekey.args.Evs.args.Identity().SidecarId, true); {
+	sidecarId, err := self.rekey.args.Evs.sidecarId()
+	if err != nil {
+		return nil, "", err
+	}
+	switch err := writable.setRef(result.head.Head, refName, sidecarId, true); {
 	case errors.Is(err, ErrEvsWriteInvalid):
 		return nil, "not_owner", nil
 	case err != nil:
@@ -899,8 +903,12 @@ func (self *gkmRekeyRun) readFiles(ctx context.Context, paths []string, pushFull
 	// blob again (8.2.10). A ref the planner takes no write on is refused at the push, as it is with no rules
 	effective, rekeyOnly := false, false
 	if ruled != nil {
+		sidecarId, err := self.rekey.args.Evs.sidecarId()
+		if err != nil {
+			return err
+		}
 		plan := &EvsWritePlan{}
-		if plan.setRef(result.head.Head, self.refName, self.rekey.args.Evs.args.Identity().SidecarId, true) == nil &&
+		if plan.setRef(result.head.Head, self.refName, sidecarId, true) == nil &&
 			plan.RefKind == protocol.EvsRefKind_EVS_REF_SHARED {
 			effective = plan.RefMode == protocol.EvsRefMode_EVS_REF_FILE
 			rekeyOnly = plan.RefMode == protocol.EvsRefMode_EVS_REF_GIT

@@ -473,8 +473,11 @@ func newEvsGitPublishUpdate(ctx context.Context, args *EvsGitPublishArgs, refId 
 	}
 	own := args.OwnClient
 	if own == nil {
-		clientId := args.Repo.client.args.Identity().ClientId
-		own = func(candidate Id) bool { return candidate == clientId }
+		identity := args.Repo.client.args.Identity()
+		if identity == nil {
+			return nil, ErrSidecarNoIdentity
+		}
+		own = func(candidate Id) bool { return candidate == identity.ClientId }
 	}
 	for _, oid := range carried.commits {
 		sealed, _, err := evsGitSealCommit(ctx, objects, oid)

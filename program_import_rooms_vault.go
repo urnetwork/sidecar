@@ -117,7 +117,11 @@ func (self *programImportMemberVault) administers(repo *EvsRepo) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	row, sidecarId := state.Repo(repo.repoId), repo.client.args.Identity().SidecarId
+	sidecarId, err := repo.client.sidecarId()
+	if err != nil {
+		return false, err
+	}
+	row := state.Repo(repo.repoId)
 	return row != nil && evsRepoAdmin(state, row, sidecarId) &&
 		(!aclRepoKindOwnerBound(row.GetKind()) || evsDropOwnerDevice(state, row, sidecarId)), nil
 }

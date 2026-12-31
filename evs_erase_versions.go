@@ -550,7 +550,11 @@ func (self *EvsRepo) EraseOlderVersions(ctx context.Context, args *EvsEraseOlder
 		return nil, fmt.Errorf("%w: older versions of no erasure", ErrEvsWriteInvalid)
 	}
 	settings := self.client.settings
-	stretches := newEvsErasedStretches(args.ErasureId, self.client.args.Identity().SidecarId, self.ReadErasures)
+	sidecarId, err := self.client.sidecarId()
+	if err != nil {
+		return nil, err
+	}
+	stretches := newEvsErasedStretches(args.ErasureId, sidecarId, self.ReadErasures)
 	walks := []*evsEraseWalk{}
 	for _, path := range args.Paths {
 		walk := self.eraseWalk(args.RefName, path, stretches)

@@ -651,8 +651,11 @@ func (self *EvsRepo) DeleteOwned(ctx context.Context, now bool) error {
 	if self.administers() {
 		return self.Delete(ctx, now)
 	}
-	identity := self.client.args.Identity()
-	admin := &protocol.RepoAdmin{RepoId: self.repoId.Bytes(), SidecarId: identity.SidecarId.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD}
+	sidecarId, err := self.client.sidecarId()
+	if err != nil {
+		return err
+	}
+	admin := &protocol.RepoAdmin{RepoId: self.repoId.Bytes(), SidecarId: sidecarId.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD}
 	if err := self.statements()(ctx, bridge.SignedType_SIGNED_REPO_ADMIN, admin); err != nil {
 		return fmt.Errorf("evs: RepoAdmin: %w", err)
 	}
