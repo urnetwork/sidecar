@@ -165,11 +165,22 @@ func (self *urRunCommand) start(ctx context.Context, options docopt.Opts) error 
 	if err := self.call(ctx, "runs.start", input, yes, reply); err != nil {
 		return err
 	}
-	if _, err := sidecar.ParseAgentThreadId(reply.Run); err != nil {
-		return errUrRunMissing
+	// the start of a run that an agent sent is its tool's answer, whose id has dashes
+	id, err := urRunId(reply.Run)
+	if err != nil {
+		return err
 	}
-	self.cli.printf("run %s\n", reply.Run)
-	return self.follow(ctx, reply.Run)
+	self.cli.printf("run %s\n", id)
+	return self.follow(ctx, id)
+}
+
+// A run's id as its card has it, from any form that a tool or a person writes it in (DESIGN-COMPUTE §31.5).
+func urRunId(text string) (string, error) {
+	id := sidecar.ToolIdDigits(text)
+	if _, err := sidecar.ParseAgentThreadId(id); err != nil {
+		return "", errUrRunMissing
+	}
+	return id, nil
 }
 
 // The harness's own notice, of a daemon that has no page of the privacy tiers.
@@ -354,9 +365,9 @@ func runUrRun(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if urOptionString(options, "--model") != "" {
 		return command.start(ctx, options)
 	}
-	id := urOptionString(options, "<run>")
-	if _, err := sidecar.ParseAgentThreadId(id); err != nil {
-		return errUrRunMissing
+	id, err := urRunId(urOptionString(options, "<run>"))
+	if err != nil {
+		return err
 	}
 	if urOptionBool(options, "show") || urOptionBool(options, "answer") {
 		card, err := command.read(ctx, id)
