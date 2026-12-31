@@ -200,16 +200,21 @@ func init() {
 	RegisterHarnessEventType(HarnessEventWait, renderHarnessWait)
 }
 
-// A wait's start as one line naming what it waits on and its deadline; its end only past a second, with how long.
+// A wait's start as one line naming what it waits on and until when; its end only past a second, with how long. Its row,
+// its cause and its row's default are the register's own words, for the event and the reader of the design alone.
 func renderHarnessWait(event *HarnessEvent) ([]string, error) {
 	record := event.Wait()
 	if record == nil {
 		return nil, ErrHarnessEventInvalid
 	}
 	if record.Phase == HarnessWaitPhaseStart {
-		line := fmt.Sprintf("Waiting on %s (%s, %s, holds %s)", record.On, record.Cause, record.Row, record.Holds)
+		line := "Waiting on " + record.On
 		if !record.Deadline.IsZero() {
-			line += fmt.Sprintf(" until %s: %s", record.Deadline.UTC().Format(time.RFC3339), record.Default)
+			layout := "3:04 pm"
+			if 24*time.Hour <= record.Deadline.Sub(record.Started) {
+				layout = "Jan 2, 3:04 pm"
+			}
+			line += " until " + record.Deadline.Local().Format(layout)
 		}
 		return []string{line}, nil
 	}
@@ -219,7 +224,7 @@ func renderHarnessWait(event *HarnessEvent) ([]string, error) {
 	took := (time.Duration(record.DurationMs) * time.Millisecond).Round(time.Second)
 	switch record.Ended {
 	case HarnessWaitDeadline:
-		return []string{fmt.Sprintf("Waited %s on %s: at its deadline, %s", took, record.On, record.Default)}, nil
+		return []string{fmt.Sprintf("Waited %s on %s, and its time ran out", took, record.On)}, nil
 	case HarnessWaitCanceled:
 		return []string{fmt.Sprintf("Stopped waiting on %s after %s", record.On, took)}, nil
 	}
