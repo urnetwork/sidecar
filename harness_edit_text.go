@@ -8,12 +8,15 @@
 //	             file has no such characters itself. The answer says that it was read so
 //	our mark     "> " before a line that begins with [sidecar] is what a model was shown it with (harness_own_lines.go), and
 //	             is left out where the file has the text so, once, and not as written
+//	adding       an edit with after, before or atEnd replaces nothing (harness_edit_add.go)
+//	taking out   an empty new text takes whole lines out with their line ends
 //	white space  text that differs in white space alone is shown and never taken: in many files white space means something
 //	outside      lines of a file that others wrote are left out of a refusal, which has no untrusted marks around it
 
 package sidecar
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -94,6 +97,22 @@ type harnessEditMatch struct {
 	at        int
 	length    int
 	newText   string
+	// It takes out the last line of a file that has no line end there.
+	isLastLine bool
+}
+
+// Has a match that takes whole lines out take their line end too, where the next one doesn't begin with it.
+func (self *harnessEditMatch) takeLineEnd(content string, later []*harnessEditMatch) {
+	end := self.at + self.length
+	if self.newText != "" || self.length == 0 || content[end-1] == '\n' || self.at != 0 && content[self.at-1] != '\n' {
+		return
+	}
+	switch {
+	case end == len(content):
+		self.isLastLine = true
+	case content[end] == '\n' && (len(later) == 0 || end < later[0].at):
+		self.length += 1
+	}
 }
 
 // content, the text of the file named name, with edits applied, each matched once against content as it was, never
@@ -109,10 +128,31 @@ func harnessApplyEdits(content string, edits []*harnessEditReplacement, name str
 	refuse := func(reason *harnessEditReason) { refusal.reasons = append(refusal.reasons, reason) }
 	matches, isSame := []*harnessEditMatch{}, true
 	for i, edit := range edits {
+		field := func(field string) string { return label(i, field) }
+		edit, reason := edit.oneOf(field)
+		if reason != nil {
+			refuse(reason)
+			continue
+		}
+		if edit.isAdding() {
+			isSame = false
+			match, notes, reason := edit.added(content, name, field)
+			if reason != nil {
+				refuse(reason)
+				continue
+			}
+			match.editIndex, matches = i, append(matches, match)
+			for _, note := range notes {
+				if !slices.Contains(readSo, note) {
+					readSo = append(readSo, note)
+				}
+			}
+			continue
+		}
 		oldText, newText := harnessEditLineEnds(edit.OldText), harnessEditLineEnds(edit.NewText)
 		isSame = isSame && oldText == newText
 		if oldText == "" {
-			refuse(&harnessEditReason{text: label(i, "oldText") + " is empty. It is the text of " + name + " that newText takes the place of"})
+			refuse(&harnessEditReason{text: label(i, "oldText") + " is empty. It is the text of " + name + " that newText takes the place of. To add newText and replace nothing, give after, before or atEnd"})
 			continue
 		}
 		count := strings.Count(content, oldText)
@@ -138,7 +178,10 @@ func harnessApplyEdits(content string, edits []*harnessEditReplacement, name str
 			matches = append(matches, &harnessEditMatch{editIndex: i, at: strings.Index(content, oldText), length: len(oldText), newText: newText})
 		}
 	}
-	slices.SortFunc(matches, func(a *harnessEditMatch, b *harnessEditMatch) int { return a.at - b.at })
+	// what is added at the start of a text that is replaced comes before it
+	slices.SortStableFunc(matches, func(a *harnessEditMatch, b *harnessEditMatch) int {
+		return cmp.Or(a.at-b.at, min(a.length, 1)-min(b.length, 1))
+	})
 	for i := 1; i < len(matches); i += 1 {
 		previous, current := matches[i-1], matches[i]
 		if current.at < previous.at+previous.length {
@@ -150,8 +193,15 @@ func harnessApplyEdits(content string, edits []*harnessEditReplacement, name str
 	}
 	builder := strings.Builder{}
 	last := 0
-	for _, match := range matches {
+	for i, match := range matches {
+		match.takeLineEnd(content, matches[i+1:])
 		builder.WriteString(content[last:match.at])
+		if match.isLastLine {
+			// the line above is the last one now, and has no line end either
+			held := strings.TrimSuffix(builder.String(), "\n")
+			builder.Reset()
+			builder.WriteString(held)
+		}
 		builder.WriteString(match.newText)
 		last = match.at + match.length
 	}

@@ -38,11 +38,13 @@ const (
 		"2000 lines or 50KB (whichever is hit first). Use offset/limit for large files. When you need the full file, " +
 		"continue with offset until complete."
 	harnessWriteDescription = "Write content to a file in your workspace. Creates the file if it doesn't exist, " +
-		"overwrites if it does. Automatically creates parent directories."
+		"overwrites if it does. Automatically creates parent directories. To add lines to a file that is there, use edit: " +
+		"it keeps the rest."
 	harnessEditDescription = "Edit a single file in your workspace using exact text replacement. Every edits[].oldText " +
 		"must match a unique, non-overlapping region of the original file. If two changes affect the same block or " +
 		"nearby lines, merge them into one edit instead of emitting overlapping edits. Do not include large unchanged " +
-		"regions just to connect distant changes."
+		"regions just to connect distant changes. To add lines and replace nothing, give after, before or atEnd in place " +
+		"of oldText."
 	harnessLsDescription = "List directory contents in your workspace. Returns entries sorted alphabetically, with '/' " +
 		"suffix for directories. Includes dotfiles. Output is truncated to 500 entries or 50KB (whichever is hit first)."
 )
@@ -51,7 +53,7 @@ const (
 const (
 	harnessReadSchema  = `{"type":"object","properties":{"path":{"type":"string","description":"Path to the file to read, relative to your workspace"},"offset":{"type":"number","description":"Line number to start reading from (1-indexed)"},"limit":{"type":"number","description":"Maximum number of lines to read"}},"required":["path"]}`
 	harnessWriteSchema = `{"type":"object","properties":{"path":{"type":"string","description":"Path to the file to write, relative to your workspace"},"content":{"type":"string","description":"Content to write to the file"}},"required":["path","content"]}`
-	harnessEditSchema  = `{"type":"object","properties":{"path":{"type":"string","description":"Path to the file to edit, relative to your workspace"},"edits":{"type":"array","description":"One or more targeted replacements. Each edit is matched against the original file, not incrementally. Do not include overlapping or nested edits. If two changes touch the same block or nearby lines, merge them into one edit instead.","items":{"type":"object","properties":{"oldText":{"type":"string","description":"Exact text for one targeted replacement. It must be unique in the original file and must not overlap with any other edits[].oldText in the same call."},"newText":{"type":"string","description":"Replacement text for this targeted edit."}},"required":["oldText","newText"]}}},"required":["path","edits"]}`
+	harnessEditSchema  = `{"type":"object","properties":{"path":{"type":"string","description":"Path to the file to edit, relative to your workspace"},"edits":{"type":"array","description":"One or more targeted replacements or additions. Each edit is matched against the original file, not incrementally. Do not include overlapping or nested edits. If two changes touch the same block or nearby lines, merge them into one edit instead.","items":{"type":"object","properties":{"oldText":{"type":"string","description":"Exact text for one targeted replacement. It must be unique in the original file and must not overlap with any other edits[].oldText in the same call."},"after":{"type":"string","description":"In place of oldText: a line that stays. newText is added below it."},"before":{"type":"string","description":"In place of oldText: a line that stays. newText is added above it."},"atEnd":{"type":"boolean","description":"In place of oldText: true adds newText at the end of the file."},"newText":{"type":"string","description":"What stands in place of oldText. What oldText has and newText hasn't is gone. Empty takes oldText out, whole lines with their line ends. With after, before or atEnd: the lines to add."}},"required":["newText"]}}},"required":["path","edits"]}`
 	harnessLsSchema    = `{"type":"object","properties":{"path":{"type":"string","description":"Directory to list (default: your workspace)"},"limit":{"type":"number","description":"Maximum number of entries to return (default: 500)"}}}`
 )
 
@@ -90,6 +92,14 @@ func init() {
 // Whether the file tools take the network's files by /evs, which an enclave's don't.
 func (self *Harness) takesPlaces() bool {
 	return self.network != nil && self.profile() == HarnessProfileLocal
+}
+
+// A file tool's description, which says that it takes the network's files where it does.
+func harnessFileDescription(description string, takesPlaces bool) string {
+	if takesPlaces {
+		description = strings.Replace(description, " in your workspace", " in your workspace or under /evs", 1)
+	}
+	return description
 }
 
 // A file tool's arguments, which say that it takes the network's files where it does.
@@ -183,7 +193,7 @@ func (self *harnessReadTool) Name() string {
 
 // Pi's description, its paths the workspace's.
 func (self *harnessReadTool) Description() string {
-	return harnessReadDescription
+	return harnessFileDescription(harnessReadDescription, self.takesPlaces)
 }
 
 // Pi's arguments.
@@ -370,7 +380,7 @@ func (self *harnessWriteTool) Name() string {
 
 // Pi's description, its paths the workspace's.
 func (self *harnessWriteTool) Description() string {
-	return harnessWriteDescription
+	return harnessFileDescription(harnessWriteDescription, self.takesPlaces)
 }
 
 // Pi's arguments.
@@ -460,9 +470,12 @@ func (self *harnessWriteTool) Execute(ctx context.Context, callId string, args [
 	return &HarnessToolResult{Text: text, own: []string{text}, Trust: HarnessToolTrusted, writtenPath: held}, nil
 }
 
-// One replacement.
+// One replacement, or lines to add below a line, above one or at the file's end (harness_edit_add.go).
 type harnessEditReplacement struct {
-	OldText string `json:"oldText"`
+	OldText string `json:"oldText,omitempty"`
+	After   string `json:"after,omitempty"`
+	Before  string `json:"before,omitempty"`
+	AtEnd   bool   `json:"atEnd,omitempty"`
 	NewText string `json:"newText"`
 }
 
@@ -473,8 +486,12 @@ type harnessEditArgs struct {
 	documents FileDocuments
 	Path      string
 	Edits     []*harnessEditReplacement
+	// Whose edit it is, nil for a caller that is no agent of the Harness.
+	agent *harnessAgent
 	// What of the edits apply read another way than it was written.
 	readSo []string
+	// What the answer says beside the lines that changed (harness_edit_heading.go).
+	said *harnessEditSaid
 }
 
 // The arguments of an edit call.
@@ -551,7 +568,7 @@ func (self *harnessEditTool) Name() string {
 
 // Pi's description, its paths the workspace's.
 func (self *harnessEditTool) Description() string {
-	return harnessEditDescription
+	return harnessFileDescription(harnessEditDescription, self.takesPlaces)
 }
 
 // Pi's arguments.
@@ -613,11 +630,16 @@ func (self *harnessEditArgs) apply(ctx context.Context, name string, data []byte
 			}
 		}
 	}
-	edited, readSo, err := harnessApplyEdits(original, self.Edits, name)
+	edits, said, err := self.keeping(original, name)
 	if err != nil {
 		return nil, "", "", err
 	}
-	self.readSo = readSo
+	edited, readSo, err := harnessApplyEdits(original, edits, name)
+	if err != nil {
+		return nil, "", "", err
+	}
+	said.offer(self.Path, name, edits, edited)
+	self.readSo, self.said = readSo, said
 	if appendNewline {
 		edited = strings.TrimSuffix(edited, "\n")
 	}
@@ -653,6 +675,9 @@ func (self *harnessEditArgs) execute(ctx context.Context, callId string) (*Harne
 	}
 	// what each text below calls the file
 	edit.Path = held
+	if call, ok := HarnessCallFromContext(ctx); ok {
+		edit.agent = call.agent
+	}
 	var details []byte
 	changed, settings := "", DefaultHarnessNoteSettings()
 	err = workspace.withMutation(held, func() error {
@@ -671,7 +696,9 @@ func (self *harnessEditArgs) execute(ctx context.Context, callId string) (*Harne
 		workspace.names.localActivity(ctx, callId, held, 3)
 		diff, firstChangedLine := harnessEditDiff(before, after)
 		details, _ = harnessPiMarshal(map[string]any{"diff": diff, "firstChangedLine": firstChangedLine})
-		changed = harnessChangedText([]*harnessChange{{path: held, stood: true, before: settings.text([]byte(before)), after: settings.text([]byte(after))}}, 0, settings, harnessRunOf(ctx).checkedText)
+		check := harnessRunOf(ctx).checkedText
+		changed = harnessChangedText([]*harnessChange{{path: held, stood: true, before: settings.text([]byte(before)), after: settings.text([]byte(after)), edited: edit.said}}, 0, settings, check)
+		changed = edit.said.after(changed, check)
 		return nil
 	})
 	if err != nil {

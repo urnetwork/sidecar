@@ -528,7 +528,7 @@ Tuning in the app (DESIGN-COMPUTE.md §55) adds TUNE-1 to TUNE-18. All are the r
 
 A person's own provider keys (DESIGN-COMPUTE.md §56) add OWN-1 to OWN-18. All are the repository's own Go tests too.
 
-The library of skills (DESIGN-COMPUTE.md §60) adds SKL-1 to SKL-22 and SKL-24, and `ur bash` (§61) and the help of
+The library of skills (DESIGN-COMPUTE.md §60) adds SKL-1 to SKL-22, SKL-24 and SKL-25, and `ur bash` (§61) and the help of
 every command (§7.11) SHL-1 to SHL-22 and SHL-24. All are the
 repository's own Go tests too.
 
@@ -1621,6 +1621,7 @@ parentheses.
 | [SKL-21](#skl-21) | A tool shows what it did and what is near | P1 | third pass, on M13a | package tests |
 | [SKL-22](#skl-22) | Every change is said, and that there was none | P1 | third pass, on M13a | package tests |
 | [SKL-24](#skl-24) | The network's time zone | P1 | third pass, on M13a | package tests |
+| [SKL-25](#skl-25) | An edit adds a line | P1 | third pass, on M13a | package tests |
 | [SHL-1](#shl-1) | No program, no disk | P0 | third pass, on M13a | package tests |
 | [SHL-2](#shl-2) | All of EVS | P0 | third pass, on M13a | package tests |
 | [SHL-3](#shl-3) | What is locked | P0 | third pass, on M13a | package tests |
@@ -2054,7 +2055,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-273 | Git finds a repository by its folder's own `.git/config` | [SHL-14](#shl-14) |
 | CO-276 | An agent asks for a new repository, and the person makes it | [SHL-21](#shl-21) |
 | CO-280 | Every change of an agent is said, and that there was none | [SKL-22](#skl-22) |
-| CO-292 | An agent writes the file that its command reads, and changes a Git repository whatever looked at it before | [SHL-14](#shl-14), [SHL-24](#shl-24) |
+| CO-292 | An agent adds a line and a heading stays, it writes the file that its command reads, and changes a Git repository whatever looked at it before | [SKL-25](#skl-25), [SHL-14](#shl-14), [SHL-24](#shl-24) |
 
 **DESIGN-UI, the owner's statements.**
 
@@ -3091,7 +3092,7 @@ version 0's.
 - TUN-1 to TUN-13 gate this release, and with them our own review of `ur tun`'s root helper on macOS, Linux and Windows ([owner decision 1720](DESIGN.md#od-1720)). No build with the helper goes to anybody before its system's review is done. On macOS TUN-1 to TUN-10 are written and pass (2026-12-29), and the first part of TUN-11 passed on a real Mac. Linux and Windows aren't built.
 - WASM-1 to WASM-18 gate this release ([owner decision 1192](DESIGN.md#od-1192)). WASM-1 is the acceptance test of Go apps.
 - PMT-1 to PMT-5 gate this release too ([owner decision 1303](DESIGN.md#od-1303)).
-- SKL-1 to SKL-22, SKL-24, SHL-1 to SHL-22 and SHL-24 gate the library of skills, `ur bash` and the help of `ur`, which are in this release
+- SKL-1 to SKL-22, SKL-24, SKL-25, SHL-1 to SHL-22 and SHL-24 gate the library of skills, `ur bash` and the help of `ur`, which are in this release
   (CO-220, CO-228, CO-257).
 - The first launch shows the finished features of all three passes ([owner decision 1588](DESIGN.md#od-1588)). So it waits
   for their tests too, by the points here that gate a pass, a part or the first build that shows a feature. Only the
@@ -23333,6 +23334,16 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 **It holds when** — The device that makes a network gives it its zone. A network without one gets it from an owner's device alone, and where two give theirs at once both devices, and a third, have the same one. No server's row and no request has it, and a device from before the setting carries it on. A note that opens a prompt, a tool's answer, what a model gives a tool, a script's `date` and `today()` have the network's clocks, and an evening in America is no tomorrow there. An hour that comes twice is asked for, with both times. A network without a zone, one that this release doesn't know and an enclave each say whose zone stands in. `TZ` in a script is stronger, and `date -u` is UTC to the byte. `ur timezone` sets a zone after a person's yes alone, and a name that is none gets the near ones. All of it holds on a system without zone files
 
 *In* timezone: all. *In* config_time_zone_test.go, config_time_zone_follow_test.go, harness_time_zone_test.go: all. *In* tool_forms_test.go: `TestATimeIsWrittenOneWayAndReadInEach`. *In* calendar_tools_test.go: `TestCalendarListDayIsTheCalendars`. *In* mcp/time_zone_test.go: `TestAToolReadsAndWritesTheNetworksTimes`. *In* scriptevs/shell_test.go: `TestShellHasTheNetworksZone`. *In* urbash/zone_test.go: all. *In* cli/cmd_timezone_test.go: all.
+
+<a id="skl-25"></a>
+
+##### SKL-25. An edit adds a line
+
+*P1 · third pass, on M13a · package tests · from CO-292; §31.5*
+
+**It holds when** — An edit with `after`, `before` or `atEnd` adds its lines and takes nothing out, beside replacements of the same call too. In a text they stand below a heading's empty line, below all of an item, below a table's line of dashes and at the end of a list, with the list's mark, indent, next number and open box; in code they stand where it was said. A line that is named and stands twice, or nowhere, is answered with where. The same edit once more changes nothing and names the line. The answer shows an added line with those beside it. An empty `newText` leaves no empty line in the place of a whole one. A heading, or a head row, in whose place an entry was given stays, the entry stands below it, and the answer says so first and ends with the call that takes it out all the same, which does so once. One plain line in its place changes nothing, and each of the two calls that are given does what it says. A new heading, the heading's own words, the line beside it in `oldText`, and a line of the run's own are changed as asked. A script that would do so saves nothing and reads the call that adds. No line of a file that others wrote stands outside its marks
+
+*In* harness_edit_add_test.go, harness_edit_heading_test.go: all. *In* harness_edit_text_test.go: `TestHarnessEditSaysWhatIsWrongWithItsText`. *In* harness_tool_reading_test.go: the rows of `edit`. *In* harness_own_lines_ext_test.go: `TestEachLineOfOursIsOurs`.
 
 <a id="shl-1"></a>
 

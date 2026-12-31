@@ -280,6 +280,12 @@ func TestToolReadingOfRecordedCalls(t *testing.T) {
 			{args: `{"path":"a.md","edits":"[{\"oldText\":\"x\",\"newText\":\"y\"}]"}`, want: `{"path":"a.md","edits":[{"oldText":"x","newText":"y"}]}`, note: `"edits" from the JSON in its text`},
 			{args: `{"path":"a.md","edits":{"old_text":"x","new_text":"y"}}`, want: `{"path":"a.md","edits":[{"oldText":"x","newText":"y"}]}`, note: `"edits" as a list of one`},
 			{args: `{"path":"a.md","edits":[{"oldText":"x","newText":"y"}],"replace_all":true}`, refused: `accepts only "edits", "path"`},
+			{args: `{"path":"a.md","edits":[{"after":"x","newText":"y"},{"atEnd":true,"newText":"z"}]}`},
+			{args: `{"path":"a.md","after":"x","newText":"y"}`, want: `{"path":"a.md","edits":[{"after":"x","newText":"y"}]}`, note: `as one of "edits"`},
+			{args: `{"path":"a.md","atEnd":true,"newText":"y"}`, want: `{"path":"a.md","edits":[{"atEnd":true,"newText":"y"}]}`, note: `as one of "edits"`},
+			{args: `{"path":"a.md","insert_after":"x","insert_text":"y"}`, want: `{"path":"a.md","edits":[{"after":"x","newText":"y"}]}`, note: `as one of "edits"`},
+			{args: `{"path":"a.md","before":"x","edits":[{"newText":"y"}]}`, want: `{"path":"a.md","edits":[{"before":"x","newText":"y"}]}`, note: `as one of "edits"`},
+			{args: `{"path":"a.md","edits":[{"insertBefore":"x","new_string":"y"}]}`, want: `{"path":"a.md","edits":[{"before":"x","newText":"y"}]}`, note: `"insertBefore" as "before"`},
 		}},
 		{name: "write", schema: harnessWriteSchema, readings: []testToolReading{
 			// the declaration lets it by, and what it says would be lost

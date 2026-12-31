@@ -109,6 +109,8 @@ type harnessChange struct {
 	how string
 	// A folder that nothing is in, which EVS doesn't keep.
 	isEmpty bool
+	// What an edit's answer says beside its lines, nil for any other change (harness_edit_heading.go).
+	edited *harnessEditSaid
 
 	comparedLines *harnessCompared
 }
@@ -574,9 +576,9 @@ func (self *harnessChange) lines(group []*harnessChange, lineCount int, settings
 	case !self.stood:
 		return self.newLines(lineCount, settings)
 	case self.after == nil:
-		return []string{"changed " + self.path}
+		return []string{self.edited.behind("changed "+self.path, false)}
 	case self.before == nil:
-		return append([]string{"changed " + self.path + ", " + harnessCountedLines(*self.after) + " now" + self.columnWords(*self.after)}, self.tableLines(settings)...)
+		return append([]string{self.edited.behind("changed "+self.path+", "+harnessCountedLines(*self.after)+" now"+self.columnWords(*self.after), false)}, self.tableLines(settings)...)
 	}
 	return self.changedLines(lineCount, settings)
 }
@@ -710,13 +712,14 @@ func (self *harnessChange) changedLines(lineCount int, settings *HarnessNoteSett
 			}
 		}
 	}
-	lines := append([]string{first}, self.tableLines(settings)...)
+	lines := append([]string{self.edited.behind(first, true)}, self.tableLines(settings)...)
 	lines = append(lines, harnessLeftOfLines(pairs, beforeLines, afterLines)...)
 	line := func(number int, mark string, texts [][]byte, from int) {
 		if number != -1 {
 			lines = append(lines, harnessShownLine(number, mark, texts, from, settings))
 		}
 	}
+	around := self.edited.linesAround(pairs, afterLines)
 	shown := slices.Clone(pairs)
 	if lineCount < len(shown) {
 		// what a line became says more than one that is gone
@@ -731,8 +734,14 @@ func (self *harnessChange) changedLines(lineCount int, settings *HarnessNoteSett
 		if pair.before != -1 && pair.after != -1 {
 			from = harnessSameStart(beforeLines[pair.before], afterLines[pair.after])
 		}
+		if beside, isAdded := around[pair]; isAdded {
+			line(beside[0], " ", afterLines, 0)
+		}
 		line(pair.before, "-", beforeLines, from)
 		line(pair.after, "+", afterLines, from)
+		if beside, isAdded := around[pair]; isAdded {
+			line(beside[1], " ", afterLines, 0)
+		}
 	}
 	if more := len(pairs) - len(shown); 0 < more {
 		lines = append(lines, "  and "+harnessCounted(more, "more line", "more lines"))
