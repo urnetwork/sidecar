@@ -740,9 +740,15 @@ func (self *ProgramStandingApproval) Lines() []string {
 	}
 	if template := self.Template; template != nil {
 		if template.DraftChange {
-			lines = append(lines, fmt.Sprintf("Change eval drafts for %s %s, SHA-256 %s", template.Id, template.Version, template.Sha256),
-				fmt.Sprintf("Repository %s, preview SHA-256 %s", template.Repository, template.PreviewSha256),
-				"Keep this schedule. No installation, branch, pull request or immediate run.")
+			if self.changesDraftsAlone() {
+				lines = append(lines, fmt.Sprintf("Change eval drafts for %s %s, SHA-256 %s", template.Id, template.Version, template.Sha256),
+					fmt.Sprintf("Repository %s, preview SHA-256 %s", template.Repository, template.PreviewSha256),
+					"Keep this schedule. No installation, branch, pull request or immediate run.")
+			} else {
+				lines = append(lines, fmt.Sprintf("Template %s %s, SHA-256 %s", template.Id, template.Version, template.Sha256),
+					fmt.Sprintf("Repository %s, own pull requests under %s only, never the default branch", template.Repository, template.Prefix),
+					fmt.Sprintf("No installation or immediate run, preview SHA-256 %s", template.PreviewSha256))
+			}
 			if template.Drafts == nil {
 				lines = append(lines, "Drafts off")
 			}

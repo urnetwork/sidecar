@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -571,6 +572,18 @@ func templateDraftsAskedAgain(t *testing.T, refusal error, due bool, models []st
 	return nil
 }
 
+// Saves what change makes of the suite's version after it, as a definition of its own.
+func templateDraftsSaved(t *testing.T, world *testStandingWorld, version *sidecar.ProgramVersion, change func(selected *sidecar.ProgramTemplateSelection)) {
+	t.Helper()
+	program := *version.Program
+	template, selected := *program.Template, *program.Template.Selection
+	change(&selected)
+	selected.Original, template.Selection, program.Template = "", &selected, &template
+	digest := testStandingManifest(t, &program)
+	selected.Original = digest.String()
+	world.put(&program, &version.EntryId, sidecar.RecordSourceApprover)
+}
+
 // A change that nobody approved gives way to a new review of the drafts only on a schedule that still waits for just
 // that, and only where the drafts are all that changed since what the person approved.
 func TestProgramTemplateDraftChangeAfterNoApprovalRefusals(t *testing.T) {
@@ -583,13 +596,7 @@ func TestProgramTemplateDraftChangeAfterNoApprovalRefusals(t *testing.T) {
 	}
 	saved := func(change func(selected *sidecar.ProgramTemplateSelection)) func(t *testing.T, world *testStandingWorld, version *sidecar.ProgramVersion) {
 		return func(t *testing.T, world *testStandingWorld, version *sidecar.ProgramVersion) {
-			program := *version.Program
-			template, selected := *program.Template, *program.Template.Selection
-			change(&selected)
-			selected.Original, template.Selection, program.Template = "", &selected, &template
-			digest := testStandingManifest(t, &program)
-			selected.Original = digest.String()
-			world.put(&program, &version.EntryId, sidecar.RecordSourceApprover)
+			templateDraftsSaved(t, world, version, change)
 		}
 	}
 	for label, step := range map[string]func(t *testing.T, world *testStandingWorld, version *sidecar.ProgramVersion){
@@ -626,6 +633,309 @@ func TestProgramTemplateDraftChangeAfterNoApprovalRefusals(t *testing.T) {
 		again := &sidecar.ProgramTemplateRequest{Template: "evals", DraftChange: true, ProgramId: request.ProgramId, EntryId: &version.EntryId}
 		if _, err := standing.PreviewTemplate(ctx, again); !errors.Is(err, sidecar.ErrProgramStandingNotCovered) {
 			t.Errorf("%s: the review of the drafts came to %v", label, err)
+		}
+	}
+}
+
+// A template installed on this device's own runner, whose person sets its schedule on the form.
+type templateScheduleForm struct {
+	*templatePersonalRun
+	host  *templateFixture
+	sheet *sidecar.ProgramSchedules
+}
+
+// Installs the template as its approval does, with the receipt that the runner's record keeps of it.
+func newTemplateScheduleForm(t *testing.T, template string) *templateScheduleForm {
+	t.Helper()
+	form := &templateScheduleForm{}
+	form.templatePersonalRun = newTemplatePersonalRunOf(t, true, func(standing *sidecar.ProgramStanding, host *templateFixture, request *sidecar.ProgramTemplateRequest) {
+		sidecar.TemplateReviewersForTest(standing, nil, &sidecar.ProgramStandingReviewer{Choice: "auto", Model: "fixture/reviewer", Label: "A1", WorstCaseNanoUsd: 5})
+		request.Template, form.host = template, host
+	})
+	form.host.decisions = form.world.gate.decided
+	form.host.snapshot.Installed = func(ctx context.Context, program, schedule sidecar.Id, release string) (*sidecar.ProgramTemplateResult, error) {
+		branch, err := sidecar.TemplateInstalledForTest(ctx, form.standing, program, schedule, release)
+		if err != nil || branch == "" {
+			return nil, err
+		}
+		return &sidecar.ProgramTemplateResult{Program: program, Schedule: schedule, Branch: branch}, nil
+	}
+	form.host.snapshot.DraftQuote = func(model string) (sidecar.ProgramTemplateDraftQuote, error) {
+		if model == "example-model" {
+			return sidecar.ProgramTemplateDraftQuote{Model: model, Label: "A1", ExtraNanoUsd: 9}, nil
+		}
+		return sidecar.ProgramTemplateDraftQuote{Model: model, Label: "none", DisclosureId: "inference:example", DisclosureVersion: 3, ExtraNanoUsd: 7}, nil
+	}
+	form.world.standing = form.standing
+	form.sheet, _, _ = testScheduleSheetOf(form.world)
+	return form
+}
+
+// The schedule's newest entry.
+func (self *templateScheduleForm) last() *protocol.ProgramScheduleBody {
+	entries := self.entries()
+	return entries[len(entries)-1]
+}
+
+// Turns the schedule off.
+func (self *templateScheduleForm) off(t *testing.T) error {
+	t.Helper()
+	off, err := self.sheet.Unschedule(t.Context(), self.program)
+	if err != nil || off.ScheduleId != self.schedule {
+		return fmt.Errorf("turned off %+v, %v", off, err)
+	}
+	if result, err := self.ask(t); !errors.Is(err, sidecar.ErrProgramTemplateNotInstalled) {
+		return fmt.Errorf("a schedule that is off ran: %+v, %v", result, err)
+	}
+	return nil
+}
+
+// Sets trigger on the form and answers the card that the person said yes to. That yes is asked for anew, and nothing is
+// written before it.
+func (self *templateScheduleForm) set(t *testing.T, trigger string) (*sidecar.ProgramStandingApproval, error) {
+	t.Helper()
+	ctx, gate := t.Context(), self.world.gate
+	id, before, asked := sidecar.NewId(), len(self.entries()), len(gate.presented)
+	gate.approvalId, gate.approved = id, false
+	review, err := self.sheet.ReviewOwn(ctx, self.program, &sidecar.ProgramPageScheduleRequest{Trigger: trigger, Zone: "America/Chicago",
+		Runner: self.host.snapshot.RunnerId.String(), RunnerName: self.host.snapshot.Runner, RunBudgetNanoUsd: 1_000_000_000, MonthBudgetNanoUsd: 10_000_000_000})
+	if err != nil {
+		return nil, fmt.Errorf("the form's review: %w", err)
+	}
+	pending, err := self.sheet.Schedule(ctx, review.ReviewId)
+	if err != nil {
+		return nil, fmt.Errorf("saving the form: %w", err)
+	}
+	if pending.State != sidecar.ProgramPageStatePending || *pending.ApprovalId != id || len(self.entries()) != before || len(gate.presented) != asked+1 {
+		return nil, fmt.Errorf("the form was saved with no new approval: %+v", pending)
+	}
+	gate.approved = true
+	filed, err := self.sheet.Schedule(ctx, review.ReviewId)
+	if err != nil || filed.State != sidecar.ProgramPageStateFiled {
+		return nil, fmt.Errorf("the person's yes to the form came to %+v, %w", filed, err)
+	}
+	if *filed.ScheduleId != self.schedule {
+		return nil, errors.New("the form gave the template another schedule than the one it was installed under")
+	}
+	if last := self.last(); len(self.entries()) != before+1 || last.GetState() != 1 || last.GetTrigger() != trigger || !bytes.Equal(last.GetApprovalId(), id[:]) {
+		return nil, fmt.Errorf("the form left the schedule at %+v", last)
+	}
+	return sidecar.ParseProgramScheduleAction(gate.presented[len(gate.presented)-1], nil)
+}
+
+// Asks for a change of the drafts to model, "" for none, on the schedule as it stands, and makes it where approved.
+func (self *templateScheduleForm) draft(t *testing.T, model string, approved bool) error {
+	t.Helper()
+	ctx, gate, before := t.Context(), self.world.gate, self.last()
+	version, err := self.world.store.Get(ctx, self.program)
+	if err != nil {
+		return err
+	}
+	request := &sidecar.ProgramTemplateRequest{Template: "evals", DraftChange: true, ProgramId: &self.program, EntryId: &version.EntryId, DraftModel: model}
+	preview, err := self.standing.PreviewTemplate(ctx, request)
+	if err != nil {
+		return fmt.Errorf("the drafts' review: %w", err)
+	}
+	if !preview.CanInstall || preview.Trigger != before.GetTrigger() || preview.Zone != before.GetZone() || *preview.ScheduleId != self.schedule {
+		return fmt.Errorf("the drafts' review is %+v", preview)
+	}
+	id := sidecar.NewId()
+	gate.approvalId, gate.approved = id, false
+	request.PreviewSha256 = preview.PreviewSha256
+	if pending, err := self.standing.InstallTemplate(ctx, request, true); err != nil || pending.Pending != id.String() {
+		return fmt.Errorf("the drafts were not asked for: %+v, %w", pending, err)
+	}
+	if last := self.last(); !proto.Equal(last, before) {
+		return fmt.Errorf("the drafts not yet approved left the schedule at %+v", last)
+	}
+	if !approved {
+		return nil
+	}
+	request.Pending, gate.approved = &id, true
+	if result, err := self.standing.InstallTemplate(ctx, request, true); err != nil || !result.DraftChange || result.Pending != "" {
+		return fmt.Errorf("the yes to the drafts came to %+v, %w", result, err)
+	}
+	if last := self.last(); last.GetTrigger() != before.GetTrigger() || last.GetZone() != before.GetZone() || last.GetState() != 1 || !bytes.Equal(last.GetApprovalId(), id[:]) {
+		return fmt.Errorf("the drafts left the schedule at %+v", last)
+	}
+	return nil
+}
+
+// Whether the template runs: when its person asks, and at when, the schedule's own next time. Nothing installs it again.
+func (self *templateScheduleForm) goesOn(t *testing.T, when string) error {
+	t.Helper()
+	ctx := t.Context()
+	if result, err := sidecar.InstallTemplateForTest(ctx, self.scheduler, self.schedule); result != nil || err != nil || self.host.opens != 1 {
+		return fmt.Errorf("it was installed again: %+v, %v", result, err)
+	}
+	if result, err := self.ask(t); err != nil || result.Outcome != sidecar.ProgramScheduleCompleted {
+		return fmt.Errorf("the person's Run came to %+v, %v", result, err)
+	}
+	zone, err := time.LoadLocation("America/Chicago")
+	if err != nil {
+		return err
+	}
+	next, err := self.scheduler.RunDue(ctx, self.schedule)
+	if err != nil || next.Outcome != "" || next.Next.In(zone).Format("Mon 15:04") != when {
+		return fmt.Errorf("its next time is %+v, %v, not %s", next, err, when)
+	}
+	self.world.records.clock.AdvanceTo(next.Next)
+	if result, err := self.scheduler.RunDue(ctx, self.schedule); err != nil || result.Outcome != sidecar.ProgramScheduleCompleted {
+		return fmt.Errorf("its next time came to %+v, %v", result, err)
+	}
+	return nil
+}
+
+// A template that its person turned off goes on under the schedule it was installed under once they set it on the form
+// again. Under any other its runs found no installation: the person's Run said that it isn't installed, and each time of
+// the schedule was refused.
+func TestProgramTemplateTurnedOnAgainRuns(t *testing.T) {
+	for _, template := range []string{"guardrails", "evals"} {
+		form := newTemplateScheduleForm(t, template)
+		if err := form.off(t); err != nil {
+			t.Fatal(template, err)
+		}
+		if _, err := form.set(t, "weekly tue 07:00"); err != nil {
+			t.Errorf("%s: %v", template, err)
+			continue
+		}
+		if err := form.goesOn(t, "Tue 07:00"); err != nil {
+			t.Errorf("%s: %v", template, err)
+		}
+	}
+}
+
+// Once the drafts of a suite were changed, or a change of them wasn't approved, the schedule's form still sets another
+// time and turns the suite on again, each with an approval of its own that says so. The form refused the suite for good.
+func TestProgramTemplateScheduleFormAfterADraftChange(t *testing.T) {
+	for label, step := range map[string]struct{ approved, off bool }{
+		"another time": {approved: true}, "turned off and on": {approved: true, off: true},
+		"another time, the drafts not approved": {}, "turned off and on, the drafts not approved": {off: true},
+	} {
+		if err := func() error {
+			form := newTemplateScheduleForm(t, "evals")
+			if err := form.draft(t, "none-model", step.approved); err != nil {
+				return err
+			}
+			if step.off {
+				if err := form.off(t); err != nil {
+					return err
+				}
+			}
+			card, err := form.set(t, "weekly tue 07:00")
+			if err != nil {
+				return err
+			}
+			lines := strings.Join(card.Lines(), "\n")
+			if template := card.Template; template == nil || template.Drafts == nil || template.Drafts.Model != "none-model" || len(template.Files) != 0 ||
+				!strings.Contains(lines, "Runs weekly tue 07:00 in time zone America/Chicago") || strings.Contains(lines, "Keep this schedule") {
+				return fmt.Errorf("the person was asked for\n%s", lines)
+			}
+			return form.goesOn(t, "Tue 07:00")
+		}(); err != nil {
+			t.Errorf("%s: %v", label, err)
+		}
+	}
+}
+
+// Once the person set another time on the schedule's form, or turned the suite on again, the review of its drafts goes by
+// the time that they approved there and leaves it as it is. It went by the time chosen at the installation, and refused.
+func TestProgramTemplateDraftChangeAfterAnotherTime(t *testing.T) {
+	for label, step := range map[string]struct {
+		// the drafts before the form, none for no change of them
+		before []string
+		off    bool
+	}{
+		"another time": {}, "turned off and on": {off: true},
+		"another time after a change": {before: []string{"none-model"}}, "turned off and on after a change": {before: []string{"none-model"}, off: true},
+	} {
+		if err := func() error {
+			form := newTemplateScheduleForm(t, "evals")
+			for _, model := range step.before {
+				if err := form.draft(t, model, true); err != nil {
+					return err
+				}
+			}
+			if step.off {
+				if err := form.off(t); err != nil {
+					return err
+				}
+			}
+			if _, err := form.set(t, "weekly tue 07:00"); err != nil {
+				return err
+			}
+			for _, model := range []string{"example-model", ""} {
+				if err := form.draft(t, model, true); err != nil {
+					return fmt.Errorf("drafts by %q: %w", model, err)
+				}
+			}
+			if form.last().GetTrigger() != "weekly tue 07:00" {
+				return fmt.Errorf("the drafts moved the schedule to %s", form.last().GetTrigger())
+			}
+			return form.goesOn(t, "Tue 07:00")
+		}(); err != nil {
+			t.Errorf("%s: %v", label, err)
+		}
+	}
+}
+
+// Neither way allows what the person didn't choose there. The review of the drafts still refuses a suite that runs, or
+// whose schedule is off, narrowed or paused for its budget, after another time too. The form refuses a suite whose
+// drafts were changed and which differs in anything else from the one approved last: its card names no files.
+func TestProgramTemplateDraftChangeAfterAnotherTimeRefusals(t *testing.T) {
+	const paused, off = 2, 3
+	for label, move := range map[string]func(body *protocol.ProgramScheduleBody){
+		"paused for its budget": func(body *protocol.ProgramScheduleBody) {
+			body.State, body.LastOutcome, body.OffReason = paused, sidecar.ProgramScheduleStopped, sidecar.ProgramScheduleReasonBudget
+		},
+		"turned off": func(body *protocol.ProgramScheduleBody) { body.State = off },
+		"narrowed":   func(body *protocol.ProgramScheduleBody) { body.NarrowedScopeJson = []byte("{}") },
+	} {
+		form := newTemplateScheduleForm(t, "evals")
+		if _, err := form.set(t, "weekly tue 07:00"); err != nil {
+			t.Fatal(label, err)
+		}
+		templateDraftsRunner(t, form.world)(move)
+		if err := form.draft(t, "none-model", true); !errors.Is(err, sidecar.ErrProgramStandingNotCovered) {
+			t.Errorf("%s: the review of the drafts came to %v", label, err)
+		}
+	}
+	form := newTemplateScheduleForm(t, "evals")
+	if _, err := form.set(t, "weekly tue 07:00"); err != nil {
+		t.Fatal(err)
+	}
+	var during error
+	form.templatePersonalRun.runs = func(*sidecar.ProgramScheduledStart) error {
+		during = form.draft(t, "none-model", true)
+		return nil
+	}
+	if result, err := form.ask(t); err != nil || result.Outcome != sidecar.ProgramScheduleCompleted || !errors.Is(during, sidecar.ErrProgramStandingNotCovered) {
+		t.Errorf("during a run the review of the drafts came to %v, and the run to %+v, %v", during, result, err)
+	}
+
+	for label, change := range map[string]func(selected *sidecar.ProgramTemplateSelection){
+		"other files":  func(selected *sidecar.ProgramTemplateSelection) { selected.Files = []string{"extra"} },
+		"another base": func(selected *sidecar.ProgramTemplateSelection) { selected.Base = "moved" },
+	} {
+		for _, isOff := range []bool{false, true} {
+			form := newTemplateScheduleForm(t, "evals")
+			if err := form.draft(t, "example-model", true); err != nil {
+				t.Fatal(label, err)
+			}
+			version, err := form.world.store.Get(t.Context(), form.program)
+			if err != nil {
+				t.Fatal(label, err)
+			}
+			templateDraftsSaved(t, form.world, version, change)
+			if isOff {
+				if err := form.off(t); err != nil {
+					t.Fatal(label, err)
+				}
+			}
+			asked := len(form.world.gate.presented)
+			if card, err := form.set(t, "weekly tue 07:00"); !errors.Is(err, sidecar.ErrProgramStandingNotCovered) || len(form.world.gate.presented) != asked {
+				t.Errorf("%s, turned off %t: the form asked for %+v, %v", label, isOff, card, err)
+			}
 		}
 	}
 }

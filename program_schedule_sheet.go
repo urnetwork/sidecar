@@ -187,6 +187,7 @@ func (self *ProgramSchedules) prepareOnce(ctx context.Context, programId Id, dra
 	} else if expected == nil && request.ScheduleId != (Id{}) {
 		return nil, nil, ErrProgramVersionConflict
 	}
+	request.turnsOn = head != nil && head.body.GetState() == programScheduleStateOff
 	review, err := self.standing.Review(ctx, request)
 	if err != nil {
 		return nil, nil, err

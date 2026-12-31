@@ -64,6 +64,17 @@ func (self *Program) withTemplateDrafts(model, previewSha256 string) *Program {
 	return changed
 }
 
+// Whether this is approved with another choice of its drafts and no other change.
+func (self *Program) changesDraftsOf(approved *Program) bool {
+	if self.Template == nil || self.Template.Selection == nil || approved.Template == nil || approved.Template.Selection == nil {
+		return false
+	}
+	selected := self.Template.Selection
+	drafted, err := ProgramManifestSha256(approved.withTemplateDrafts(selected.DraftModel, selected.PreviewSha256))
+	digest, digestErr := ProgramManifestSha256(self)
+	return err == nil && digestErr == nil && digest == drafted
+}
+
 // A verified private receipt reader is distinct from the workspace
 // opener. Reading it cannot prepare a file, launch a task or make a PR.
 func (self *Program) checkedTemplateReceipt(ctx context.Context, repo *ProgramTemplateRepository) error {
@@ -191,9 +202,7 @@ func (self *programStandingView) approvedDrafts(version *ProgramVersion, scope *
 		}
 		if !keeps(current.Program) {
 			unapproved = true
-			selected := current.Program.Template.Selection
-			drafted, err := ProgramManifestSha256(approved.Program.withTemplateDrafts(selected.DraftModel, selected.PreviewSha256))
-			if digest, digestErr := ProgramManifestSha256(current.Program); err != nil || digestErr != nil || digest != drafted {
+			if !current.Program.changesDraftsOf(approved.Program) {
 				return nil, false, ErrProgramStandingNotCovered
 			}
 		}
@@ -204,9 +213,63 @@ func (self *programStandingView) approvedDrafts(version *ProgramVersion, scope *
 	return approved, unapproved, nil
 }
 
+// Whether version is the program that a schedule was approved for by manifest, or that one with another choice of its
+// drafts and nothing else.
+func (self *programStandingView) keepsSuite(version *ProgramVersion, manifest []byte) bool {
+	approved := version
+	for range self.versions {
+		digest, err := ProgramManifestSha256(approved.Program)
+		if err != nil {
+			return false
+		}
+		if bytes.Equal(digest[:], manifest) {
+			return approved == version || version.Program.changesDraftsOf(approved.Program)
+		}
+		if approved.Replaces == nil {
+			return false
+		}
+		if approved = self.versions[*approved.Replaces]; approved == nil {
+			return false
+		}
+	}
+	return false
+}
+
+// Whether the schedule's own form may file review of a suite whose drafts were changed. Its card names no files, since
+// that change installed none, so the program must be the one its schedule was approved for last, its drafts apart. The
+// time, the runner and the limits are the person's to choose there, as for any program.
+func (self *ProgramStanding) keepsDraftedSuite(ctx context.Context, review *ProgramStandingReview) (bool, error) {
+	if review.selection == nil {
+		return false, nil
+	}
+	record, store, err := self.open()
+	if err != nil {
+		return false, err
+	}
+	keeps := false
+	err = self.settle(ctx, func() error {
+		catalog, err := programScheduleVersions(ctx, record, review.selection.vaultId)
+		if err != nil {
+			return err
+		}
+		view, err := store.standingView(ctx, review.Version.Program.Id)
+		if err != nil {
+			return err
+		}
+		for _, version := range catalog.versions {
+			if version.entryId == review.selection.predecessor {
+				keeps = view.keepsSuite(review.Version, version.body.GetManifestSha256())
+			}
+		}
+		return nil
+	})
+	return keeps, err
+}
+
 // Authenticate the idle schedule independently of the definition's
 // current recipient. Turning drafts off must not need a new quote for
-// the model the person is removing.
+// the model the person is removing. Its time is the one approved last,
+// which the person may have set anew since the installation.
 func (self *ProgramStanding) draftScope(ctx context.Context, change *programTemplateDraftChange, view *programStandingView, record *SidecarRecord, vault Id) error {
 	catalog, err := programScheduleVersions(ctx, record, vault)
 	if err != nil {
@@ -241,7 +304,6 @@ func (self *ProgramStanding) draftScope(ctx context.Context, change *programTemp
 		return err
 	}
 	if programStandingCovers(approval, prior, head.running()) != "" || scope.ProgramId != program.Id ||
-		scope.Trigger != selected.Schedule || scope.Zone != selected.Zone ||
 		scope.PauseLimitMinutes != head.body.GetPauseLimitMinutes() || scope.CatchUpMinutes != head.body.GetCatchUpMinutes() ||
 		!approved.Program.matchesTemplateApproval(prior.Template) ||
 		head.body.GetState() != programScheduleStateActive && !change.saved && !unapproved {
