@@ -469,6 +469,9 @@ addendum is built before the merge with DESIGN's M6, as the owner decided (CO-10
 uninstall script's part, gates the second pass with entry 8. No test already in INTEGRATION.md changed with them.
 The ten cases of CO-108, Google AI plans, joined on 2026-12-10 and were taken out on 2026-12-27 (DESIGN.md owner decision 1599).
 SITE-7 changed a hold and its sources with them both times, for Antigravity in "Works with", which has its mark "API plans only" again.
+SITE-7 changed its title, steps, holds and sources on 2026-12-31, for the CLI page that the owner approved on 2026-12-29:
+the nine points, the number, "Works with" and the boxes left the page, and the test now holds what the page claims to its
+evidence and its switches, its commands to `ur` itself, and its links to pages that open.
 Sixteen joined on 2026-12-10 for CO-110, Block Wizard, Burner's cleanup flow: BW-1 to BW-16, which gate the second
 pass, after UPD-12. They follow the owner's answer on blocking a person, a bounce for every block (CO-111). No test
 already in INTEGRATION.md changed with them. Ten joined on 2026-12-11 for CO-112, frontier labs: every route that
@@ -914,7 +917,7 @@ parentheses.
 | [SITE-4](#site-4) | The extension fills what the vault holds | P1 | M8 | stack (fixture) |
 | [SITE-5](#site-5) | The team, read in a browser | P1 | M6; the whole member device at M13a | stack (Node) |
 | [SITE-6](#site-6) | A throwaway address on ur.io | P2 | M8; Community at M13a | stack (Node) |
-| [SITE-7](#site-7) | The CLI page says what you get, its number projected until measured | P2 | M13a | stack (Node, headless) |
+| [SITE-7](#site-7) | The CLI page says only what is true today, and what it has you type works | P2 | M13a | stack (Node, headless) |
 | [SITE-8](#site-8) | The privacy page is still the policy | P1 | this release | stack (Node, headless) |
 | [SITE-9](#site-9) | Real screens on the stack | P1 | with the new products page | stack (Node, headless) |
 | [SITE-10](#site-10) | True line counts | P1 | with the new products page | package tests |
@@ -2082,11 +2085,11 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-35 | The owner's answers on the console and the CLI page | [BOT-13](#bot-13), [SITE-7](#site-7) |
 | UI-36 | A key does one thing no matter the context | [BOT-13](#bot-13), [THR-9](#thr-9), [INST-2](#inst-2), [OPEN-11](#open-11), [MAILDNS-8](#maildns-8), [MAILDNS-17](#maildns-17), [PICK-13](#pick-13), [TMPL-18](#tmpl-18), [IMP-18](#imp-18), [IMP-19](#imp-19) |
 | UI-37 | Get more from your AI, not API | [SITE-7](#site-7) |
-| UI-38 | A fifth benefit on the CLI page: instant results | [SITE-7](#site-7) |
-| UI-39 | The privacy point: file storage, email, private models | [SITE-7](#site-7) |
+| UI-38 | A fifth benefit on the CLI page: instant results | *not a test: the point left the page with the look approved on 2026-12-29 and stays in the claim ledger, for the page that takes it (DESIGN-UI.md, "CLI page")* |
+| UI-39 | The privacy point: file storage, email, private models | *not a test: the point left the page with the look approved on 2026-12-29 and stays in the claim ledger, for the page that takes it (DESIGN-UI.md, "CLI page")* |
 | UI-40 | Works with OpenAI, Grok, Claude and Antigravity on the CLI page | [SITE-7](#site-7) |
 | UI-41 | Works with, in three groups: models, enclaves, private decentralized infrastructure | [SITE-7](#site-7) |
-| UI-42 | A sixth point on the CLI page: a full audit trail | [SITE-7](#site-7) |
+| UI-42 | A sixth point on the CLI page: a full audit trail | *not a test: the point left the page with the look approved on 2026-12-29 and stays in the claim ledger, for the page that takes it (DESIGN-UI.md, "CLI page")* |
 | UI-43 | Minimal messages and pages: ur.io's landing hero keeps only "The Privacy Network" and "Get connected", and the audit note moves to the install page | [SITE-1](#site-1) |
 | UI-44 | The CLI page says "Zero waits" | [SITE-7](#site-7) |
 | UI-45 | An indicator of open questions and unmerged work at all times, which opens the review | [THR-1](#thr-1), [THR-6](#thr-6), [THR-8](#thr-8), [THR-9](#thr-9), [THR-14](#thr-14) |
@@ -2592,6 +2595,7 @@ one. DAY-1 to DAY-3 join other tests' steps, so these tables don't count them.
 | `ur id` | 1 | [MAIL-5](#mail-5) |
 | `ur import` | 12 | [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-4](#imp-4), [IMP-5](#imp-5), [IMP-6](#imp-6), [IMP-9](#imp-9), [IMP-12](#imp-12), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-16](#imp-16), [IMP-17](#imp-17), [IMP-19](#imp-19) |
 | `ur indexer` | 2 | [HOME-3](#home-3), [FIND-2](#find-2) |
+| `ur help` | 1 | [SITE-7](#site-7) |
 | `ur infer` | 12 | [MODEL-2](#model-2), [MODEL-3](#model-3), [TEEP-1](#teep-1), [TEEP-2](#teep-2), [TEEP-3](#teep-3), [TEEP-4](#teep-4), [TEEP-5](#teep-5), [TEEP-9](#teep-9), [TEEP-10](#teep-10), [TEEP-11](#teep-11), [TEE-1](#tee-1), [TEE-2](#tee-2) |
 | `ur install` | 32 | [REC-1](#rec-1), [REC-4](#rec-4), [REC-6](#rec-6), [REC-7](#rec-7), [GATE-1](#gate-1), [GATE-2](#gate-2), [GATE-4](#gate-4), [THR-4](#thr-4), [THR-6](#thr-6), [SCRUB-8](#scrub-8), [HUMAN-6](#human-6), [INST-1](#inst-1), [INST-2](#inst-2), [INST-3](#inst-3), [INST-4](#inst-4), [INST-5](#inst-5), [INST-6](#inst-6), [INST-7](#inst-7), [INST-8](#inst-8), [INST-10](#inst-10), [INST-13](#inst-13), [INST-16](#inst-16), [INST-27](#inst-27), [IMP-4](#imp-4), [IMP-6](#imp-6), [IMP-18](#imp-18), [UPD-11](#upd-11), [FL-4](#fl-4), [FL-5](#fl-5), [FL-7](#fl-7), [FL-8](#fl-8), [FL-9](#fl-9) |
 | `ur install-daemon` | 1 | [INST-23](#inst-23) |
@@ -7607,46 +7611,52 @@ again.
 
 <a id="site-7"></a>
 
-##### SITE-7. The CLI page says what you get, its number projected until measured
+##### SITE-7. The CLI page says only what is true today, and what it has you type works
 
-*P2 · M13a · stack (Node, headless) · from UI-33, UI-35, UI-37, UI-38, UI-39, UI-40, UI-41, UI-42, UI-44, UI-46,
-UI-47, CO-77, CO-89, CO-108*
+*P2 · M13a · stack (Node, headless) · from UI-33, UI-35, UI-37, UI-40, UI-41, UI-44, UI-46, UI-47, UI-132, CO-77,
+CO-89, CO-90, CO-108, CO-109*
 
-A developer opens ur.io/cli and reads how sidecar gets more from their AI, its one number labeled projected until the
-bench measures it, then follows a box to the docs.
+A developer opens ur.io/cli, reads what `ur` does, copies its install box, and has `ur` on a new computer.
 
-The page shows its number as projected (UI-132). It holds back "Zero waits", "No work left behind" and "Secrets stay
-secret", each by a switch of its own, until they are proven (DESIGN-UI.md D-UI-105). This test turns the switches on, and
-also checks that a point whose switch is off doesn't show.
+The page has the words and the look that the owner approved on 2026-12-29 (DESIGN-UI.md, "CLI page"). Until then it
+had nine points and a number, projected until the bench measures it. They left the page and stay in the site's claim
+ledger. Each claim of the page has its evidence in that ledger, and one that isn't true yet waits behind a switch there.
 
-**Who:** a visitor's browser, ur.io from the stack, the stack release's projections file, the bench's published
-results (none, then one).
+**Who:** a visitor's browser, ur.io from the stack built three times (as it is today; once its guides are published; and
+once the bench has measured the pair whose number the ledger has), the bench's published results, a new computer
+without `ur`.
 
-1. The visitor opens ur.io/cli: the headline is "Get more from your AI", with the nine points under it, "Instant
-   results", "Full audit trail", "Zero waits", "No work left behind" and "Secrets stay secret" among them. The mentor
-   point carries the highest tag the release projects for a combination with a mentor, rounded down, the kind of work
-   named and "projected" beside it, "36× value on file work, projected" with the stack's release; its footnote names
-   the pair, the baseline, Opus 5.5 working alone in sidecar, the prices' date and what the number is made of, its
-   local worker marked "local and free". "Fewer deviations" carries no number.
-2. The bench publishes its result for that pair on file work, 17×, though other pairs still project more: the page
-   shows "17× value on file work", "projected" gone, its footnote saying how it was measured, on how many tasks and
-   rounds. The visitor follows the Amplifiers box and the Console box to their docs pages.
+1. The bench publishes its projections, then its result for that pair on file work, lower than was projected. The
+   site's own program puts each into the claim ledger, and the pages are built from what it writes.
+2. The visitor opens ur.io/cli in each of the three. The headline is "Get more from your AI". They follow every link
+   of the page. Once the guides are published, "Read the docs" opens the docs' index, and they follow each of its links
+   to a guide or a command.
+3. They copy the install box and paste it into a shell on the new computer: `install.sh`, then `ur setup`, which signs
+   it in and sets up the agents found there.
+4. On that computer they ask `ur help` for each command that the page shows.
 
 **Holds**
 
-- Every number on the page comes from the release's projections or the bench's results, a projected one labeled so
-  beside it and none "up to"; "Fewer deviations" carries none. The TEE point says private inference in verified
-  hardware, and the privacy point names file storage, email and private models. The page never calls sidecar audited.
-- Every box links to its docs page, and the install box copies `install.sh` and `ur setup`, its line linking the
-  install guide.
-- "Works with" has three groups: models (OpenAI, Grok, and Antigravity and Claude, both marked "API plans only"), enclaves
-  (AWS, GCP) and private decentralized infrastructure (Cathedral, engy), each name saying what it is.
+- The page says nothing but the words that the claim ledger governs, and the site refuses to make those words when the
+  evidence of any one claim is missing.
+- With a switch off, nothing that waits for it shows, neither on the page nor in /cli.md, the version that agents read.
+  This goes for each of the page's own switches, and for "Zero waits", "No work left behind" and "Secrets stay secret"
+  (DESIGN-UI.md D-UI-105). A switch that the test has no words for fails it.
+- The page has no figure of value, speed or share, projected or measured, whatever the ledger has. It never says "up
+  to", and never calls sidecar audited: it says what hasn't been audited yet.
+- `ur` has every command that the page and /cli.md show, with the options shown.
+- No link is dead: those of the page, the ones in its picture, and the docs index's to its guides and commands.
+- The install box copies just what it shows, and says so.
+- Until a release of `ur` is published, the page says so and that the installer refuses, and asks not to be indexed.
+- What left the page and a person has to know stands in the guides: Antigravity and Claude take API plans only, who can
+  run commands inside a Cathedral enclave, that engy runs without a TEE at first, and that `ur` can't send mail to
+  addresses outside URnetwork yet, while the ledger's switch for that is off.
 
 **Also:** The page in each of the 30 locales.
 
-*Uses* CLI: `ur setup`; services: api; outside: a headless browser.
+*Uses* CLI: `ur setup`, `ur help`; services: api; outside: a headless browser.
 
-*In* `user_site_cli_test.go`, `TestE2eUserSite7`. *Builds on* DESIGN-UI.md's CLI page, Q-UI-109; DESIGN-COMPUTE
+*In* `user_site_cli_test.go`, `TestE2eUserSite7`. *Builds on* DESIGN-UI.md's CLI page, D-UI-105, Q-UI-109; DESIGN-COMPUTE
 §40.16, Q-PICK-4.
 
 The next three are from the owner's design of 2026-12-24 (DESIGN-UI.md, "The privacy page and the products page's new stack").
