@@ -121,7 +121,7 @@ func (self *cookieJar) set(text string, from *address, dropsSessions bool) {
 	}
 	isSafe := from == nil || from.isSecure()
 	made := &cookie{isLive: from != nil}
-	hasAge := false
+	hasAge, hasPath := false, false
 	for i, field := range strings.Split(text, ";") {
 		name, value, hasValue := strings.Cut(field, "=")
 		name, value = strings.Trim(name, " \t"), strings.Trim(value, " \t")
@@ -144,7 +144,7 @@ func (self *cookieJar) set(text string, from *address, dropsSessions bool) {
 		case "httponly":
 			made.isHttpOnly = made.isHttpOnly || value == ""
 		case "path":
-			made.path = value
+			made.path, hasPath = value, true
 		case "domain":
 			if value = strings.TrimPrefix(value, "."); value == "" {
 				continue
@@ -177,7 +177,7 @@ func (self *cookieJar) set(text string, from *address, dropsSessions bool) {
 	}
 	if from != nil {
 		made.domain = cmp.Or(made.domain, from.host)
-		if made.path == "" {
+		if !hasPath {
 			made.path = from.path[:strings.LastIndexByte(from.path, '/')+1]
 		}
 	}
@@ -214,11 +214,12 @@ func isBelow(host string, domain string) bool {
 	return strings.EqualFold(host, domain) || len(domain) < len(host) && host[len(host)-len(domain)-1] == '.' && strings.EqualFold(host[len(host)-len(domain):], domain)
 }
 
-// The path as it is compared: without quotes and a slash at its end.
+// The path as it is compared: without quotes and a slash at its end, so "" for every path.
 func (self *cookie) matchPath() string {
 	path := strings.TrimSuffix(strings.TrimPrefix(self.path, "\""), "\"")
 	if !strings.HasPrefix(path, "/") {
-		return "/"
+		// none, or none that counts
+		return ""
 	}
 	return strings.TrimSuffix(path, "/")
 }
