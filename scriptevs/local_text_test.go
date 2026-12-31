@@ -39,7 +39,7 @@ func TestLocalTextNamesOnlyCommandsOfTheShell(t *testing.T) {
 		}
 	}
 	// tools, and what they take and answer, which sidecar's own test holds to the tools
-	others := []string{"ur", "edit", "url", "goal", "done", "deadline", "estimate"}
+	others := []string{"ur", "edit", "after", "before", "url", "goal", "done", "deadline", "estimate"}
 	count := 0
 	for _, span := range regexp.MustCompile("`([^`]+)`").FindAllStringSubmatch(text, -1) {
 		name, _, _ := strings.Cut(span[1], " ")

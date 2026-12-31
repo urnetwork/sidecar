@@ -68,6 +68,12 @@ func TestEvsFindCatalogTrust(t *testing.T) {
 			t.Errorf("a find in the repository %s: %+v", repo, apart)
 		}
 	}
+	// where nothing is found, what is near stands among the lines of coverage, and no name that others wrote
+	near := &mcpFindOut{}
+	testViewData(t, env.callTool(conn, version, "evs_find", map[string]any{"pattern": "note", "path": target}), near)
+	if told := strings.Join(near.Coverage, "\n"); len(near.Files) != 0 || !strings.Contains(told, `No name fits "note"`) || !strings.Contains(told, "notes") || strings.Contains(told, "other") {
+		t.Errorf("a find of nothing: %+v", near)
+	}
 	args["untrusted"] = "include"
 	included := &mcpFindOut{}
 	second := testViewData(t, call(), included)
@@ -99,7 +105,9 @@ func TestEvsFindAnswersEveryPart(t *testing.T) {
 		}
 		return held
 	}
-	if found, told := names(sidecar.FileFindResult{}), names(mcpFindOut{}); !slices.Equal(found, told) {
+	// what is near where nothing was found stands among the lines of coverage, as TestEvsFindCatalogTrust sees
+	isNear := func(name string) bool { return name == "near" }
+	if found, told := slices.DeleteFunc(names(sidecar.FileFindResult{}), isNear), names(mcpFindOut{}); !slices.Equal(found, told) {
 		t.Errorf("a find has %v, and the tool answers %v", found, told)
 	}
 	found := &sidecar.FileFindResult{Coverage: []string{"plum: searched"}, Away: &sidecar.FileReposAway{Count: 2, Line: "2 repos not searched"}}
