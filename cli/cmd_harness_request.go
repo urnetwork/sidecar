@@ -43,7 +43,7 @@ var (
 
 func runUrHarnessRequest(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	device, err := sidecar.ParseId(urOptionString(options, "--device"))
-	if err != nil || device == (sidecar.Id{}) || device.String() != urOptionString(options, "--device") {
+	if err != nil || device == (sidecar.Id{}) {
 		return errUrHarnessRequestDevice
 	}
 	lasts := cli.settings.HarnessRequestDuration

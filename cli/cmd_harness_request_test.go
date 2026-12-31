@@ -53,6 +53,9 @@ func TestUrHarnessRequestInput(t *testing.T) {
 		{args: []string{"--device=" + id, "--for=soon"}, want: errUrHarnessRequestFor.Error()},
 		{args: []string{"--device=" + id, "--for=-1h"}, want: errUrHarnessRequestFor.Error()},
 		{args: []string{"--device=" + id}, want: errUrNoTty.Error()},
+		// an id is one id in each of its forms (owner decision 1740)
+		{args: []string{"--device=" + sidecar.ToolIdDigits(id)}, want: errUrNoTty.Error()},
+		{args: []string{"--device=" + strings.ToUpper(id)}, want: errUrNoTty.Error()},
 	} {
 		cli, _, errOut := newTestUrCli("unreachable")
 		cli.stdin = strings.NewReader("yes\n")

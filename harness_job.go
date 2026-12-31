@@ -35,8 +35,9 @@ type harnessJob struct {
 	agent    *harnessAgent
 	call     *HarnessPiToolCall
 	// whom the agent worked for as the job began, for its result (harness_guest_budget.go)
-	work       *harnessWork
-	cancel     context.CancelFunc
+	work   *harnessWork
+	cancel context.CancelFunc
+	// a job from its start; sent says whether the model asked for the background
 	background bool
 	// a read that was sent to the background, and stays with its turn for a moment first
 	briefly    bool
@@ -91,6 +92,12 @@ type harnessJobView struct {
 // How the message of a completed job opens, before its view.
 const harnessJobNoticePrefix = "Job result\n"
 
+// Whether the model sent the call to the background, a read that stays with its turn for a moment first among them. Such
+// a call is no quick one (§35.13): it may take as long as it likes.
+func (self *harnessJob) sent() bool {
+	return self.background || self.briefly
+}
+
 // Wake every observer of the preceding snapshot.
 func (self *harnessJobs) changedWithLock() {
 	if self.changed != nil {
@@ -113,7 +120,7 @@ func (self *harnessJobs) enqueueWithLock(job *harnessJob, limit int) context.Can
 	self.queued = slices.Insert(self.queued, index, job)
 	if self.active >= limit {
 		for _, current := range self.idJobs {
-			if current.later && current.background && current.slot && current.result == nil && !current.stopped {
+			if current.later && current.sent() && current.slot && current.result == nil && !current.stopped {
 				current.stopped = true
 				return current.cancel
 			}

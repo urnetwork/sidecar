@@ -456,7 +456,7 @@ func (self *harnessParkedCalls) park(agent *harnessAgent, call *HarnessCall, spe
 		reviewRequired: call.reviewRequired, review: call.review,
 		enclaveLaunch: call.enclaveLaunch,
 		file:          parked.File,
-		background:    call.job != nil && call.job.background,
+		background:    call.job != nil && call.job.sent(),
 		work:          call.forWork(),
 		repositoryUse: parked.Kind == SidecarActionGitRepositoryUse,
 		shared:        parked.shared,
