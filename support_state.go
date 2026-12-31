@@ -436,6 +436,11 @@ func (self *SupportClient) changeState(change func(state *supportState) error) e
 func (self *SupportClient) changeStateFor(ctx context.Context, owner supportWriteOwner, change func(state *supportState) error) error {
 	self.storeLock.Lock()
 	defer self.storeLock.Unlock()
+	return self.changeStateForWithStoreLock(ctx, owner, change)
+}
+
+// changeStateFor's work, its caller holding storeLock.
+func (self *SupportClient) changeStateForWithStoreLock(ctx context.Context, owner supportWriteOwner, change func(state *supportState) error) error {
 	state, err := self.loadStateFromWithStoreLock(owner.store)
 	if err != nil {
 		return err

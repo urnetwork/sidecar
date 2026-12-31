@@ -1236,3 +1236,49 @@ func TestSupportRevokedWriterTakesNoEnrollment(t *testing.T) {
 		t.Fatalf("the revoked device answered a page: %+v, %v", page, err)
 	}
 }
+
+// A follow that takes its lock while the person discards a message leaves the message and its place among the waiting,
+// so "try again" holds: the next try discards both.
+func TestSupportDiscardAcrossAFollowLeavesTheMessage(t *testing.T) {
+	net := newTestConfigNet(t)
+	_, device := net.consentedMember("support member")
+	fixture := newSupportReadingFixtureWithNetwork(t, net, device, time.UnixMilli(net.timeMs))
+	fixture.seed(t, supportReadingItems(1, fixture.clock.at))
+	client := fixture.client
+	fixture.openService()
+	sent, err := client.Send(t.Context(), &SupportSendArgs{Surface: SupportSurfacePerson, Text: "Synthetic question.", Kind: "bug"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts := func() (messages int, waiting int) {
+		items, err := client.outboxItems()
+		if err != nil {
+			t.Fatal(err)
+		}
+		state, err := client.loadState()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(items), len(state.Waiting)
+	}
+	var end func()
+	begin := func() { end = fixture.follow() }
+	fixture.backend.afterFileSync.Store(&begin)
+	err = client.Discard(t.Context(), sent.ClientRef)
+	if end == nil {
+		t.Fatal("the follow never began")
+	}
+	end()
+	if !errors.Is(err, ErrSupportBusy) {
+		t.Fatalf("a discard across the follow: %v", err)
+	}
+	if messages, waiting := counts(); messages != 1 || waiting != 1 {
+		t.Fatalf("the outbox holds %d messages, %d waiting", messages, waiting)
+	}
+	if err := client.Discard(t.Context(), sent.ClientRef); err != nil {
+		t.Fatal(err)
+	}
+	if messages, waiting := counts(); messages != 0 || waiting != 0 {
+		t.Fatalf("after the next try the outbox holds %d messages, %d waiting", messages, waiting)
+	}
+}
