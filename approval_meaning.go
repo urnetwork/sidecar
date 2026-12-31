@@ -117,6 +117,12 @@ const (
 	// A file in a folder that the person gave their agents: what was in it is gone, or the file is.
 	ApprovalNoteDoesGivenFolderReplace = "does_given_folder_replace"
 	ApprovalNoteDoesGivenFolderDelete  = "does_given_folder_delete"
+	// A request that an agent sends to a site: whether it brings something there, whether all of it is shown, and that the
+	// session sent the same one before.
+	ApprovalNoteDoesWebSend      = "does_web_send"
+	ApprovalNoteDoesWebRead      = "does_web_read"
+	ApprovalNoteDoesWebSendCut   = "does_web_send_cut"
+	ApprovalNoteDoesWebSendAgain = "does_web_send_again"
 )
 
 // The English sentences by id.
@@ -195,6 +201,10 @@ var approvalMeaningSentences = map[string]string{
 
 	ApprovalNoteDoesGivenFolderReplace: "Approving replaces what is in this file now. Sidecar keeps no copy of it.",
 	ApprovalNoteDoesGivenFolderDelete:  "Approving deletes this file. Sidecar keeps no copy of it.",
+	ApprovalNoteDoesWebSend:            "Approving sends this to the site once. The site may keep it, or do what it asks for.",
+	ApprovalNoteDoesWebRead:            "Approving opens this address once. The site reads everything in it.",
+	ApprovalNoteDoesWebSendCut:         "Only a part of what is sent can be shown here.",
+	ApprovalNoteDoesWebSendAgain:       "This session sent the same request before.",
 }
 
 // The note of an id of what approving does.
@@ -410,6 +420,12 @@ func approvalMeaningNotes(request *StoredApprovalRequest, detail *protocol.Canon
 		change, err := parseGivenFolderChange(action.GetDeviceAction())
 		add(ApprovalNoteDoesGivenFolderDelete, err == nil && change.Deletes)
 		add(ApprovalNoteDoesGivenFolderReplace, len(ids) == 0)
+	case SidecarActionWebSend:
+		send, err := parseWebSend(action.GetDeviceAction())
+		add(ApprovalNoteDoesWebRead, err == nil && send.IsRead)
+		add(ApprovalNoteDoesWebSend, len(ids) == 0)
+		add(ApprovalNoteDoesWebSendCut, err == nil && send.IsBodyCut)
+		add(ApprovalNoteDoesWebSendAgain, err == nil && send.IsRepeat)
 	}
 	notes := make([]*ApprovalNote, 0, len(ids))
 	for _, id := range ids {

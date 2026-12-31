@@ -28,7 +28,7 @@ import (
 const fetchClientComponentName = "fetch_client"
 
 // Registers the fetcher's component, which every Sidecar on a compute leg then constructs; its close removes kind
-// 23's Lookup.
+// 23's Lookup, and that of what a script's curl sent (kind 38).
 func init() {
 	registerComputeComponent(fetchClientComponentName, newFetchClientComponent, func(component *fetchClientComponent) {
 		component.unregisterLookup()
@@ -41,9 +41,9 @@ type fetchClientComponent struct {
 	cache  *FetchRunCache
 	// §22.5's list, which web_fetch and web_search share
 	runUrls *FetchRunUrls
-	// where kind 23's fetches record their keys, which its Lookup reads
+	// where kind 23's fetches and kind 38's requests record their keys, which their Lookup reads
 	entries FetchEffectEntries
-	// removes kind 23's Lookup from the Sidecar's gate
+	// removes both kinds' Lookup from the Sidecar's gate
 	unregisterLookup func()
 }
 
@@ -63,12 +63,17 @@ func newFetchClientComponent(sidecar *Sidecar) (*fetchClientComponent, error) {
 		return nil, err
 	}
 	entries := newFetchMemoryEffectEntries(settings.EffectEntryMaxCount)
+	unregisterFetch := sidecar.RegisterEffectLookup(SidecarActionFetchUnlistedUrl, FetchUnlistedUrlLookup(entries))
+	unregisterSend := sidecar.RegisterEffectLookup(SidecarActionWebSend, FetchUnlistedUrlLookup(entries))
 	return &fetchClientComponent{
-		client:           client,
-		cache:            NewFetchRunCache(settings, sidecar.clock),
-		runUrls:          NewFetchRunUrls(settings),
-		entries:          entries,
-		unregisterLookup: sidecar.RegisterEffectLookup(SidecarActionFetchUnlistedUrl, FetchUnlistedUrlLookup(entries)),
+		client:  client,
+		cache:   NewFetchRunCache(settings, sidecar.clock),
+		runUrls: NewFetchRunUrls(settings),
+		entries: entries,
+		unregisterLookup: func() {
+			unregisterFetch()
+			unregisterSend()
+		},
 	}, nil
 }
 

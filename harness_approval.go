@@ -122,7 +122,7 @@ func (self *HarnessRun) Authorize(ctx context.Context, request *HarnessAuthorize
 		// preflight rebuilds the canonical action before anything leaves.
 		switch request.Kind {
 		case SidecarActionServiceWrite, SidecarActionCalendarWrite, SidecarActionGitRepositoryUse, SidecarActionGitPush,
-			SidecarActionGivenFolderChange:
+			SidecarActionGivenFolderChange, SidecarActionFetchUnlistedUrl, SidecarActionWebSend:
 			outcome, err := self.authorize(ctx, request, call)
 			var parked *harnessParkedError
 			if errors.As(err, &parked) {

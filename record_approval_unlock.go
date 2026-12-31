@@ -506,6 +506,12 @@ func approvalUnlockAct(action *protocol.CanonicalAction) string {
 			act = "delete the file "
 		}
 		return act + name(change.Path) + " in the folder " + name(change.folderText())
+	case SidecarActionWebSend:
+		send, err := parseWebSend(action.GetDeviceAction())
+		if err != nil {
+			return ""
+		}
+		return "send one " + name(send.Method) + " request to " + name(send.Host)
 	case SidecarActionGitRepositoryUse:
 		use, err := parseGitRepositoryUse(action.GetDeviceAction())
 		if err != nil {

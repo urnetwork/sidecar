@@ -159,6 +159,7 @@ func testApprovalPageForms(t *testing.T) map[string]*StoredCanonicalAction {
 		forms[name] = stored
 	}
 	forms["given_folder_replace"], forms["given_folder_delete"] = testGivenFolderAction(t, false), testGivenFolderAction(t, true)
+	forms["web_send"], forms["web_send_read"] = testWebSendAction(t, false), testWebSendAction(t, true)
 	forms["assistant_use"], forms["assistant_use_changes"] = testAssistantUseAction(t, false), testAssistantUseAction(t, true)
 	return forms
 }

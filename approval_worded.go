@@ -123,6 +123,7 @@ var approvalWordedNotes = map[string]bool{
 	ApprovalNoteDoesAssistantsOpen: true, ApprovalNoteDoesAssistantsWho: true,
 	ApprovalNoteDoesPushAgain: true, ApprovalNoteActUnconfirmed: true, ApprovalNoteActUnconfirmedSimilar: true,
 	ApprovalNoteDoesGivenFolderReplace: true, ApprovalNoteDoesGivenFolderDelete: true,
+	ApprovalNoteDoesWebSend: true, ApprovalNoteDoesWebRead: true, ApprovalNoteDoesWebSendCut: true, ApprovalNoteDoesWebSendAgain: true,
 	ApprovalNoteActUncertain: true, ApprovalNoteActUncertainSimilar: true, ApprovalNoteActDone: true,
 	ApprovalNoteActDoneSimilar: true, ApprovalNoteActOffline: true,
 }
@@ -194,6 +195,7 @@ var approvalWordedLines = map[string]bool{
 	ApprovalLineImportRepository: true,
 	ApprovalLineAssistant:        true, ApprovalLineAssistantSite: true, ApprovalLineAssistantCode: true, ApprovalLineAssistantReads: true,
 	ApprovalLineAssistantChanges: true, ApprovalLineAssistantDays: true, ApprovalLineAssistantAddress: true,
+	ApprovalLineWebHeaders: true, ApprovalLineBodySize: true,
 }
 
 // The named choices.

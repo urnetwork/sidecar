@@ -109,11 +109,15 @@ const (
 	SidecarActionAssistantUse SidecarActionKind = 35
 	// An agent's change of a file in a folder that the person gave (§16.3; approval_given_folder.go).
 	SidecarActionGivenFolderChange SidecarActionKind = 36
+	// 37 is repository_create's (CO-276), which this build doesn't have.
+
+	// A request that an agent sends to a site with curl (§16.3, CO-291; approval_web_send.go).
+	SidecarActionWebSend SidecarActionKind = 38
 )
 
 // Whether kind is one of §16.3's, which CanonicalAction version 5 alone holds.
 func approvalComputeKind(kind SidecarActionKind) bool {
-	return SidecarActionEnclaveCreate <= kind && kind <= SidecarActionGivenFolderChange
+	return SidecarActionEnclaveCreate <= kind && kind <= SidecarActionGivenFolderChange || kind == SidecarActionWebSend
 }
 
 // CanonicalAction's field numbers version 5 names (§16.3), beside the rules file's.
@@ -311,6 +315,11 @@ var approvalComputeKindRows = []*CanonicalActionKindFields{
 	},
 	{
 		Kind:     SidecarActionGivenFolderChange,
+		Required: []protoreflect.FieldNumber{canonicalActionFieldDeviceAction},
+		Versions: []uint32{canonicalActionVersionCompute},
+	},
+	{
+		Kind:     SidecarActionWebSend,
 		Required: []protoreflect.FieldNumber{canonicalActionFieldDeviceAction},
 		Versions: []uint32{canonicalActionVersionCompute},
 	},

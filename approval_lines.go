@@ -308,6 +308,9 @@ const (
 	ApprovalLineSetupSites       = "setup_sites"
 	ApprovalLineLaterSites       = "later_sites"
 	ApprovalLineImportRepository = "import_repository"
+	// A request that an agent sends to a site: what goes before its content, and how much that is.
+	ApprovalLineWebHeaders = "web_headers"
+	ApprovalLineBodySize   = "body_size"
 )
 
 // The kinds of a line's value, beside a note's (approval_note.go).
@@ -495,6 +498,7 @@ var approvalLineKinds = []SidecarActionKind{
 	SidecarActionCalendarWrite,
 	SidecarActionAgentConfigWrite, SidecarActionAgentConfigDelete, SidecarActionRestore,
 	SidecarActionGitRepositoryUse, SidecarActionGitPush, SidecarActionAssistantUse, SidecarActionGivenFolderChange,
+	SidecarActionWebSend,
 	SidecarActionProgramShare, SidecarActionProgramSchedule, SidecarActionThreadsFinish,
 	SidecarActionPublish, SidecarActionListen, SidecarActionForward, SidecarActionExpose, SidecarActionEgressChange,
 	SidecarActionAccessRequest, SidecarActionSupportSend,
@@ -699,6 +703,7 @@ var approvalLineForms = map[string]approvalLineForm{
 	"git_repository_use:DeviceActionFields.target":  {id: ApprovalLineRepository},
 	"git_push:DeviceActionFields.target":            {id: ApprovalLineRepository},
 	"given_folder_change:DeviceActionFields.target": {id: ApprovalLineFolder},
+	"web_send:DeviceActionFields.target":            {id: ApprovalFieldUrl},
 	"assistant_use:DeviceActionFields.target":       {id: ApprovalLineAssistant},
 
 	// what others may reach: kinds 1 to 5 and 15

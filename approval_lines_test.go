@@ -343,7 +343,7 @@ func TestApprovalLinesSayWhatTheTextDoes(t *testing.T) {
 		}
 		// a device's own action says in English what its body holds, which has its lines (TestApprovalLinesOfDeviceActions)
 		device := render.Whole() && slices.Contains([]SidecarActionKind{SidecarActionTaintedSend, SidecarActionDeliveryReview,
-			SidecarActionGitRepositoryUse, SidecarActionGitPush, SidecarActionGivenFolderChange, SidecarActionAssistantUse, SidecarActionProgramShare, SidecarActionProgramSchedule, SidecarActionThreadsFinish}, render.Kind)
+			SidecarActionGitRepositoryUse, SidecarActionGitPush, SidecarActionGivenFolderChange, SidecarActionAssistantUse, SidecarActionWebSend, SidecarActionProgramShare, SidecarActionProgramSchedule, SidecarActionThreadsFinish}, render.Kind)
 		for _, field := range render.Fields {
 			if field.Name == "uses" || field.Name == "url.host" || strings.HasPrefix(field.Name, "calendar_") || device && slices.Contains([]string{"device_action.title", "device_action.target"}, field.Name) ||
 				device && strings.HasPrefix(field.Name, "device_action.lines[") {
@@ -884,6 +884,8 @@ func TestApprovalMeanings(t *testing.T) {
 		{action: kind(SidecarActionGitPush, nil), want: []string{ApprovalNoteDoesPush}},
 		{action: testGivenFolderAction(t, false).Action, want: []string{ApprovalNoteDoesGivenFolderReplace}},
 		{action: testGivenFolderAction(t, true).Action, want: []string{ApprovalNoteDoesGivenFolderDelete}},
+		{action: testWebSendAction(t, false).Action, want: []string{ApprovalNoteDoesWebSend, ApprovalNoteDoesWebSendCut, ApprovalNoteDoesWebSendAgain}},
+		{action: testWebSendAction(t, true).Action, want: []string{ApprovalNoteDoesWebRead}},
 		{action: testAssistantUseAction(t, false).Action, want: []string{ApprovalNoteDoesAssistantRead, ApprovalNoteDoesAssistantCode}},
 		{action: testAssistantUseAction(t, true).Action, want: []string{ApprovalNoteDoesAssistantRead, ApprovalNoteDoesAssistantChange, ApprovalNoteDoesAssistantCode}},
 		{action: kind(SidecarActionPublish, nil), want: []string{}},
