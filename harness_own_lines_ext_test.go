@@ -26,17 +26,24 @@ func TestEachLineOfOursIsOurs(t *testing.T) {
 	add := func(tool string, args any) func(says ...string) {
 		return func(says ...string) { steps = append(steps, &step{tool: tool, args: args, says: says}) }
 	}
+	// a number inside a longer one, for a search and for a replacement, and a line that would become another
+	add(script(`grep 'Pier 6' /evs/house/list.csv`))("1 of the 2 lines has the number only as part of a longer one. Without them: grep -w 'Pier 6' /evs/house/list.csv")
+	add("write", map[string]string{"path": "piers.md", "content": "Pier 63\nPier 6\n"})()
+	add("grep", map[string]string{"pattern": "Pier 6", "path": "piers.md"})("1 of the 2 lines has the number only as part of a longer one. Without them: ")
+	add(script(`sed -i '2s/Quay 1/Pier 6/' /evs/house/log.csv`))("Nothing was changed: 1 place was left as it was, since the number in \"Quay 1\" is part of a longer one there:", "  /evs/house/log.csv:2  \"rope,Quay 12\"", "  if it was meant too, give the whole number")
+	add(script(`sed -i 's/^- lamp$/wax the oars/' /evs/house/log.md`))("/evs/house/log.md wasn't changed: line 2, \"- lamp\", was there before you began, and would be lost: ",
+		`To add the new line and keep the old one: sed -i '2a\wax the oars' /evs/house/log.md`, `To replace the old one all the same: sed -i '2c\wax the oars' /evs/house/log.md`)
 	// a replacement
-	add(script(`sed -i 's/Pier 6/Dock 9/' /evs/house/list.csv`))("1 of the 2 places held another number, \"Pier 63\" and not \"Pier 6\", and says \"Dock 93\" now: /evs/house/list.csv:2", "  to put that line back: ur evs undo /evs/house/list.csv --version 4 --line 2",
+	add(script(`sed -i 's/Pier [6]/Dock 9/' /evs/house/list.csv`))("1 of the 2 places held another number, \"Pier 63\" and not \"Pier 6\", and says \"Dock 93\" now: /evs/house/list.csv:2", "  to put that line back: ur evs undo /evs/house/list.csv --version 4 --line 2",
 		"\"Pier 6\" still stands in 1 file that this command didn't change:", "  /evs/house/keys.md:1  \"spare: Pier 6, locker 2\"", "changed /evs/house/list.csv: 2 lines changed", "version 3 of it is kept: ur evs read ")
-	add(script(`sed -i '2s/Quay 1/Pier 6/' /evs/house/log.csv`))("The place held another number, \"Quay 12\" and not \"Quay 1\", and says \"Pier 62\" now: ", "  to put that line back: ur evs undo /evs/house/log.csv --version 4 --line 2")
+	add(script(`sed -i '2s/Quay [1]/Pier 6/' /evs/house/log.csv`))("The place held another number, \"Quay 12\" and not \"Quay 1\", and says \"Pier 62\" now: ", "  to put that line back: ur evs undo /evs/house/log.csv --version 4 --line 2")
 	add(script(`sed -i 's/Pier 6/Dock 9/' /evs/house/keys.md`))("\"Pier 6\" stands in none of the ")
 	// what a search didn't look at, and what a file held before
 	add(script(`grep -rn "brass anchor" /evs/house/bills`))("Nothing holds \"brass anchor\", nor a word like it, in the 2 files searched: ", "Not searched: ")
 	add(script(`grep -n "drain the tank" /evs/house/plan.md`))("Version 1 of /evs/house/plan.md had \"- drain the tank\"")
 	// older versions, undone and brought back by half
 	add(script(`ur evs read /evs/house/plan.md --version 1`))("version 1 of /evs/house/plan.md, not the file as it is now, which is version 3. Version 2 took out 3 lines, from \"## Winter\" on. To put that back, and keep all that came since: ur evs undo ")
-	add(script(`sed -i 's/^- lamp$/cover the boat/' /evs/house/plan.md`))("line 2 is from version 1. There it was line 7, below \"- drain the tank\", which isn't back", "to undo this and put back what version 2 took out: ur evs undo ")
+	add(script(`sed -i '2s/^- lamp$/cover the boat/' /evs/house/plan.md`))("line 2 is from version 1. There it was line 7, below \"- drain the tank\", which isn't back", "to undo this and put back what version 2 took out: ur evs undo ")
 	add(script(`ur evs undo /evs/house/log.md --version 2`))("changed /evs/house/log.md: ")
 	// tables
 	add(script(`tail -n +2 /evs/house/1/a.csv > /evs/house/rows.csv`))("new /evs/house/rows.csv, 2 lines", "  it has no header: line 1 is a row already, ")

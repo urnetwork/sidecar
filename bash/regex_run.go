@@ -107,7 +107,7 @@ func (self *regexNode) beginsWith(starts *[256]bool) bool {
 	case regexOpSequence:
 		for _, one := range self.nodes {
 			switch one.operation {
-			case regexOpWordStart, regexOpBoundary, regexOpTextStart, regexOpLineStart, regexOpNoBoundary, regexOpWordEnd:
+			case regexOpWordStart, regexOpBoundary, regexOpTextStart, regexOpLineStart, regexOpNoBoundary, regexOpWordEnd, regexOpWordStartHalf, regexOpWordEndHalf:
 				// takes no character
 				continue
 			}
@@ -333,8 +333,40 @@ func (self *regexSearch) isWordAfter(at int) bool {
 	return self.regex.word.contains(c)
 }
 
-func (self *regexSearch) isEdge(operation regexOperation, at int) bool {
-	switch operation {
+// Whether at is within a character, or beside a byte that is none: what Rust takes for no edge of a word at all.
+func (self *regexSearch) isBroken(at int, isBefore bool) bool {
+	if !self.regex.unicode || !self.regex.rust {
+		return false
+	}
+	c, size := utf8.DecodeRune(self.text[at:])
+	if isBefore {
+		c, size = utf8.DecodeLastRune(self.text[:at])
+	}
+	return c == utf8.RuneError && size == 1
+}
+
+func (self *regexSearch) isEdge(node *regexNode, at int) bool {
+	if node.bytes {
+		isWord := func(at int) bool {
+			return 0 <= at && at < len(self.text) && (self.text[at] == '_' || '0' <= self.text[at] && self.text[at] <= '9' || 'a' <= self.text[at]|0x20 && self.text[at]|0x20 <= 'z')
+		}
+		before, after := isWord(at-1), isWord(at)
+		switch node.operation {
+		case regexOpBoundary:
+			return before != after
+		case regexOpNoBoundary:
+			return before == after
+		case regexOpWordStart:
+			return !before && after
+		case regexOpWordEnd:
+			return before && !after
+		case regexOpWordStartHalf:
+			return !before
+		case regexOpWordEndHalf:
+			return !after
+		}
+	}
+	switch node.operation {
 	case regexOpTextStart:
 		return at == 0
 	case regexOpTextEnd:
@@ -348,11 +380,15 @@ func (self *regexSearch) isEdge(operation regexOperation, at int) bool {
 	case regexOpBoundary:
 		return self.isWordBefore(at) != self.isWordAfter(at)
 	case regexOpNoBoundary:
-		return self.isWordBefore(at) == self.isWordAfter(at)
+		return self.isWordBefore(at) == self.isWordAfter(at) && !self.isBroken(at, true) && !self.isBroken(at, false)
 	case regexOpWordStart:
 		return !self.isWordBefore(at) && self.isWordAfter(at)
 	case regexOpWordEnd:
 		return self.isWordBefore(at) && !self.isWordAfter(at)
+	case regexOpWordStartHalf:
+		return !self.isWordBefore(at) && !self.isBroken(at, true)
+	case regexOpWordEndHalf:
+		return !self.isWordAfter(at) && !self.isBroken(at, false)
 	case regexOpContinue:
 		return at == self.from
 	}
@@ -428,7 +464,7 @@ func (self *regexSearch) run(step int, at int, places []int, longest bool, end i
 				}
 				at += size
 			case regexStepEdge:
-				if !self.isEdge(one.node.operation, at) {
+				if !self.isEdge(one.node, at) {
 					break along
 				}
 			case regexStepFork:
@@ -533,10 +569,18 @@ func (self *regexSearch) find(from int, longest bool) []int {
 		if at == len(self.text) {
 			break
 		}
-		_, size := self.character(at)
-		at += size
+		at += self.step(at)
 	}
 	return nil
+}
+
+// How far the next place is where a match may begin. Rust's may begin within a character, where only an empty one does.
+func (self *regexSearch) step(at int) int {
+	if self.regex.rust {
+		return 1
+	}
+	_, size := self.character(at)
+	return size
 }
 
 // A pattern that is ready to match: by Go's engine wherever that finds the same.
@@ -553,7 +597,9 @@ type regex struct {
 	program *regexProgram
 	// The text is UTF-8, and not bytes.
 	unicode bool
-	word    *regexSet
+	// Rust's, as ripgrep has it, and whether it takes a text of nothing.
+	rust, mayBeEmpty bool
+	word             *regexSet
 	// POSIX's longest match, and not the first way that matches.
 	longest bool
 	// It asks for the edge of a word, which Go's engine knows in ASCII alone.
@@ -565,12 +611,21 @@ type regex struct {
 	// Others, of which one that matches will do.
 	either []*regex
 
+	// The same pattern for whole numbers alone, nil where it is taken as it is written, and on which sides that one asks.
+	whole                     *regex
+	numberBefore, numberAfter bool
+
 	ctx context.Context
 	// How many steps a search may take where there is no ctx to end it, and how many pages note them.
 	tryCount, pageCount int
 }
 
-// The engine for a text, and whether that is Go's.
+// Whether Go's engine finds all matches of a text. It goes on from an empty one by a character, and Rust's by a byte.
+func (self *regex) isFastForAll(text []byte) bool {
+	return self.isFast(text) && (!self.mayBeEmpty || !slices.ContainsFunc(text, func(c byte) bool { return 0x80 <= c }))
+}
+
+// Whether Go's engine finds what is first in a text.
 func (self *regex) isFast(text []byte) bool {
 	if self.fast == nil {
 		return false
@@ -611,8 +666,7 @@ func (self *regex) each(text []byte, visit func(places []int) bool) {
 		if from = places[1]; from == len(text) {
 			return
 		}
-		_, size := search.character(from)
-		from += size
+		from += search.step(from)
 	}
 }
 
@@ -658,7 +712,7 @@ func (self *regex) last(text []byte) (from int, to int) {
 
 // The places of up to count matches, all for less than 0.
 func (self *regex) FindAllSubmatchIndex(text []byte, count int) [][]int {
-	if self.isFast(text) {
+	if self.isFastForAll(text) {
 		return self.fast.FindAllSubmatchIndex(text, count)
 	}
 	all := [][]int{}
@@ -672,7 +726,7 @@ func (self *regex) FindAllSubmatchIndex(text []byte, count int) [][]int {
 }
 
 func (self *regex) FindAllIndex(text []byte, count int) [][]int {
-	if self.isFast(text) {
+	if self.isFastForAll(text) {
 		return self.fast.FindAllIndex(text, count)
 	}
 	all := self.FindAllSubmatchIndex(text, count)

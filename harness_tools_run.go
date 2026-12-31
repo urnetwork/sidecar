@@ -196,7 +196,7 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 	resolvedCall := *toolCall
 	resolvedCall.Name, resolvedCall.Arguments, resolvedCall.reading = spec.Name, args, nil
 	call := self.newLoopCall(run, &resolvedCall)
-	call.edited = placed.edited()
+	call.edited, call.leftNumbers = placed.edited(), placed.leftNumbers()
 	if call.ToolName() == HarnessToolSkillRead {
 		call.taught, _ = ctx.Value(harnessTeacherPackKey{}).(HarnessTeacherPack)
 	}

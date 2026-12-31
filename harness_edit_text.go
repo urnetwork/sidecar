@@ -11,6 +11,7 @@
 //	adding       an edit with after, before or atEnd replaces nothing (harness_edit_add.go)
 //	taking out   an empty new text takes whole lines out with their line ends
 //	white space  text that differs in white space alone is shown and never taken: in many files white space means something
+//	numbers      a number at an end of it is a whole one, and stands elsewhere where a longer one has it (harness_whole_numbers.go)
 //	outside      lines of a file that others wrote are left out of a refusal, which has no untrusted marks around it
 
 package sidecar
@@ -155,27 +156,32 @@ func harnessApplyEdits(content string, edits []*harnessEditReplacement, name str
 			refuse(&harnessEditReason{text: label(i, "oldText") + " is empty. It is the text of " + shown + " that newText takes the place of. To add newText and replace nothing, give after, before or atEnd"})
 			continue
 		}
-		count := strings.Count(content, oldText)
-		if written := strings.ReplaceAll(oldText, `\n`, "\n"); count == 0 && written != oldText && !strings.Contains(content, `\n`) && strings.Count(content, written) == 1 {
-			oldText, newText, count = written, strings.ReplaceAll(newText, `\n`, "\n"), 1
-			if !slices.Contains(readSo, harnessEditLineEndNote) {
-				readSo = append(readSo, harnessEditLineEndNote)
+		places, part := harnessNumberPlaces(content, oldText)
+		for _, other := range []struct {
+			oldText, newText, note string
+			isAsked                bool
+		}{
+			{oldText: strings.ReplaceAll(oldText, `\n`, "\n"), newText: strings.ReplaceAll(newText, `\n`, "\n"), note: harnessEditLineEndNote, isAsked: !strings.Contains(content, `\n`)},
+			{oldText: harnessWithoutQuotes(oldText), newText: harnessWithoutQuotes(newText), note: harnessEditQuoteNote, isAsked: true},
+		} {
+			if len(places) != 0 || len(part) != 0 || !other.isAsked || other.oldText == oldText || strings.Count(content, other.oldText) != 1 {
+				continue
 			}
-		}
-		if plain := harnessWithoutQuotes(oldText); count == 0 && plain != oldText && strings.Count(content, plain) == 1 {
-			oldText, newText, count = plain, harnessWithoutQuotes(newText), 1
-			if !slices.Contains(readSo, harnessEditQuoteNote) {
-				readSo = append(readSo, harnessEditQuoteNote)
+			oldText, newText = other.oldText, other.newText
+			if places, part = harnessNumberPlaces(content, oldText); !slices.Contains(readSo, other.note) {
+				readSo = append(readSo, other.note)
 			}
 		}
 		switch {
-		case count == 0:
+		case len(places) == 0 && 0 < len(part):
+			refuse(harnessEditInNumbers(content, oldText, part, shown, label(i, "oldText")))
+		case len(places) == 0:
 			refuse(harnessEditNear(content, oldText, shown, label(i, "oldText")))
-		case 1 < count:
+		case 1 < len(places):
 			refuse(&harnessEditReason{text: fmt.Sprintf("%s stands %d times in %s, %s. Give more of the text around the one that you mean",
-				label(i, "oldText"), count, shown, harnessEditPlaces(content, oldText))})
+				label(i, "oldText"), len(places), shown, harnessEditPlaces(content, places))})
 		default:
-			matches = append(matches, &harnessEditMatch{editIndex: i, at: strings.Index(content, oldText), length: len(oldText), newText: newText})
+			matches = append(matches, &harnessEditMatch{editIndex: i, at: places[0], length: len(oldText), newText: newText})
 		}
 	}
 	// what is added at the start of a text that is replaced comes before it
@@ -225,21 +231,25 @@ func harnessEditLineEnds(text string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
 }
 
-// The lines that text begins in, for one that stands in content more than once.
-func harnessEditPlaces(content string, text string) string {
+// Why a text that is only ever part of a longer number isn't replaced, with the first line that has it.
+func harnessEditInNumbers(content string, oldText string, part []int, name string, label string) *harnessEditReason {
+	line := strings.Count(content[:part[0]], "\n") + 1
+	return &harnessEditReason{text: "the number in " + label + " is part of a longer one wherever it stands in " + name + ", " + harnessEditPlaces(content, part) +
+		". To change that one, give the whole number", lines: harnessEditShown(strings.Split(content, "\n")[line-1 : line+strings.Count(oldText, "\n")]), from: line}
+}
+
+// The lines that places of content are in.
+func harnessEditPlaces(content string, places []int) string {
 	const mostCount = 6
-	lines, line := []int{}, 1
-	for at := 0; ; {
-		next := strings.Index(content[at:], text)
-		if next < 0 {
-			break
-		}
-		line += strings.Count(content[at:at+next], "\n")
+	lines, line, last := []int{}, 1, 0
+	for _, at := range places {
+		line, last = line+strings.Count(content[last:at], "\n"), at
 		if len(lines) == 0 || lines[len(lines)-1] != line {
 			lines = append(lines, line)
 		}
-		line += strings.Count(text, "\n")
-		at += next + len(text)
+	}
+	if len(places) == 1 {
+		return fmt.Sprintf("in line %d", line)
 	}
 	if len(lines) == 1 {
 		return fmt.Sprintf("all in line %d", lines[0])

@@ -49,6 +49,7 @@ type sedCommand struct {
 	replacement []sedPart
 	// How the pattern, the replacement and y's texts were written.
 	source, sourceTo string
+	delimiter        string
 	occurrence       int
 	global           bool
 	print            bool
@@ -321,6 +322,11 @@ func (self *sedParser) compile(text string, folds bool, lines bool) (*regex, err
 		return nil, err
 	case err != nil:
 		return nil, self.fail("%s", err)
+	}
+	if self.call.hasWholeNumbers() && !self.file {
+		if pattern.whole, err = args.wholeNumbers(unescaped, pattern); err != nil {
+			return nil, self.fail("%s", err)
+		}
 	}
 	return pattern, nil
 }
@@ -733,7 +739,7 @@ flags:
 			return self.fail("unknown option to `s'")
 		}
 	}
-	command.source, command.sourceTo, command.folds, command.lines = pattern, replacement, folds, lines
+	command.source, command.sourceTo, command.folds, command.lines, command.delimiter = pattern, replacement, folds, lines, string([]byte{byte(delimiter)})
 	var err error
 	if command.pattern, err = self.compile(pattern, folds, lines); err != nil {
 		return err
@@ -954,7 +960,7 @@ func sed(ctx context.Context, call *Call) int {
 	if len(files) == 0 {
 		files = []string{"-"}
 	}
-	run := &sedRun{call: call, commands: parser.commands, quiet: parser.quiet, posix: parser.posix, width: width, end: '\n', inputs: files, separate: parsed.has("s", "i"),
+	run := &sedRun{call: call, commands: parser.commands, quiet: parser.quiet, posix: parser.posix, extended: parser.extended, width: width, end: '\n', inputs: files, separate: parsed.has("s", "i"),
 		inPlace: parsed.has("i"), suffix: suffix, nameOutputs: map[string]*sedOutput{}}
 	if parsed.has("z") {
 		run.end = 0
@@ -1099,6 +1105,7 @@ type sedRun struct {
 	commands []*sedCommand
 	quiet    bool
 	posix    bool
+	extended bool
 	// How long l's lines are.
 	width int
 	// It writes each of its steps.
@@ -1744,7 +1751,8 @@ func (self *sedRun) substitute(ctx context.Context, command *sedCommand) bool {
 	if !command.global {
 		most = max(1, command.occurrence)
 	}
-	places := pattern.FindAllSubmatchIndex(self.pattern.text, most)
+	places, left := self.numberPlaces(pattern, most)
+	self.tellLeft(command, pattern, left)
 	if len(places) < max(1, command.occurrence) {
 		return false
 	}

@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -276,6 +277,23 @@ func TestNoNameSpeaksInALineOfOurs(t *testing.T) {
 				t.Errorf("it says no way back: %s", text)
 			}
 			return text
+		}},
+		{name: "a number that a replacement left", said: func(t *testing.T, name string) string {
+			left := []*HarnessLeftNumber{{Name: "/evs/shed/" + name, Number: 2, Line: "Pier 63", Text: "Pier 6", Instead: "Dock 93", Command: "sed -i 's/Pier [6]/Dock 9/'"}}
+			return strings.Join(harnessLeftNumbersOf(left, testUnchecked, settings), "\n")
+		}},
+		{name: "a line that a script would lose", said: func(t *testing.T, name string) string {
+			look, texts := &ScriptOddLook{
+				Name: func(context.Context, Id, *ScriptChange) string { return "/evs/shed/" + name },
+				Read: func(context.Context, Id, *ScriptChange) (string, bool) {
+					return "- Tar the hull\n- Mend the net\n", true
+				},
+			}, []string{}
+			for _, now := range []string{"- Mend the net\n- Mend the net\n", "- Buy rope\n- Mend the net\n"} {
+				_, text := look.Of(t.Context(), &ScriptSaveParams{Changes: []*ScriptChange{{Path: "a.md", Content: []byte(now), BaseVersion: 3}}})
+				texts = append(texts, text)
+			}
+			return strings.Join(texts, "\n")
 		}},
 		{name: "a repository that a script didn't find", said: func(t *testing.T, name string) string {
 			world := newTestNoteWorld(t)

@@ -529,7 +529,7 @@ Tuning in the app (DESIGN-COMPUTE.md §55) adds TUNE-1 to TUNE-18. All are the r
 A person's own provider keys (DESIGN-COMPUTE.md §56) add OWN-1 to OWN-18. All are the repository's own Go tests too.
 
 The library of skills (DESIGN-COMPUTE.md §60) adds SKL-1 to SKL-22, SKL-24 and SKL-25, and `ur bash` (§61) and the help of
-every command (§7.11) SHL-1 to SHL-22 and SHL-24. All are the
+every command (§7.11) SHL-1 to SHL-24. All are the
 repository's own Go tests too.
 
 `ur tun`'s root helper (DESIGN.md §17.11.1) adds TUN-1 to TUN-13. TUN-1 to TUN-10 are the repository's own Go tests, which need no
@@ -1644,6 +1644,7 @@ parentheses.
 | [SHL-20](#shl-20) | A calculator that never guesses | P1 | third pass, on M13a | package tests |
 | [SHL-21](#shl-21) | An agent asks for a repository | P0 | third pass, on M13a | package tests |
 | [SHL-22](#shl-22) | A fault of ours ends one script | P0 | third pass, on M13a | package tests |
+| [SHL-23](#shl-23) | An agent's change is looked at first | P1 | third pass, on M13a | package tests |
 | [SHL-24](#shl-24) | A command that writes the file it reads | P0 | third pass, on M13a | package tests |
 | [TUN-1](#tun-1) | Two requests, and nothing else | P0 | this release, on M6 | package tests |
 | [TUN-2](#tun-2) | Its own bounds | P0 | this release, on M6 | package tests |
@@ -2054,6 +2055,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-265 | Times are in the network's time zone, never in UTC | [SKL-24](#skl-24) |
 | CO-273 | Git finds a repository by its folder's own `.git/config` | [SHL-14](#shl-14) |
 | CO-276 | An agent asks for a new repository, and the person makes it | [SHL-21](#shl-21) |
+| CO-278 | A change is looked at before it is made, for agents alone | [SHL-23](#shl-23) |
 | CO-280 | Every change of an agent is said, and that there was none | [SKL-22](#skl-22) |
 | CO-292 | An agent adds a line and a heading stays, it writes the file that its command reads, and changes a Git repository whatever looked at it before | [SKL-25](#skl-25), [SHL-14](#shl-14), [SHL-24](#shl-24) |
 
@@ -3000,7 +3002,7 @@ itself (10.1).
 | Whether models open our skills | [SKO-1](#sko-1), [SKO-4](#sko-4), [SKO-5](#sko-5) |
 | Openings in every measurement, and drafts from failed runs | [SKO-2](#sko-2), [SKO-3](#sko-3), [SKO-6](#sko-6), [SKO-7](#sko-7), [SKO-8](#sko-8), [SKO-9](#sko-9) |
 | The library of skills, and practice for one's own | [SKL-1](#skl-1), [SKL-2](#skl-2), [SKL-3](#skl-3), [SKL-4](#skl-4), [SKL-5](#skl-5), [SKL-6](#skl-6), [SKL-7](#skl-7), [SKL-8](#skl-8), [SKL-9](#skl-9), [SKL-10](#skl-10), [SKL-11](#skl-11), [SKL-12](#skl-12), [SKL-13](#skl-13), [SKL-14](#skl-14), [SKL-15](#skl-15), [SKL-16](#skl-16), [SKL-17](#skl-17), [SKL-18](#skl-18), [SKL-19](#skl-19), [SKL-20](#skl-20) |
-| `ur bash`, our agents' shell, and the help of `ur` | [SHL-1](#shl-1), [SHL-2](#shl-2), [SHL-3](#shl-3), [SHL-4](#shl-4), [SHL-5](#shl-5), [SHL-6](#shl-6), [SHL-7](#shl-7), [SHL-8](#shl-8), [SHL-9](#shl-9), [SHL-10](#shl-10), [SHL-11](#shl-11), [SHL-12](#shl-12), [SHL-13](#shl-13), [SHL-14](#shl-14), [SHL-15](#shl-15), [SHL-16](#shl-16), [SHL-17](#shl-17), [SHL-18](#shl-18), [SHL-19](#shl-19), [SHL-20](#shl-20), [SHL-21](#shl-21), [SHL-22](#shl-22), [SHL-24](#shl-24) |
+| `ur bash`, our agents' shell, and the help of `ur` | [SHL-1](#shl-1), [SHL-2](#shl-2), [SHL-3](#shl-3), [SHL-4](#shl-4), [SHL-5](#shl-5), [SHL-6](#shl-6), [SHL-7](#shl-7), [SHL-8](#shl-8), [SHL-9](#shl-9), [SHL-10](#shl-10), [SHL-11](#shl-11), [SHL-12](#shl-12), [SHL-13](#shl-13), [SHL-14](#shl-14), [SHL-15](#shl-15), [SHL-16](#shl-16), [SHL-17](#shl-17), [SHL-18](#shl-18), [SHL-19](#shl-19), [SHL-20](#shl-20), [SHL-21](#shl-21), [SHL-22](#shl-22), [SHL-23](#shl-23), [SHL-24](#shl-24) |
 | `ur tun`'s root helper | [TUN-1](#tun-1), [TUN-2](#tun-2), [TUN-3](#tun-3), [TUN-4](#tun-4), [TUN-5](#tun-5), [TUN-6](#tun-6), [TUN-7](#tun-7), [TUN-8](#tun-8), [TUN-9](#tun-9), [TUN-10](#tun-10), [TUN-11](#tun-11), [TUN-12](#tun-12), [TUN-13](#tun-13) |
 | `ur jj`, and one history on a disk | [JJ-13](#jj-13), [JJ-14](#jj-14) |
 | Tuning in the app | [TUNE-1](#tune-1), [TUNE-4](#tune-4), [TUNE-6](#tune-6), [TUNE-10](#tune-10), [TUNE-12](#tune-12), [TUNE-15](#tune-15) |
@@ -3092,7 +3094,7 @@ version 0's.
 - TUN-1 to TUN-13 gate this release, and with them our own review of `ur tun`'s root helper on macOS, Linux and Windows ([owner decision 1720](DESIGN.md#od-1720)). No build with the helper goes to anybody before its system's review is done. On macOS TUN-1 to TUN-10 are written and pass (2026-12-29), and the first part of TUN-11 passed on a real Mac. Linux and Windows aren't built.
 - WASM-1 to WASM-18 gate this release ([owner decision 1192](DESIGN.md#od-1192)). WASM-1 is the acceptance test of Go apps.
 - PMT-1 to PMT-5 gate this release too ([owner decision 1303](DESIGN.md#od-1303)).
-- SKL-1 to SKL-22, SKL-24, SKL-25, SHL-1 to SHL-22 and SHL-24 gate the library of skills, `ur bash` and the help of `ur`, which are in this release
+- SKL-1 to SKL-22, SKL-24, SKL-25 and SHL-1 to SHL-24 gate the library of skills, `ur bash` and the help of `ur`, which are in this release
   (CO-220, CO-228, CO-257).
 - The first launch shows the finished features of all three passes ([owner decision 1588](DESIGN.md#od-1588)). So it waits
   for their tests too, by the points here that gate a pass, a part or the first build that shows a feature. Only the
@@ -23569,6 +23571,16 @@ An agent's shell and an agent of ours are told the same, within three limits, ea
 **It holds when** — A command of ours that panics ends its own script with status 70 and one line, alone, in a pipe, in a background job, in `$( )` and in a function too. The script after it runs in the same process: in the daemon, in our Harness and at the terminal. The log has the place of the fault and no word of the script
 
 *In* bash/crash_test.go: `TestAPanicEndsItsScriptAlone`. *In* bash/fuzz_test.go: `FuzzScript`, `FuzzSplicedScript`. *In* scriptevs/shell_test.go: `TestShellOutlivesAPanic`. *In* harness_shell_test.go: `TestShellCrashIsLogged`. *In* daemon_script_test.go: `TestScriptFaultEndsItsCallAlone`. *In* cli/cmd_bash_here_test.go: `TestUrBashOutlivesAPanic`.
+
+<a id="shl-23"></a>
+
+##### SHL-23. An agent's change is looked at first
+
+*P1 · third pass, on M13a · package tests · from CO-278; §31.5, §61.4*
+
+**It holds when** — "Pier 6" replaced by an agent, with `sed` or `edit`, leaves "Pier 63" and "Pier 6.5" as they are, and the answer says so right behind the count of what changed, with the line and the call that takes it too. Where nothing else fits, it says that nothing was changed. A pattern that says what may stand there, a script from a file and a person's session have the real `sed`. A search shows every line, and says how many have the number only as part of a longer one. A line that would become the one beside it, and an item that would become another without a word of it, aren't written, whatever tool does it. Each call that the answer offers does what its words say, and is taken. The same call once more isn't. At a terminal the answer names the sign that told the session for an agent's
+
+*In* bash/whole_numbers_test.go: `TestWholeNumbersInAnAgentsReplacements`, `TestSearchTellsOfNumbersInLongerOnes`. *In* scriptevs/shell_test.go: `TestShellTellsOfTheNumbersItLeft`. *In* harness_whole_numbers_test.go: `TestEditTakesWholeNumbers`, `TestShellTellsOfTheNumbersItLeft`, `TestEditOfTheNetworkTellsOfTheNumbersItLeft`, `TestSearchToolsTellOfNumbersInLongerOnes`. *In* harness_odd_change_test.go: `TestAnOddLineIsFoundInAChange`, `TestAnEditThatMakesAnotherLineIsNotMade`, `TestASaveThatMakesAnotherLineIsNotMade`. *In* cli/cmd_bash_here_test.go: `TestUrBashReplacesWholeNumbersForAnAgent`, `TestUrBashLooksAtAnAgentsChangeFirst`.
 
 <a id="shl-24"></a>
 

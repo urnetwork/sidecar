@@ -26,6 +26,9 @@ const (
 	regexOpNoBoundary
 	regexOpWordStart
 	regexOpWordEnd
+	// No word's character before, or after. Rust's alone.
+	regexOpWordStartHalf
+	regexOpWordEndHalf
 	regexOpGroup
 	// The text that a group matched, again.
 	regexOpReference
@@ -54,6 +57,8 @@ type regexNode struct {
 	// Of a look: for what isn't there, and to the left.
 	negative, behind bool
 	fold             bool
+	// Of a word's edge: in bytes of ASCII, whatever the text is.
+	bytes bool
 	// Where a reference stands in the pattern.
 	place int
 }
@@ -399,8 +404,8 @@ func (self *regexNode) goText(word *regexSet) (string, bool) {
 		out := strings.Builder{}
 		for i, one := range self.nodes {
 			// a word's start is a boundary where a word's character comes next, and its end where one was
-			if one.operation == regexOpWordStart && i+1 < len(self.nodes) && self.nodes[i+1].isWordAt(false, word) ||
-				one.operation == regexOpWordEnd && 0 < i && self.nodes[i-1].isWordAt(true, word) {
+			isStart, isEnd := one.operation == regexOpWordStart || one.operation == regexOpWordStartHalf, one.operation == regexOpWordEnd || one.operation == regexOpWordEndHalf
+			if isStart && i+1 < len(self.nodes) && self.nodes[i+1].isWordAt(false, word) || isEnd && 0 < i && self.nodes[i-1].isWordAt(true, word) {
 				out.WriteString(`\b`)
 				continue
 			}
