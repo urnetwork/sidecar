@@ -683,16 +683,25 @@ func (self *Tuner) playOne(ctx context.Context, kept *ledger, subject *Subject, 
 		if err != nil {
 			return haltOf(ctx, err)
 		}
+		// why a call of this run wasn't admitted: the trial says only that one wasn't
+		refused := make(chan error, 1)
 		result, err := self.args.Models.RunHarnessTrial(ctx, &sidecar.HarnessTrialArgs{Model: subject.Names[key.Arm.Effort], Settings: settings,
 			Prompt: task.Prompt, Files: task.Before, Parent: self.folder, ByteCount: self.settings.FolderByteCount,
 			MaxTurnCount: self.settings.TurnMaxCount, Timeout: self.settings.TrialTimeout,
 			Admit: func(callCtx context.Context, worst uint64) (func(*sidecar.InferUsage), error) {
-				return kept.admit(callCtx.Done(), tried, worst, func(usage *sidecar.InferUsage) uint64 {
+				settle, err := kept.admit(callCtx.Done(), tried, worst, func(usage *sidecar.InferUsage) uint64 {
 					if usage.ChargeNanoUsd != 0 {
 						return usage.ChargeNanoUsd
 					}
 					return subject.priced(usage.InputTokens, usage.CachedTokens, usage.OutputTokens)
 				})
+				if err != nil {
+					select {
+					case refused <- err:
+					default:
+					}
+				}
+				return settle, err
 			}})
 		if err != nil {
 			return haltOf(ctx, err)
@@ -701,7 +710,12 @@ func (self *Tuner) playOne(ctx context.Context, kept *ledger, subject *Subject, 
 		case sidecar.HarnessTrialStopped:
 			return &halt{pause: PauseStopped}
 		case sidecar.HarnessTrialLimit:
-			return &halt{pause: PauseLimit}
+			select {
+			case err := <-refused:
+				return haltOf(ctx, err)
+			default:
+				return &halt{pause: PauseLimit}
+			}
 		case sidecar.HarnessTrialModel:
 			if halted := haltOfModel(result.Failure); halted != nil {
 				return halted

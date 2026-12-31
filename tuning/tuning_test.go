@@ -869,9 +869,23 @@ func TestTuningPauses(t *testing.T) {
 		}
 	}
 	broken := newTestWorld(t, testMediumIsBetter)
-	broken.store.state.writes = 40
+	broken.store.setWrites(40)
 	if view := broken.tune(100); view.State != StatePaused || view.Pause != PauseComputer {
 		t.Fatalf("a full disk: %+v", view)
+	}
+}
+
+// TUNE-8. A disk that is full says so whichever line of a run finds it: its begin, a call's reservation, or its verdict.
+func TestTuningNamesAFullDiskAtEachWrite(t *testing.T) {
+	const firstWrites, runWrites = 40, 8
+	for writes := firstWrites; writes < firstWrites+runWrites; writes++ {
+		world := newTestWorld(t, testMediumIsBetter)
+		// one run after the other, so that the count alone says which line it is
+		world.tuner.settings.ConcurrentCount = 1
+		world.store.setWrites(writes)
+		if view := world.tune(100); view.State != StatePaused || view.Pause != PauseComputer {
+			t.Errorf("full after %d writes: %s %s with %d of %d spent", writes, view.State, view.Pause, view.SpentNanoUsd, view.Limit.NanoUsd)
+		}
 	}
 }
 
