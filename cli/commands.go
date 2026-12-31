@@ -157,6 +157,9 @@ type urSettings struct {
 	RelayEvsReadExtension string
 	// How long `ur mcp` waits after a failed reconnect before it dials, and spawns, again: 1 s.
 	RelayReconnectInterval time.Duration
+	// How long `ur mcp` goes on once its harness closed stdin, where lines read before that still wait for a daemon: 2 s,
+	// enough for one that is nearly back, and nobody is left to read an answer.
+	RelayEndTimeout time.Duration
 	// How long ur daemon waits at its end for each Sidecar, and for the ingest, to close: 30 s, a generation's
 	// components joining and the ingest's last flush on a slow disk.
 	CloseTimeout time.Duration
@@ -266,6 +269,7 @@ func defaultUrSettings() *urSettings {
 		RelayRequestByteCount:      sidecar.DefaultSidecarSettings().LocalSettings.RequestByteCount,
 		RelayAnswerByteCount:       64 * 1024 * 1024,
 		RelayReconnectInterval:     1 * time.Second,
+		RelayEndTimeout:            2 * time.Second,
 		CloseTimeout:               30 * time.Second,
 		MailReceivingWait:          15 * time.Second,
 		MailReceivingInterval:      250 * time.Millisecond,

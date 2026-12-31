@@ -18,6 +18,10 @@
 //	             subscriptions/listen is in flight and fails retryably like any call
 //	EVS offer    a configured offer or a visible agreement with a running daemon requires a fresh reader connection
 //	             on loss. A replacement daemon cannot enable new terms through a hidden initialize replay.
+//	end          the relay ends when the harness closes stdin, the lines before that sent on. Where they can't go, no
+//	             daemon answering or one that takes nothing, it ends RelayEndTimeout later all the same, so that a
+//	             harness that left leaves no relay behind. Stdin is read ahead of the lines sent, from before the first
+//	             dial, to see that end: up to RelayRequestByteCount of waiting lines, past which it is read no further
 //
 // A harness line past RelayRequestByteCount is answered as an invalid request and goes no further; a daemon line past
 // RelayAnswerByteCount counts as the daemon lost. A daemon of another version ends the relay.
@@ -41,6 +45,8 @@ import (
 
 // The relay's own ids for the requests it replays, whose answers it keeps from the harness.
 const urRelayReplayIdPrefix = "ur-relay-replay-"
+
+var errUrRelayHarnessLeft = errors.New("the harness closed its end before a daemon took what it had sent")
 
 var errUrRelayEvsReadReconnect = errors.New("the daemon connection ended. Open a new MCP connection and negotiate EVS read reporting again")
 
@@ -105,6 +111,8 @@ type urRelay struct {
 	cli          *urCli
 	dial         func(context.Context) (*urRelayConnection, error)
 	evsReadOffer func(string, json.RawMessage) bool
+	// the harness's lines in order, then what ended its stdin (readUrRelayHarness)
+	lines <-chan *urRelayLine
 
 	// one line at a time to stdout
 	stdoutLock sync.Mutex
@@ -161,17 +169,29 @@ func runUrRelay(ctx context.Context, cli *urCli, name string, dial func(context.
 			return err
 		}
 	}
-	connection, err := dial(ctx)
+	relayCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	// why relayCtx ended: the harness left, or else as ctx did
+	ended := func() error {
+		if cause := context.Cause(relayCtx); cause == errUrRelayHarnessLeft {
+			return cause
+		}
+		return relayCtx.Err()
+	}
+	lines := readUrRelayHarness(relayCtx, cli, func() { cancel(errUrRelayHarnessLeft) })
+	connection, err := dial(relayCtx)
 	if err != nil {
+		if relayCtx.Err() != nil {
+			return ended()
+		}
 		return err
 	}
-	relayCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
 	relay := &urRelay{
 		ctx:               relayCtx,
 		cli:               cli,
 		dial:              dial,
 		evsReadOffer:      offer,
+		lines:             lines,
 		connected:         make(chan struct{}),
 		lostConnections:   map[*urRelayConnection]bool{},
 		keyRequests:       map[string]*urRelayRequest{},
@@ -181,8 +201,15 @@ func runUrRelay(ctx context.Context, cli *urCli, name string, dial func(context.
 	}
 	relay.publish(connection)
 	go relay.readDaemon(connection)
-	err = relay.readHarness()
-	cancel()
+	finished := make(chan error, 1)
+	go func() { finished <- relay.readHarness() }()
+	select {
+	case err = <-finished:
+	case <-relayCtx.Done():
+		// not waited for: it may be in a write to a daemon that reads nothing, which ends with the connection below
+		err = ended()
+	}
+	cancel(nil)
 	current := func() *urRelayConnection {
 		relay.stateLock.Lock()
 		defer relay.stateLock.Unlock()
@@ -206,22 +233,25 @@ func (self *urRelay) toHarness(line []byte) {
 	self.cli.stdout.Write(append(bytes.Clone(line), '\n'))
 }
 
-// Reads the harness's lines and sends each on, until stdin ends, the relay's context ends or the relay stops.
-func (self *urRelay) readHarness() error {
-	type harnessLine struct {
-		line    []byte
-		tooLong bool
-		err     error
-	}
-	lines := make(chan harnessLine)
+// One line of the harness's, or what ended its stdin.
+type urRelayLine struct {
+	line    []byte
+	tooLong bool
+	err     error
+}
+
+// Reads the harness's stdin until it ends or ctx does. Answers its lines, read ahead. left is called where some still
+// wait RelayEndTimeout after the end.
+func readUrRelayHarness(ctx context.Context, cli *urCli, left func()) <-chan *urRelayLine {
+	read, lines := make(chan *urRelayLine), make(chan *urRelayLine)
 	// stdin cannot be interrupted, so its reader is a goroutine of its own, which at worst ends with the process
 	go func() {
-		reader := bufio.NewReader(self.cli.stdin)
+		reader := bufio.NewReader(cli.stdin)
 		for {
-			line, tooLong, err := readUrRelayLine(reader, self.cli.settings.RelayRequestByteCount)
+			line, tooLong, err := readUrRelayLine(reader, cli.settings.RelayRequestByteCount)
 			select {
-			case lines <- harnessLine{line: line, tooLong: tooLong, err: err}:
-			case <-self.ctx.Done():
+			case read <- &urRelayLine{line: line, tooLong: tooLong, err: err}:
+			case <-ctx.Done():
 				return
 			}
 			if err != nil {
@@ -229,13 +259,51 @@ func (self *urRelay) readHarness() error {
 			}
 		}
 	}()
+	go func() {
+		waiting := []*urRelayLine{}
+		byteCount := int64(0)
+		var end <-chan time.Time
+		for {
+			from := read
+			if cli.settings.RelayRequestByteCount <= byteCount {
+				from = nil
+			}
+			var to chan<- *urRelayLine
+			var next *urRelayLine
+			if 0 < len(waiting) {
+				to, next = lines, waiting[0]
+			}
+			select {
+			case line := <-from:
+				waiting = append(waiting, line)
+				// its newline too, so that empty lines have a bound
+				byteCount += int64(len(line.line)) + 1
+				if line.err != nil {
+					end = time.After(cli.settings.RelayEndTimeout)
+				}
+			case to <- next:
+				waiting = waiting[1:]
+				byteCount -= int64(len(next.line)) + 1
+			case <-end:
+				left()
+				return
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return lines
+}
+
+// Sends the harness's lines on, until stdin ends, the relay's context ends or the relay stops.
+func (self *urRelay) readHarness() error {
 	for {
 		select {
 		case <-self.ctx.Done():
 			return self.ctx.Err()
 		case <-self.stopped:
 			return self.stoppedError()
-		case read := <-lines:
+		case read := <-self.lines:
 			if read.tooLong {
 				self.toHarness([]byte(`{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"the request is too large"}}`))
 				continue
