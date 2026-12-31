@@ -2,12 +2,12 @@
 
 // What a git command changed, as lines of ours behind git's own, which stand to the byte (CO-280):
 //
-//	add       staged 2 files, 3 lines: README.md (1 line), config.json (2 lines)
-//	commit    committed 2 files, 3 lines: README.md (1 line), config.json (2 lines). Not pushed yet
-//	push      pushed 1 commit to main: 2 files, 3 lines: README.md (1 line), config.json (2 lines)
-//	restore   changed /evs/lantern/README.md: 1 line changed
-//	            3 - "one lamp"
-//	              + "two lamps"
+//	add       staged 2 files, 3 lines: README.md (1 line), src/oars.go (2 lines)
+//	commit    committed 2 files, 3 lines: README.md (1 line), src/oars.go (2 lines). Not pushed yet
+//	push      pushed 1 commit to main: 2 files, 3 lines: README.md (1 line), src/oars.go (2 lines)
+//	restore   changed /evs/boat/README.md: 1 line changed
+//	            3 - "one oar"
+//	              + "two oars"
 //	reset     main is back at 1f2e3d4, 1 commit before 5a6b7c8
 //	branch    made the branch oak at 1f2e3d4
 //	any       Nothing was changed
@@ -164,7 +164,7 @@ func newGitCountedFile(name string, before []byte, after []byte, isKnown bool) *
 	return counted
 }
 
-// "2 files, 3 lines: README.md (1 line), config.json (2 lines)"
+// "2 files, 3 lines: README.md (1 line), src/oars.go (2 lines)"
 func gitCountedText(files []*gitCountedFile, settings *HarnessNoteSettings) string {
 	lineCount, isCounted, shown := 0, true, []string{}
 	for _, file := range files {

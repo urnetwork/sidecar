@@ -1,7 +1,7 @@
 //go:build !ios_extension && !sidecar_http
 
 // A whole command line where a tool takes its words one by one (CO-249, CO-252): in one text in place of the list, or in the
-// list's first word, as in ["-C /evs/club add ."]. It is taken apart by the shell's rules for quotation marks. A list whose
+// list's first word, as in ["-C /evs/boat add ."]. It is taken apart by the shell's rules for quotation marks. A list whose
 // words are single stays as it is, so a message with spaces is never one.
 
 package sidecar

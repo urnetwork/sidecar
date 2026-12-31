@@ -120,7 +120,7 @@ const (
 // names in a sentence, quoted: `"club", "family" and 3 more`.
 func harnessListedNames(names []string) string { return harnessNamesSaid(names, strconv.Quote) }
 
-// names in a sentence as they are: "/evs/club, /evs/family and 3 more".
+// names in a sentence as they are: "/evs/boat, /evs/shed and 3 more".
 func harnessPlainNames(names []string) string { return harnessNamesSaid(names, harnessShownName) }
 
 // The first of names, each as say writes it, and how many more there are.

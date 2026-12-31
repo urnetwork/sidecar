@@ -1353,7 +1353,7 @@ func (self *harnessShellNoter) draftLines(read *harnessShellRead) []string {
 	return append([]string{harnessShownName(name) + ", which this run wrote:"}, odd...)
 }
 
-// Whether the script's messages say a fact of a file by its name already: "/evs/notes/a.csv has 2 rows, 2025-03-14".
+// Whether the script's messages say a fact of a file by its name already: "/evs/boat/a.csv has 2 rows, 2024-08-09".
 func (self *harnessShellNoter) isPrinted(name string, fact string) bool {
 	for line := range strings.Lines(self.stderr) {
 		for part := range strings.SplitSeq(line, "; ") {

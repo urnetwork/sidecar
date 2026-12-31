@@ -3,7 +3,7 @@
 // Where a search that found nothing didn't look (DESIGN-COMPUTE §31.5), and how the person's mailbox stands, which is no file
 // and which a model that searches files never meets:
 //
-//	Not searched: /evs/boat (2 others: README.md, src/b.md), /evs/house (12 files), /evs/bank (locked), your person's mail
+//	Not searched: /evs/boat (2 others: README.md, src/b.md), /evs/shed (12 files), /evs/bank (locked), your person's mail
 //	(14 messages): ur mail list
 //
 // By the places alone, never by what was looked for. Each set of places is said once a run. Where the prompt had changed
