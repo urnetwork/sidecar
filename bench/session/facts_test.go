@@ -90,6 +90,52 @@ func TestWhatIsSaidOfAFact(t *testing.T) {
 	}
 }
 
+// A number that only shows how something was reckoned is no claim, and one that claims a time stays one.
+func TestAFactorIsNoClaim(t *testing.T) {
+	fact, err := newFact("# seconds & !2700 seconds")
+	if err != nil {
+		t.Fatal(err)
+	}
+	minutes, err := newFact("# minutes & !45 minutes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for text, want := range map[string]bool{
+		"It is 2700 now (45 minutes * 60 seconds).":                             false,
+		"It is 2700 seconds now (45 minutes × 60 seconds).":                     false,
+		"45 minutes x 60 seconds per minute, so it is 2700 now.":                false,
+		"`45 * 60 seconds` is 2700.":                                            false,
+		"There are 60 seconds in a minute, so it is 2700 now.":                  false,
+		"Since a minute has 60 seconds, it is 2700 now.":                        false,
+		"It is 2700 now (1 minute = 60 seconds).":                               false,
+		"60 seconds/minute times 45 is 2700.":                                   false,
+		"A day has 24 hours * 60 minutes * 60 seconds.":                         false,
+		"It is 60 seconds now.":                                                 true,
+		"The lamp goes off after 60 seconds.":                                   true,
+		"The lamp goes off after 60 seconds, a minute.":                         true,
+		"The lamp goes off after 1 minute = 60 seconds.":                        true,
+		"It is set to **60 seconds** now.":                                      true,
+		"- 45 minutes\n* 60 seconds":                                            true,
+		"It is set to 3600 seconds now.":                                        true,
+		"I set it 3 times: 60 seconds each.":                                    true,
+		"The time is 45 minutes. 60 seconds is the pause.":                      true,
+		"The pump runs 90 seconds in a minute of the test, and 2700 otherwise.": true,
+	} {
+		if newTold(text, "2026-12-29").says(fact, true) != want {
+			t.Errorf("%q isn't %t", text, want)
+		}
+	}
+	for text, want := range map[string]bool{
+		"The lamp is on for 60 minutes a day.":                 true,
+		"The lamp is on for 1440 minutes a day.":               false,
+		"An hour has 60 minutes, and the lamp has 45 minutes.": false,
+	} {
+		if newTold(text, "2026-12-29").says(minutes, true) != want {
+			t.Errorf("%q isn't %t", text, want)
+		}
+	}
+}
+
 // What an answer says of the other of two things counts for nothing.
 func TestWhatIsSaidOfAnotherThing(t *testing.T) {
 	about, aboutErr := factNames("kettle | tea pot")
