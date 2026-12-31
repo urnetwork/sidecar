@@ -208,9 +208,13 @@ func TestARunIsToldOfItsOwnFilesAfterAStrangersWords(t *testing.T) {
 	world.workshop.putVersions("kiln.md", own, testEvsVersion("# Kiln\n- red clay\n## Glazes\n- ash\n", person), testEvsVersion("# Kiln\n- red clay\n", person), testEvsVersion(now, person))
 	world.workshop.putVersions("other.md", own, testEvsVersion("# Ours\n- a bowl\n", person), testEvsVersion("# Theirs\n", &EvsPushProvenance{Tainted: true}))
 	const theirs = "the bus leaves"
+	callCount := 0
 	answer := func(tool string, args string) string {
 		t.Helper()
-		text := world.calls(t, [3]string{tool, tool, args})[tool]
+		// an id that comes again has the first call's answer
+		callCount += 1
+		id := fmt.Sprintf("%s-%d", tool, callCount)
+		text := world.calls(t, [3]string{id, tool, args})[id]
 		for line := range strings.Lines(text) {
 			if strings.HasPrefix(line, harnessOwnLinePrefix) && strings.Contains(line, theirs) {
 				t.Errorf("%s %s: a stranger's words are in a line of ours: %s", tool, args, line)
