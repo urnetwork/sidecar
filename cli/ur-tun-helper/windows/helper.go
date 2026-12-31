@@ -54,6 +54,8 @@ var (
 
 // What this program asks of Windows.
 type system interface {
+	// A host-wide claim that lasts until release or process exit.
+	claimDefault() (release func(), err error)
 	// Opens the adapter of a tunnel's number, up.
 	open(number int) (adapter, error)
 	// Puts an address on the adapter luid, or takes it off: errGone where it isn't there.
@@ -67,11 +69,12 @@ type system interface {
 	names(number int, zones []string, resolver netip.Addr) error
 	// Notes the routes of a tunnel's number that would outlive a crash, until the computer restarts, and reads them.
 	remember(number int, routes []route) error
-	remembered(number int) []route
+	remembered(number int) ([]route, error)
 }
 
 // An open tunnel, as its packets go.
 type adapter interface {
+	ipv6() (bool, error)
 	name() string
 	luid() uint64
 	// Waits for packets that the computer sends into the tunnel, and puts them into an empty frame. An error once the
@@ -80,6 +83,18 @@ type adapter interface {
 	// Hands the computer a packet that came out of the tunnel, or drops it where the computer doesn't keep up.
 	send(packet []byte)
 	close()
+}
+
+// Only a confirmed disabled family may skip setup. A late or inaccessible row must not be mistaken for one.
+func prepareIpv6(disabled func() (bool, error), setup func() error) (bool, error) {
+	off, err := disabled()
+	if err != nil || off {
+		return false, err
+	}
+	if err := setup(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // The other end of the pipe.

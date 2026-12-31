@@ -27,10 +27,6 @@ const (
 	adapterKind = "URnetwork"
 	// The packets that wait for this program in each direction, a power of two: as our app has it.
 	ringByteCount = 4 * 1024 * 1024
-	// How long a new adapter's device and halves of IP have to come.
-	adapterTimeout  = 5 * time.Second
-	adapterInterval = 20 * time.Millisecond
-
 	// the DNS client's own rules for names, and the group policy's, which stand in their place where there are any
 	namesPath       = `SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\DnsPolicyConfig`
 	namesPolicyPath = `SOFTWARE\Policies\Microsoft\Windows NT\DNSClient\DnsPolicyConfig`
@@ -61,6 +57,22 @@ var errAdapterClosed = errors.New("the adapter is closed")
 // One person's part of Windows.
 type windowsSystem struct {
 	sid string
+}
+
+// Compete on creation of a single global object. Its lifetime follows the handle, independent of thread scheduling.
+func (self *windowsSystem) claimDefault() (func(), error) {
+	name, err := windows.UTF16PtrFromString("Global\\URnetwork-ur-tun-default")
+	if err != nil {
+		return nil, err
+	}
+	handle, err := windows.CreateMutex(nil, false, name)
+	if err != nil {
+		if handle != 0 {
+			windows.CloseHandle(handle)
+		}
+		return nil, err
+	}
+	return func() { windows.CloseHandle(handle) }, nil
 }
 
 // The GUID under which this person's tunnel of a number has its adapter and its rule for names. The same each time, so
@@ -99,7 +111,7 @@ func (self *windowsSystem) open(number int) (adapter, error) {
 		if err := setUp(opened.number, windows.AF_INET); err != nil {
 			return fmt.Errorf("the adapter's IPv4 didn't set: %w", err)
 		}
-		if err := setUp(opened.number, windows.AF_INET6); err != nil && !errors.Is(err, windows.ERROR_NOT_FOUND) {
+		if _, err := opened.ipv6(); err != nil {
 			return fmt.Errorf("the adapter's IPv6 didn't set: %w", err)
 		}
 		return nil
@@ -111,9 +123,23 @@ func (self *windowsSystem) open(number int) (adapter, error) {
 	return opened, nil
 }
 
+// Budget for creation of a device and each ip interface.
+type adapterSettings struct {
+	// Give a new row five seconds to appear. Zero allows just the first probe.
+	timeout time.Duration
+	// Poll every twenty milliseconds during setup. Nonpositive means no pause.
+	interval time.Duration
+}
+
+// A new budget for each setup step.
+func defaultAdapterSettings() *adapterSettings {
+	return &adapterSettings{timeout: 5 * time.Second, interval: 20 * time.Millisecond}
+}
+
 // Tries what a new adapter doesn't have in its first moments, until it is there.
 func await(try func() error) error {
-	for deadline := time.Now().Add(adapterTimeout); ; time.Sleep(adapterInterval) {
+	settings := defaultAdapterSettings()
+	for deadline := time.Now().Add(settings.timeout); ; time.Sleep(settings.interval) {
 		err := try()
 		if !errors.Is(err, windows.ERROR_NOT_FOUND) && !errors.Is(err, windows.ERROR_FILE_NOT_FOUND) || deadline.Before(time.Now()) {
 			return err
@@ -125,9 +151,6 @@ func await(try func() error) error {
 // addresses, routes and name servers, whatever ur writes into it, and no search for a second holder of an address that
 // is this tunnel's alone.
 func setUp(luid uint64, family uint16) error {
-	if family == windows.AF_INET6 && !hasIpv6() {
-		return windows.ERROR_NOT_FOUND
-	}
 	row := &windows.MibIpInterfaceRow{Family: family, InterfaceLuid: luid}
 	if err := await(func() error { return windows.GetIpInterfaceEntry(row) }); err != nil {
 		return err
@@ -142,20 +165,42 @@ func setUp(luid uint64, family uint16) error {
 	return call(setInterface, unsafe.Pointer(row))
 }
 
-// Whether any interface but the computer's own loopback has IPv6.
-func hasIpv6() bool {
+// An empty interface list during adapter creation is inconclusive. Only an explicit
+// system-wide disable and no non-loopback rows permit operation without the family.
+func ipv6Disabled() (bool, error) {
 	var table *windows.MibIpInterfaceTable
-	if windows.GetIpInterfaceTable(windows.AF_INET6, &table) != nil {
-		return false
+	if err := windows.GetIpInterfaceTable(windows.AF_INET6, &table); err != nil {
+		return false, err
 	}
 	defer windows.FreeMibTable(unsafe.Pointer(table))
 	for _, row := range unsafe.Slice(&table.Table[0], table.NumEntries) {
-		// a LUID's highest 16 bits are the interface's kind
 		if row.InterfaceLuid>>48 != windows.IF_TYPE_SOFTWARE_LOOPBACK {
-			return true
+			return false, nil
 		}
 	}
-	return false
+	key, err := registry.OpenKey(registry.LOCAL_MACHINE, "SYSTEM\\CurrentControlSet\\Services\\Tcpip6\\Parameters", registry.QUERY_VALUE)
+	if errors.Is(err, registry.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer key.Close()
+	value, kind, err := key.GetIntegerValue("DisabledComponents")
+	if errors.Is(err, registry.ErrNotExist) {
+		return false, nil
+	}
+	return kind == registry.DWORD && value == 0xff, err
+}
+
+// Retry a previously disabled family before letting any Set use the adapter.
+func (self *wintunAdapter) ipv6() (bool, error) {
+	if self.ipv6Ready {
+		return true, nil
+	}
+	ready, err := prepareIpv6(ipv6Disabled, func() error { return setUp(self.number, windows.AF_INET6) })
+	self.ipv6Ready = ready
+	return ready, err
 }
 
 func aliasOf(luid uint64) (string, error) {
@@ -268,7 +313,7 @@ func (self *windowsSystem) table() ([]heldRoute, error) {
 		if err != nil || row.Loopback != 0 {
 			continue
 		}
-		read := heldRoute{route: route{To: to, Luid: row.InterfaceLuid}, metric: row.Metric}
+		read := heldRoute{route: route{To: to, Luid: row.InterfaceLuid}, metric: row.Metric, foreign: row.Metric != 0 || row.Protocol != windows.MIB_IPPROTO_NETMGMT}
 		if gateway := addressOf(&row.NextHop); !gateway.IsUnspecified() {
 			read.Gateway = gateway
 		}
@@ -368,23 +413,35 @@ func (self *windowsSystem) remember(number int, routes []route) error {
 	return key.SetStringValue(fmt.Sprint(number), string(list))
 }
 
-func (self *windowsSystem) remembered(number int) []route {
-	routes := []route{}
-	if key, err := registry.OpenKey(registry.LOCAL_MACHINE, servicesPath+serviceName(self.sid)+`\Left`, registry.QUERY_VALUE); err == nil {
-		defer key.Close()
-		if list, _, err := key.GetStringValue(fmt.Sprint(number)); err == nil {
-			json.Unmarshal([]byte(list), &routes)
-		}
+// A read error must keep the slot unavailable until its recovery record is readable.
+func (self *windowsSystem) remembered(number int) ([]route, error) {
+	key, err := registry.OpenKey(registry.LOCAL_MACHINE, servicesPath+serviceName(self.sid)+"\\Left", registry.QUERY_VALUE)
+	if errors.Is(err, registry.ErrNotExist) {
+		return nil, nil
 	}
-	return routes
+	if err != nil {
+		return nil, err
+	}
+	defer key.Close()
+	list, _, err := key.GetStringValue(fmt.Sprint(number))
+	if errors.Is(err, registry.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var routes []route
+	err = json.Unmarshal([]byte(list), &routes)
+	return routes, err
 }
 
 // An adapter with a session on it. receive may run beside the others.
 type wintunAdapter struct {
-	adapter *wintun.Adapter
-	session wintun.Session
-	number  uint64
-	alias   string
+	adapter   *wintun.Adapter
+	session   wintun.Session
+	number    uint64
+	alias     string
+	ipv6Ready bool
 	// an event that ends a wait of receive's
 	closing windows.Handle
 
