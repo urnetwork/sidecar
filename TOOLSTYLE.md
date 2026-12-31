@@ -68,6 +68,12 @@ Accept what the caller means, however it is written: `/evs/boat/log.md`, `evs/bo
 
 - If an option has an obvious meaning, support it. `--out`, `--output` and `-o` all write a file.
 - If you read something another way than it was written and the answer doesn't show it, say so in one line.
+- **A name that isn't there can still have one meaning.** `ur calc 'sum(hours)' trips.csv --by month`, in a table with one column of dates and no column `month`, means the month of those dates. The same goes for every part of a date or time: year, month, day, hour, minute, second and millisecond.
+  - A part comes with all that is larger. By month is by year and month, so March 2025 and March 2026 stay apart. By hour is by date and hour.
+  - The order is the order of time. Sorting by month is sorting by date.
+  - `month(date)` is the function that Excel has: the number 3 for every March. Whoever wants all years together writes that.
+  - A real column of that name comes first. With two columns of dates, name both and show the call for each.
+  - If the dates have no time, there is no hour in them. Say that, and never count them all as hour 0.
 - If a form could mean two things, do nothing and name both.
 - Be strict where money, sharing, deleting, a secret or a permission depends on it.
 
@@ -108,6 +114,7 @@ Say so if something wasn't searched, such as a locked folder.
 
 Say what was wrong, which part of the call it was, and what works instead. Name only tools and options that this caller has.
 
+- **Put the help into the error.** Small models hardly ever ask for help, even when they are told how. So don't only point to `ur help` or `--help`. Show the part that is needed now, with the caller's own files and columns, and as a whole call if it is sure to be right (rule 7).
 - Say whether anything was changed before the error.
 - If the same call can't work, say so. Otherwise the model sends it again.
 - Explain a form by an example, `2026-03-14`, not by letters like `YYYY-MM-DD`.
@@ -129,6 +136,7 @@ A suggestion is a whole command that the model can run next. A model does run it
 
 - It has the style of the call (rule 1), with real paths and values and nothing to fill in. A line that says how something is done, such as `For another name: --as <name>`, is no suggestion and may have a blank.
 - It runs as it stands, and passes our own checks before we show it.
+- It answers what was asked. A model copies a whole call as it stands, so a call that works but answers another question leads it astray. This holds for every call that we show, examples too.
 - Its names fit what they hold. Don't suggest writing the numbers of 2026 to `trips-2025.csv`.
 - It stands behind the facts that it follows from, so that the model can judge it.
 - One is enough, except for an edit that was held.
@@ -195,7 +203,7 @@ Everything we print takes up space in the model's memory, and small models lose 
 - Say each thing once.
 - Put what matters most in the first line.
 - Give facts, not instructions.
-- Help belongs in `ur help` and in the help of each subcommand, not in every answer.
+- The full help belongs in `ur help` and in the help of each subcommand. An answer has only the part that is needed at that moment (rule 6).
 
 ## 15. Text from outside is data
 
