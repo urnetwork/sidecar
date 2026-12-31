@@ -21,6 +21,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/urnetwork/sidecar/tunhelper"
@@ -100,6 +101,9 @@ func (self *testAdapter) luid() uint64 { return testLuid(self.number) }
 func (self *testAdapter) receive(frame []byte) ([]byte, error) {
 	select {
 	case packet := <-self.sent:
+		if packet == nil {
+			return nil, io.ErrUnexpectedEOF
+		}
 		frame, _ = tunhelper.AppendPacket(frame, packet)
 		return frame, nil
 	case <-self.closed:
@@ -1064,5 +1068,65 @@ func TestImportsAreTheListed(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// Refuse only packet frames, leaving the control side open until the service tears it down.
+type brokenPacketPipe struct{ net.Conn }
+
+// A packet write can fail while control reads are idle.
+func (self brokenPacketPipe) Write(data []byte) (int, error) {
+	if len(data) > 0 && data[0]&0x80 != 0 {
+		return 0, io.ErrClosedPipe
+	}
+	return self.Conn.Write(data)
+}
+
+// The caller stays connected after forwarding fails. No new control request should be necessary.
+func TestForwardingFailureEndsCall(t *testing.T) {
+	for _, packet := range [][]byte{nil, {1, 2, 3}} {
+		synctest.Test(t, func(t *testing.T) {
+			system := newTestSystem()
+			before := slices.Clone(system.held)
+			helper := newHelper(system)
+			local, remote := net.Pipe()
+			defer local.Close()
+			ended := make(chan error, 1)
+			go func() { ended <- helper.serve(brokenPacketPipe{Conn: remote}) }()
+			caller := &testCaller{t: t, conn: local}
+			caller.send(&tunhelper.Hello{Protocol: tunhelper.Protocol, Open: true})
+			if err := tunhelper.Read(local, &tunhelper.Welcome{}); err != nil {
+				t.Fatal(err)
+			}
+			caller.send(testDefaultSet("198.51.100.53"))
+			var done tunhelper.Done
+			if err := tunhelper.Read(local, &done); err != nil || done.DefaultTraffic != tunhelper.DefaultOn {
+				t.Fatalf("%+v %v", done, err)
+			}
+			system.adapters[0].sent <- packet
+			synctest.Wait()
+			select {
+			case <-ended:
+			default:
+				t.Fatal("control loop survived forwarding failure")
+			}
+			if _, err := local.Read(make([]byte, 1)); err == nil {
+				t.Fatal("peer still connected")
+			}
+			requireNothingLeft(t, system, before)
+		})
+	}
+}
+
+// Converting pointers into saved integers before a variadic native call loses stack relocation.
+func TestRegistryPointersStayInCall(t *testing.T) {
+	source, err := os.ReadFile("system_windows.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, body, found := strings.Cut(string(source), "func openVolatileKey(")
+	body, _, _ = strings.Cut(body, "\n}")
+	if !found || strings.Contains(body, "[]uintptr") || strings.Count(body, "uintptr(unsafe.Pointer(&key))") != 2 || strings.Count(body, "uintptr(unsafe.Pointer(name))") != 2 {
+		t.Fatal("registry pointer arguments must be passed directly in both calls")
 	}
 }

@@ -162,7 +162,10 @@ func (self *helper) serve(conn connection) error {
 	write := func(frame []byte) error {
 		writeLock.Lock()
 		defer writeLock.Unlock()
-		_, err := conn.Write(frame)
+		n, err := conn.Write(frame)
+		if err == nil && n != len(frame) {
+			return io.ErrShortWrite
+		}
 		return err
 	}
 	answer := func(message any) error {
@@ -198,6 +201,8 @@ func (self *helper) serve(conn connection) error {
 	err = answer(welcome)
 	go func() {
 		defer close(passed)
+		// Wake an idle control read on either terminal forwarding error.
+		defer conn.Close()
 		for frame := []byte{}; ; {
 			var err error
 			if frame, err = tunnel.adapter.receive(frame[:0]); err != nil || write(frame) != nil {

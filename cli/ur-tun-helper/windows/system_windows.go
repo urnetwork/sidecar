@@ -290,13 +290,14 @@ func openVolatileKey(path string, transaction uintptr) (registry.Key, error) {
 		return 0, err
 	}
 	var key registry.Key
-	args := []uintptr{uintptr(registry.LOCAL_MACHINE), uintptr(unsafe.Pointer(name)), 0, 0, volatile,
-		registry.QUERY_VALUE | registry.SET_VALUE, 0, uintptr(unsafe.Pointer(&key)), 0}
-	create := createKey
+	const access = registry.QUERY_VALUE | registry.SET_VALUE
+	var status uintptr
 	if transaction != 0 {
-		create, args = createKeyIn, append(args, transaction, 0)
+		status, _, _ = createKeyIn.Call(uintptr(registry.LOCAL_MACHINE), uintptr(unsafe.Pointer(name)), 0, 0, volatile, access, 0, uintptr(unsafe.Pointer(&key)), 0, transaction, 0)
+	} else {
+		status, _, _ = createKey.Call(uintptr(registry.LOCAL_MACHINE), uintptr(unsafe.Pointer(name)), 0, 0, volatile, access, 0, uintptr(unsafe.Pointer(&key)), 0)
 	}
-	if status, _, _ := create.Call(args...); status != 0 {
+	if status != 0 {
 		return 0, windows.Errno(status)
 	}
 	return key, nil
