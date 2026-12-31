@@ -1167,3 +1167,48 @@ func TestRecoveryPreservesReplacementMetric(t *testing.T) {
 		}
 	}
 }
+
+// A local administrator can replace a throw while the owner still holds the lock.
+func TestWithdrawalPreservesReplacementThrow(t *testing.T) {
+	for _, closeTunnel := range []bool{false, true} {
+		h, k := newTestHelper(t, true)
+		link := &tunnel{helper: h, index: testTunnelIndex}
+		want := testSet(true)
+		if got := link.set(want); got.DefaultTraffic != tunhelper.DefaultOn {
+			t.Fatalf("setup %+v", got)
+		}
+		at := slices.IndexFunc(k.held, func(r heldRoute) bool { return r.kind == unix.RTN_THROW })
+		if at < 0 {
+			t.Fatal("missing throw")
+		}
+		k.held[at].foreign = true
+		replacement := k.held[at]
+		if !closeTunnel {
+			want.Keep = nil
+			link.set(want)
+		}
+		link.close()
+		h.clearLeft()
+		if !slices.Contains(k.held, replacement) {
+			t.Errorf("close %v removed %v", closeTunnel, replacement)
+		}
+	}
+}
+
+// A failed ownership check defers deletion to the next lock holder.
+func TestUnreadableThrowStaysRecorded(t *testing.T) {
+	h, k := newTestHelper(t, true)
+	before := slices.Clone(k.held)
+	link := &tunnel{helper: h, index: testTunnelIndex}
+	if got := link.set(testSet(true)); got.DefaultTraffic != tunhelper.DefaultOn {
+		t.Fatalf("setup %+v", got)
+	}
+	k.unreadable = unix.ENOBUFS
+	link.close()
+	if !slices.ContainsFunc(k.held, func(r heldRoute) bool { return r.kind == unix.RTN_THROW }) {
+		t.Fatal("removed a throw without confirming ownership")
+	}
+	k.unreadable = nil
+	h.clearLeft()
+	requireNothingLeft(t, k, before)
+}
