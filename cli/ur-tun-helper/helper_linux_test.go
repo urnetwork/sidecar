@@ -78,7 +78,7 @@ func (self *testKernel) way(to string, bound int) int {
 				best = held
 			}
 		}
-		if best != nil && best.kind != unix.RTN_THROW && !(rule.Priority == mainFirst && best.To.Bits() == 0) {
+		if best != nil && best.kind != unix.RTN_THROW && uint32(best.To.Bits()) >= rule.minBits {
 			return best.Index
 		}
 	}
@@ -996,13 +996,14 @@ func TestEarlierRuleSuppressesOnlyShortRoutes(t *testing.T) {
 			h, k := newTestHelper(t, true, testHeld(52, prefix, 7))
 			k.heldRules = []heldRule{parseRule(body[:ruleHeaderByteCount], parseAttributes(body[ruleHeaderByteCount:]))}
 			link := &tunnel{helper: h, index: testTunnelIndex}
-			want := tunhelper.DefaultOn
+			want, via := tunhelper.DefaultOn, testTunnelIndex
 			if bits > int(threshold) {
-				want = tunhelper.DefaultHalfInUse
+				want, via = tunhelper.DefaultHalfInUse, 7
 			}
 			if got := link.set(testSet(true)); got.DefaultTraffic != want {
 				t.Errorf("%s suppress %d, got %+v", prefix, threshold, got)
 			}
+			k.requireWays(t, prefix, map[string]int{"198.51.100.7": via})
 			link.close()
 		}
 	}
@@ -1137,5 +1138,32 @@ func TestDisabledIpv6RequiresOnlyIpv4(t *testing.T) {
 	defer link.close()
 	if got := link.set(&tunhelper.Set{DefaultTraffic: true}); got.DefaultTraffic != tunhelper.DefaultOn || len(k.heldRules) != 2 {
 		t.Fatalf("%+v rules %v", got, k.heldRules)
+	}
+}
+
+// A new route can reuse the recorded prefix and protocol with a different metric.
+func TestRecoveryPreservesReplacementMetric(t *testing.T) {
+	for _, prefix := range []string{"198.51.100.53/32", "2001:db8::53/128"} {
+		h, k := newTestHelper(t, true)
+		stale := route{Table: ownTable, To: netip.MustParsePrefix(prefix)}
+		body := routeBody(stale, true)
+		attributes := parseAttributes(body[unix.SizeofRtMsg:])
+		if stale.To.Addr().Is6() {
+			attributes[unix.RTA_PRIORITY] = number(1024)
+		}
+		before := parseRoute(body[:unix.SizeofRtMsg], attributes)
+		if !before[0].is(stale) {
+			t.Fatalf("unrecognized %v", before)
+		}
+		attributes[unix.RTA_PRIORITY] = number(42)
+		replacement := parseRoute(body[:unix.SizeofRtMsg], attributes)[0]
+		k.held = append(k.held, replacement)
+		if err := h.saveEntries(defaultEntries{Routes: []route{stale}}); err != nil {
+			t.Fatal(err)
+		}
+		h.clearLeft()
+		if !slices.Contains(k.held, replacement) {
+			t.Errorf("removed replacement of %s", prefix)
+		}
 	}
 }

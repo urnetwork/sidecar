@@ -237,6 +237,16 @@ func parseRoute(body []byte, attributes map[uint16][]byte) []heldRoute {
 		one.Table = binary.NativeEndian.Uint32(value)
 	}
 	one.foreign = body[2] != 0 || body[3] != 0 || attributes[unix.RTA_GATEWAY] != nil || attributes[unix.RTA_MULTIPATH] != nil || attributes[unix.RTA_VIA] != nil || attributes[routeNextHopId] != nil
+	// We request no metric. Linux supplies the IPv6 user route priority (IP6_RT_PRIO_USER).
+	if metric, ok := attributes[unix.RTA_PRIORITY]; ok {
+		var want uint32
+		if to.Is6() {
+			want = 1024
+		}
+		if len(metric) != 4 || binary.NativeEndian.Uint32(metric) != want {
+			one.foreign = true
+		}
+	}
 	// the kernel keeps IPv6's throws at the loopback interface
 	if value := attributes[unix.RTA_OIF]; len(value) == 4 && one.kind != unix.RTN_THROW {
 		one.Index = int(binary.NativeEndian.Uint32(value))
