@@ -130,11 +130,7 @@ func enclaveEgressExitId(exit string) (Id, bool) {
 	if !ok || kind != "sidecar" && kind != "tag" {
 		return Id{}, false
 	}
-	raw, err := hex.DecodeString(text)
-	if err != nil {
-		return Id{}, false
-	}
-	id, err := IdFromBytes(raw)
+	id, err := ParseIdDigits(text)
 	return id, err == nil && id != (Id{})
 }
 

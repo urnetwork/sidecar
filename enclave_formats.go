@@ -50,6 +50,7 @@ import (
 	"fmt"
 	"net/url"
 	"slices"
+	"strings"
 
 	"google.golang.org/protobuf/proto"
 
@@ -172,15 +173,9 @@ func EnclaveTagName(enclaveId Id) string {
 
 // The enclave id a tag:enclave-<id> name carries, false for any other name, an upper-case digit included.
 func ParseEnclaveTagName(name string) (Id, bool) {
-	if len(name) != len(enclaveTagNamePrefix)+2*len(Id{}) || name[:len(enclaveTagNamePrefix)] != enclaveTagNamePrefix {
-		return Id{}, false
-	}
-	digits := name[len(enclaveTagNamePrefix):]
-	var enclaveId Id
-	if _, err := hex.Decode(enclaveId[:], []byte(digits)); err != nil || hex.EncodeToString(enclaveId[:]) != digits {
-		return Id{}, false
-	}
-	return enclaveId, true
+	digits, found := strings.CutPrefix(name, enclaveTagNamePrefix)
+	enclaveId, err := ParseIdDigits(digits)
+	return enclaveId, found && err == nil
 }
 
 // B's bytes for args, in deterministic protobuf, the one encoding ParseEnclaveBootstrap reads, refusing args outside

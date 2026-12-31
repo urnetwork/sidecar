@@ -124,8 +124,7 @@ func SidecarInstanceForNetwork(networkId Id) string {
 
 // Whether name is one an app makes from ids, as the two functions above do, and not one a person chose.
 func isSidecarAppInstanceName(name string) bool {
-	decoded, err := hex.DecodeString(name)
-	return err == nil && len(decoded) == len(Id{})
+	return isIdDigits(name)
 }
 
 // The instance a process runs as: flagValue if a host read --instance, else UR_INSTANCE, else

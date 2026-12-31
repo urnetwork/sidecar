@@ -97,11 +97,7 @@ func (self *urAuthKeyAsked) check(ctx context.Context, cli *urCli, network strin
 		return errors.New(sidecar.HarnessSanitizeLine(unknown))
 	}
 	tag := access.Roles[index]
-	tagId, err := hex.DecodeString(tag.TagId)
-	if err != nil {
-		return err
-	}
-	if self.tagId, err = sidecar.IdFromBytes(tagId); err != nil {
+	if self.tagId, err = sidecar.ParseIdDigits(tag.TagId); err != nil {
 		return err
 	}
 	if !tag.MayApply {

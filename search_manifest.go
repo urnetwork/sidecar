@@ -381,11 +381,11 @@ func searchHash32(text string) ([sha256.Size]byte, error) {
 
 // An id from its stored hex, or errSearchManifestUndecodable.
 func searchIdOfWire(text string) (Id, error) {
-	decoded, err := hex.DecodeString(text)
-	if err != nil || len(decoded) != len(Id{}) {
+	id, err := ParseIdDigits(text)
+	if err != nil {
 		return Id{}, errSearchManifestUndecodable
 	}
-	return Id(decoded), nil
+	return id, nil
 }
 
 // A file's stored form.

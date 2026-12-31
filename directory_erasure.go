@@ -1270,7 +1270,7 @@ func (self *DirectoryClient) loadErasureLedgerWithLock(state *directoryErasureFi
 		return
 	}
 	for text, row := range document.Erasures {
-		if erasureId, err := directoryParseIdText(text); err == nil && row != nil {
+		if erasureId, err := ParseIdDigits(text); err == nil && row != nil {
 			state.rows[erasureId] = row
 		}
 	}

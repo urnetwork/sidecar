@@ -662,10 +662,11 @@ func evsQueryNames(values []string, id sidecar.Id) bool {
 // An id in an object's key or a stored field: 32 lowercase hex characters, the one form they are written in
 // (EVS-FORMAT.md). A request's id is read with sidecar.ParseId.
 func parseEvsHexId(text string) (sidecar.Id, error) {
-	if len(text) != 32 || strings.ToLower(text) != text {
+	id, err := sidecar.ParseIdDigits(text)
+	if err != nil {
 		return sidecar.Id{}, fmt.Errorf("%w: not 32 lowercase hex characters", sidecar.ErrEvsTokenInvalid)
 	}
-	return sidecar.ParseId(text)
+	return id, nil
 }
 
 // The P1 cost of creating one small object: place/ and repo/ at creation (plan-EVSB-write-classes).

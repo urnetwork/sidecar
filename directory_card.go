@@ -306,7 +306,7 @@ func directoryCardPathSidecar(path string) (Id, bool) {
 	if len(parts) != 3 || parts[0] != "d" {
 		return Id{}, false
 	}
-	sidecarId, err := directoryParseIdText(parts[2])
+	sidecarId, err := ParseIdDigits(parts[2])
 	if err != nil || DirectoryCardPath(sidecarId) != path {
 		return Id{}, false
 	}
@@ -319,7 +319,7 @@ func directoryRepoPathRepo(path string) (Id, bool) {
 	if len(parts) != 3 || parts[0] != "r" {
 		return Id{}, false
 	}
-	repoId, err := directoryParseIdText(parts[2])
+	repoId, err := ParseIdDigits(parts[2])
 	if err != nil || DirectoryRepoPath(repoId) != path {
 		return Id{}, false
 	}

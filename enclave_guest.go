@@ -249,11 +249,11 @@ func (self *EnclaveLaunchEnvironment) ReadLaunch(ctx context.Context) (*EnclaveL
 		name, value, _ := strings.Cut(variable, "=")
 		switch {
 		case name == EnclaveLaunchEnclaveIdVariable:
-			enclaveId, err := hex.DecodeString(value)
-			if err != nil || len(enclaveId) != len(Id{}) || hex.EncodeToString(enclaveId) != value {
+			enclaveId, err := ParseIdDigits(value)
+			if err != nil {
 				return nil, fmt.Errorf("%w: %s is no enclave id in lowercase hex", ErrEnclaveBootRefused, name)
 			}
-			input.EnclaveId = enclaveId
+			input.EnclaveId = enclaveId.Bytes()
 		case name == EnclaveLaunchBrokerUrlVariable:
 			if self.Settings.Formats.BrokerUrlMaxByteCount < len(value) {
 				return nil, fmt.Errorf("%w: %s is past its bound", ErrEnclaveBootRefused, name)

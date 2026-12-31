@@ -118,14 +118,8 @@ func approvalNoticePrefix() string {
 // The approval id a notice path names, false for any path approvalNoticePath would not make.
 func approvalNoticeIdOf(path string) (Id, bool) {
 	name, ok := strings.CutPrefix(path, approvalNoticePrefix())
-	if !ok || len(name) != 2*len(Id{}) || strings.ToLower(name) != name {
-		return Id{}, false
-	}
-	decoded, err := hex.DecodeString(name)
-	if err != nil {
-		return Id{}, false
-	}
-	return Id(decoded), true
+	id, err := ParseIdDigits(name)
+	return id, ok && err == nil
 }
 
 // One notice version as the vault holds it.

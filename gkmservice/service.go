@@ -396,12 +396,9 @@ func parseGkmRequestId(text string) (sidecar.Id, error) {
 
 // An id in an object's key: 32 lowercase hex characters, the one form it is written in (QD-442).
 func parseGkmHexId(text string) (sidecar.Id, error) {
-	if len(text) != 32 || strings.ToLower(text) != text {
-		return sidecar.Id{}, fmt.Errorf("%w: not 32 lowercase hex characters", sidecar.ErrGkmMalformed)
-	}
-	id, err := sidecar.ParseId(text)
+	id, err := sidecar.ParseIdDigits(text)
 	if err != nil || id == (sidecar.Id{}) {
-		return sidecar.Id{}, fmt.Errorf("%w: not an id", sidecar.ErrGkmMalformed)
+		return sidecar.Id{}, fmt.Errorf("%w: not an id in 32 lowercase hex characters", sidecar.ErrGkmMalformed)
 	}
 	return id, nil
 }

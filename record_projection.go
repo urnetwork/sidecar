@@ -1261,14 +1261,8 @@ func recordTargetForm(target string) (string, string) {
 
 // An id in 32 lowercase hex, or false.
 func recordTargetId(text string) (Id, bool) {
-	if len(text) != 2*recordIdByteCount {
-		return Id{}, false
-	}
-	id, err := ParseId(text)
-	if err != nil || recordChainIdText(id) != text {
-		return Id{}, false
-	}
-	return id, true
+	id, err := ParseIdDigits(text)
+	return id, err == nil
 }
 
 // Parses targets for kind by section 6.4's grammar: claim, path prefixes, or to release, exactly one claim:<id> with

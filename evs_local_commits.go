@@ -169,11 +169,11 @@ func (self *EvsLocalRepo) sourceOf(ctx context.Context, refId Id, commit EvsGitO
 		if !ok {
 			continue
 		}
-		decoded, err := hex.DecodeString(idText)
-		if err != nil || len(decoded) != 16 || Id(decoded) == refId {
+		sourceId, err := ParseIdDigits(idText)
+		if err != nil || sourceId == refId {
 			continue
 		}
-		source, held, err := state.SourceRef(ctx, Id(decoded))
+		source, held, err := state.SourceRef(ctx, sourceId)
 		if err != nil {
 			return nil, err
 		}

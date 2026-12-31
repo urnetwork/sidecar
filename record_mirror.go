@@ -34,7 +34,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -422,11 +421,7 @@ func (self *RecordMirrors) depositLogs() ([]Id, error) {
 	}
 	logIds := []Id{}
 	for _, entry := range entries {
-		logIdBytes, err := hex.DecodeString(strings.TrimPrefix(entry.Name, recordMirrorDepositPrefix))
-		if err != nil {
-			continue
-		}
-		logId, err := IdFromBytes(logIdBytes)
+		logId, err := ParseIdDigits(strings.TrimPrefix(entry.Name, recordMirrorDepositPrefix))
 		if err != nil {
 			continue
 		}

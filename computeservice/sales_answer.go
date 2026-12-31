@@ -23,7 +23,6 @@ package computeservice
 
 import (
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"iter"
@@ -271,12 +270,8 @@ func computeSalesQuestionNetwork(key string) (sidecar.Id, bool) {
 		return sidecar.Id{}, false
 	}
 	raw, ok = strings.CutSuffix(raw, computeSalesQuestionSuffix)
-	data, err := hex.DecodeString(raw)
-	if !ok || err != nil || len(data) != len(sidecar.Id{}) {
-		return sidecar.Id{}, false
-	}
-	networkId := sidecar.Id(data)
-	return networkId, networkId != (sidecar.Id{})
+	networkId, err := sidecar.ParseIdDigits(raw)
+	return networkId, ok && err == nil && networkId != (sidecar.Id{})
 }
 
 // Notes the network a key event asks for, on the subscriber's goroutine. A question missed while the subscription was

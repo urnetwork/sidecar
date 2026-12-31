@@ -79,7 +79,7 @@ func isNativeGitMountFile(file string) bool {
 	if !ok {
 		repo, ok = strings.CutSuffix(directory, evsLocalHooksExtension)
 	}
-	return ok && len(repo) == 2*len(Id{}) && strings.Trim(repo, "0123456789abcdef") == ""
+	return ok && isIdDigits(repo)
 }
 
 // One mount: its repo, the working directory it names, the bare repository the local git server runs on, and the

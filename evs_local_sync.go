@@ -1814,11 +1814,11 @@ func (self *EvsGitSyncEngine) TipsOf(ctx context.Context, oid EvsGitOid) ([]*Evs
 	}
 	found := []*EvsGitSourceRef{}
 	for _, row := range rows {
-		decoded, err := hex.DecodeString(row.RefId)
-		if err != nil || len(decoded) != 16 {
+		refId, err := ParseIdDigits(row.RefId)
+		if err != nil {
 			continue
 		}
-		ref, err := self.loadRef(ctx, Id(decoded))
+		ref, err := self.loadRef(ctx, refId)
 		if err != nil {
 			return nil, err
 		}
