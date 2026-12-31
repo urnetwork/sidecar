@@ -1,6 +1,7 @@
 package calc
 
 import (
+	"cmp"
 	"fmt"
 	"math/big"
 	"slices"
@@ -8,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/urnetwork/sidecar/decimal"
+	"github.com/urnetwork/sidecar/ownline"
 )
 
 // One function. The table below is all that ur calc has: what it reckons, what its answers list, and what its tests walk
@@ -269,12 +271,12 @@ func (self *call) wordsOnly(column int) value {
 
 func quoted(text string) string { return `"` + text + `"` }
 
-// A column as the caller may name it.
-func (self *sheet) title(at int) string {
-	if name := self.columns[at].name; name != "" {
-		return name
-	}
-	return "column " + letterOf(at)
+// A column in a sentence, as the caller may name it.
+func (self *sheet) title(at int) string { return ownline.Name(self.heading(at)) }
+
+// A column over the rows of an answer, with its name as the table has it.
+func (self *sheet) heading(at int) string {
+	return cmp.Or(self.columns[at].name, "column "+letterOf(at))
 }
 
 // One argument that is a single number, as k is.

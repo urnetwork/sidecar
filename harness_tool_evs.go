@@ -1511,7 +1511,7 @@ func harnessEvsWriteCall(ctx context.Context, tool *harnessDesignTool, call *Har
 			if copied, copyErr := harnessCopyOf(ctx, network, plan.repoId); err == nil && copyErr == nil && copied != nil {
 				copied.Close()
 				folder := strings.TrimSuffix(plan.file, "/"+plan.path)
-				written.note = "It is saved on main. Your own copy at " + folder + " has it after git -C " + folder + " pull"
+				written.note = "It is saved on main. Your own copy at " + harnessShownName(folder) + " has it after git -C " + harnessNoteWord(folder) + " pull"
 			}
 			return written, err
 		case outcome.State == ApprovalOutcomeNotDone:

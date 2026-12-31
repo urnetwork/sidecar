@@ -185,7 +185,7 @@ func (self *SearchTools) addNear(ctx context.Context, env *SearchToolEnv, args *
 		if slices.ContainsFunc(held, func(word string) bool { return each[word].hasMore && !slices.Contains(file.words, word) }) {
 			least = "at least "
 		}
-		line := fmt.Sprintf("  %s  %s%d of %d words: %s", HarnessSanitizeLine(file.name), least, len(file.words), len(words), strings.Join(file.words, ", "))
+		line := fmt.Sprintf("  %s  %s%d of %d words: %s", harnessShownName(file.name), least, len(file.words), len(words), strings.Join(file.words, ", "))
 		if file.isPossible {
 			line += ", by the index alone"
 		}

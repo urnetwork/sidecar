@@ -38,7 +38,7 @@ func gitNoteFiles(names []string) string {
 	}
 	shown := []string{}
 	for _, top := range tops[:min(len(tops), gitNoteNameCount)] {
-		text := gitNoteName(top)
+		text := harnessNoteWord(top)
 		if isMany && strings.HasSuffix(top, "/") {
 			text += fmt.Sprintf(" %d", counts[top])
 		}
@@ -60,11 +60,11 @@ func (self *GitTool) cloneNote(ctx context.Context, workspace *harnessWorkspace,
 	if cloned == nil || worktree == "." {
 		return ""
 	}
-	folder, from := worktree, HarnessScriptFolder(ctx)
+	folder, from := harnessNoteWord(worktree), HarnessScriptFolder(ctx)
 	if from != "" && !harnessShellHolds(workspace) {
 		folder += ", which a script sees through git alone,"
 	} else if from != "" && from != harnessShellFolder {
-		folder = harnessScriptPath(worktree)
+		folder = harnessNoteWord(harnessScriptPath(worktree))
 	}
 	repo, word := self.clonedRepo(cloned.url)
 	if !cloned.isTaken {
@@ -74,12 +74,12 @@ func (self *GitTool) cloneNote(ctx context.Context, workspace *harnessWorkspace,
 		} else if cloned.isBorn {
 			what = gitNoteFiles(cloned.names)
 		}
-		return fmt.Sprintf("[sidecar] %s is your clone of %s, branch %s, %s\n", folder, repo, cloned.branch, what)
+		return fmt.Sprintf("[sidecar] %s is your clone of %s, branch %s, %s\n", folder, repo, harnessNoteWord(cloned.branch), what)
 	}
 	if cloned.isBusy {
 		return fmt.Sprintf("[sidecar] Nothing was cloned: another call of yours is cloning into %s now. Work there when it is through\n", folder)
 	}
-	another := "Another folder: git clone " + word + " " + self.freeFolder(ctx, workspace, worktree)
+	another := "Another folder: git clone " + word + " " + harnessNoteWord(self.freeFolder(ctx, workspace, worktree))
 	if held := self.clonedUrl(workspace, worktree); held != "" {
 		other, _ := self.clonedRepo(held)
 		if other == repo {
@@ -90,7 +90,7 @@ func (self *GitTool) cloneNote(ctx context.Context, workspace *harnessWorkspace,
 	names := []string{}
 	if entries, _, err := workspace.ReadDir(worktree); err == nil {
 		for _, entry := range entries {
-			name := gitNoteName(entry.Name())
+			name := harnessNoteWord(entry.Name())
 			if entry.IsDir() {
 				name += "/"
 			}
@@ -109,10 +109,10 @@ func (self *GitTool) cloneNote(ctx context.Context, workspace *harnessWorkspace,
 func (self *GitTool) clonedRepo(url string) (repo string, word string) {
 	remote, err := ParseGitRemoteUrl(url)
 	if err != nil || self.harness == nil || self.harness.network == nil {
-		return url, url
+		return harnessNoteWord(url), harnessNoteWord(url)
 	}
 	places := harnessPlacesOf(context.Background(), self.harness.network, self.harness.clock.Now())
-	return places.Path(remote.RepoId, ""), places.Repo(remote.RepoId)
+	return harnessNoteWord(places.Path(remote.RepoId, "")), harnessNoteWord(places.Repo(remote.RepoId))
 }
 
 // The address that the clone in a folder of the workspace is of, "" for a folder that is none.

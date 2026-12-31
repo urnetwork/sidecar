@@ -304,7 +304,7 @@ func (self *harnessWorkspace) Open(name string) (*os.File, string, error) {
 	}
 	info, err := file.Stat()
 	if err == nil && !info.Mode().IsRegular() && !info.IsDir() {
-		err = fmt.Errorf("%s is not a file", held)
+		err = fmt.Errorf("%s is not a file", harnessShownName(held))
 	}
 	if err != nil {
 		file.Close()
@@ -358,7 +358,7 @@ func (self *harnessWorkspace) ReadFile(name string, limit int64) ([]byte, string
 		return nil, held, harnessWorkspaceError(err)
 	}
 	if limit < int64(len(data)) {
-		return nil, held, fmt.Errorf("%s is larger than %d bytes", held, limit)
+		return nil, held, fmt.Errorf("%s is larger than %d bytes", harnessShownName(held), limit)
 	}
 	self.volume.end(started, int64(len(data)))
 	return data, held, nil
@@ -390,9 +390,9 @@ func (self *harnessWorkspace) writeWithMutation(held string, data []byte) error 
 	if info, err := self.root.Stat(harnessWorkspaceHostName(held)); err == nil {
 		switch {
 		case info.IsDir():
-			return fmt.Errorf("%s is a directory", held)
+			return fmt.Errorf("%s is a directory", harnessShownName(held))
 		case !info.Mode().IsRegular():
-			return fmt.Errorf("%s is not a file", held)
+			return fmt.Errorf("%s is not a file", harnessShownName(held))
 		}
 	}
 	err := self.replaceFile(held, int64(len(data)), func() error {
@@ -434,9 +434,9 @@ func (self *harnessWorkspace) checkLanded(held string) error {
 	landed := self.landed(held)
 	switch {
 	case harnessInCopies(landed):
-		return fmt.Errorf("%w: %s leads by a link to a working copy of /evs", ErrHarnessWorkspacePath, held)
+		return fmt.Errorf("%w: %s leads by a link to a working copy of /evs", ErrHarnessWorkspacePath, harnessShownName(held))
 	case harnessInGit(landed):
-		return fmt.Errorf("%w: %s leads to %s by a link, and only git writes there", ErrHarnessWorkspacePath, held, landed)
+		return fmt.Errorf("%w: %s leads to %s by a link, and only git writes there", ErrHarnessWorkspacePath, harnessShownName(held), harnessShownName(landed))
 	}
 	return nil
 }
@@ -464,7 +464,7 @@ func (self *harnessWorkspace) writeRegular(held string, data []byte) error {
 	switch {
 	case err != nil:
 	case !info.Mode().IsRegular():
-		err = fmt.Errorf("%s is not a file", held)
+		err = fmt.Errorf("%s is not a file", harnessShownName(held))
 	default:
 		_, err = file.Write(data)
 	}

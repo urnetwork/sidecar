@@ -26,8 +26,16 @@ import (
 	"unicode/utf8"
 )
 
-// The reason of urbash for a repository that isn't there.
-var harnessNoRepositoryPattern = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^there is no repository "([^"]+)"`) })
+// The repository that a reason of urbash's says isn't there, "" for any other reason.
+func harnessNoRepositoryOf(reason string) string {
+	if text, ok := strings.CutPrefix(reason, "there is no repository "); ok {
+		if quoted, err := strconv.QuotedPrefix(text); err == nil {
+			name, _ := strconv.Unquote(quoted)
+			return name
+		}
+	}
+	return ""
+}
 
 // What a script couldn't change, before the lines that say what it did.
 func (self *harnessShellNoter) withAbsent(lines []string) []string {
@@ -37,11 +45,11 @@ func (self *harnessShellNoter) withAbsent(lines []string) []string {
 			continue
 		}
 		isTried = isTried || slices.ContainsFunc(one.names, isEvsPlaceText)
-		found := harnessNoRepositoryPattern().FindStringSubmatch(one.reason)
-		if found == nil {
+		absent := harnessNoRepositoryOf(one.reason)
+		if absent == "" {
 			continue
 		}
-		repo = cmp.Or(repo, found[1])
+		repo = cmp.Or(repo, absent)
 		if one.command == "mv" && len(one.names) == 2 && !slices.Contains(moved, one.names[0]) {
 			moved = append(moved, one.names[0])
 		}
@@ -49,7 +57,7 @@ func (self *harnessShellNoter) withAbsent(lines []string) []string {
 	isSaid := slices.ContainsFunc(lines, func(line string) bool { return strings.HasPrefix(line, "Nothing") })
 	switch {
 	case len(moved) == 1:
-		lines = append(lines, "Nothing was moved: "+HarnessSanitizeLine(moved[0])+" is where it was, and can be changed there")
+		lines = append(lines, "Nothing was moved: "+harnessShownName(moved[0])+" is where it was, and can be changed there")
 	case len(moved) != 0:
 		lines = append(lines, "Nothing was moved: "+harnessNoteNames(moved, self.seen.settings.HarnessNoteSettings)+" are where they were, and can be changed there")
 	case isTried && !isSaid && len(self.seen.saves) == 0 && slices.ContainsFunc(self.seen.asks.asked, func(change *HarnessScriptChange) bool { return change.Err == nil }):
@@ -80,7 +88,7 @@ func (self *harnessShellNoter) missingRepository(name string) string {
 		asked = agent.personWords()
 	}
 	isAsked := harnessNamesPart(strings.ToLower(asked), []string{strings.ToLower(name)}, 0, true) || harnessSaysWords(asked, name) || harnessNewRepositoryPattern().MatchString(asked)
-	shown, near := HarnessSanitizeLine(path.Join(evsPlaceRoot, name)), slices.DeleteFunc(slices.Clone(repos), func(repo string) bool {
+	shown, near := harnessShownName(path.Join(evsPlaceRoot, name)), slices.DeleteFunc(slices.Clone(repos), func(repo string) bool {
 		return !harnessIsNearName(name, strings.TrimPrefix(repo, evsPlaceRoot+"/"))
 	})
 	settings := self.seen.settings.HarnessNoteSettings
@@ -90,7 +98,7 @@ func (self *harnessShellNoter) missingRepository(name string) string {
 	case len(near) != 0:
 		return "There are " + harnessNoteNames(near, settings) + ", and no " + shown + ": do it in the one that is meant"
 	case len(repos) != 0 && !isAsked:
-		return "Your person named no repository \"" + HarnessSanitizeLine(name) + "\", and only they make one. Use one that there is: " + harnessNoteNames(repos, settings)
+		return "Your person named no repository " + strconv.Quote(name) + ", and only they make one. Use one that there is: " + harnessNoteNames(repos, settings)
 	}
 	return RepoAbsentNote(name, self.maker, false)
 }
@@ -170,7 +178,7 @@ func (self *harnessShellNoter) absentNames(ctx context.Context) []string {
 		} else if said = self.nearestFolder(ctx, word); said == "" {
 			continue
 		}
-		lines = append(lines, HarnessSanitizeLine(word)+" isn't there. "+HarnessSanitizeLine(said))
+		lines = append(lines, harnessShownName(word)+" isn't there. "+HarnessSanitizeLine(said))
 	}
 	return lines
 }
@@ -199,7 +207,7 @@ func (self *harnessShellNoter) nearestFolder(ctx context.Context, name string) s
 			return ""
 		}
 		if len(names) != 0 {
-			return folder + " holds " + harnessHolds(names) + ": " + harnessNoteNames(names, self.seen.settings.HarnessNoteSettings)
+			return harnessShownName(folder) + " holds " + harnessHolds(names) + ": " + harnessNoteNames(names, self.seen.settings.HarnessNoteSettings)
 		}
 	}
 	repos := []string{}

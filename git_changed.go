@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
+//go:build !ios_extension && !sidecar_http
 
 // What a git command changed, as lines of ours behind git's own, which stand to the byte (CO-280):
 //
@@ -123,7 +123,7 @@ func (self *gitChanged) ended(ctx context.Context, repository *GitRepository) {
 	case self.commit != nil:
 		say(self.commitText(settings.HarnessNoteSettings))
 	case before.branch != after.branch && after.branch != "":
-		say("on the branch " + gitNoteName(after.branch) + " now" + gitAtText(after.head))
+		say("on the branch " + harnessShownName(after.branch) + " now" + gitAtText(after.head))
 	case !gitOidEqual(before.head, after.head):
 		say(self.headText(ctx, repository, before, after))
 	}
@@ -142,7 +142,7 @@ func (self *gitChanged) ended(ctx context.Context, repository *GitRepository) {
 	}{{"made", after.worktrees, before.worktrees}, {"removed", before.worktrees, after.worktrees}} {
 		for _, name := range one.has {
 			if !slices.Contains(one.than, name) {
-				say(one.how + " the worktree " + gitNoteName(path.Base(name)))
+				say(one.how + " the worktree " + harnessShownName(path.Base(name)))
 			}
 		}
 	}
@@ -173,7 +173,7 @@ func gitCountedText(files []*gitCountedFile, settings *HarnessNoteSettings) stri
 		}
 		lineCount += max(0, file.lineCount)
 		if len(shown) < settings.NameCount {
-			text := gitNoteName(file.name)
+			text := harnessShownName(file.name)
 			if 0 <= file.lineCount && 1 < len(files) {
 				text += " (" + harnessCounted(file.lineCount, "line", "lines") + ")"
 			}
@@ -221,7 +221,7 @@ func (self *gitChanged) commitText(settings *HarnessNoteSettings) string {
 }
 
 func (self *gitChanged) pushText(ctx context.Context, repository *GitRepository, settings *HarnessNoteSettings) string {
-	text := "pushed " + harnessCounted(len(self.push.Commits), "commit", "commits") + " to " + gitNoteName(cmp.Or(self.push.RemoteBranch, self.push.Branch))
+	text := "pushed " + harnessCounted(len(self.push.Commits), "commit", "commits") + " to " + harnessShownName(cmp.Or(self.push.RemoteBranch, self.push.Branch))
 	if self.push.NewTip == nil {
 		return text
 	}
@@ -247,7 +247,7 @@ func (self *gitChanged) pushText(ctx context.Context, repository *GitRepository,
 func (self *gitChanged) headText(ctx context.Context, repository *GitRepository, before *gitMark, after *gitMark) string {
 	name := "HEAD"
 	if after.branch != "" {
-		name = gitNoteName(after.branch)
+		name = harnessShownName(after.branch)
 	}
 	if before.head == nil || after.head == nil {
 		return name + " is" + strings.TrimPrefix(gitAtText(after.head), ",") + " now"
@@ -296,11 +296,7 @@ func (self *gitChanged) stagedText(ctx context.Context, repository *GitRepositor
 		lines = append(lines, "staged "+gitCountedText(staged, settings))
 	}
 	if len(unstaged) != 0 {
-		names := []string{}
-		for _, name := range unstaged {
-			names = append(names, gitNoteName(name))
-		}
-		lines = append(lines, "unstaged "+harnessCounted(len(unstaged), "file", "files")+": "+harnessNoteNames(names, settings)+". What the worktree holds is as it was")
+		lines = append(lines, "unstaged "+harnessCounted(len(unstaged), "file", "files")+": "+harnessNoteNames(unstaged, settings)+". What the worktree holds is as it was")
 	}
 	return strings.Join(lines, "\n")
 }
@@ -441,7 +437,7 @@ func (self *gitChanged) refsText(before *gitMark, after *gitMark, settings *Harn
 		} else {
 			continue
 		}
-		short = gitNoteName(short)
+		short = harnessShownName(short)
 		switch {
 		case what == "" && stands:
 			// what a fetch brought changes no file here
@@ -471,7 +467,7 @@ func (self *gitChanged) text(result *GitResult, unsaid string) string {
 	lines := []string{}
 	if self.command == "init" && result.ExitCode == 0 {
 		// nothing was open before it
-		if folder := gitNoteName(self.folder); strings.HasPrefix(result.Stdout, "Reinitialized ") {
+		if folder := harnessShownName(self.folder); strings.HasPrefix(result.Stdout, "Reinitialized ") {
 			return "[sidecar] Nothing was changed: " + folder + " is a Git repository already\n"
 		} else {
 			return "[sidecar] made the Git repository " + folder + ", which has no commit yet\n"

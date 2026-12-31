@@ -27,11 +27,10 @@ const (
 
 func init() {
 	registerUrCommand(&urCommand{
-		name:     "timezone",
-		usage:    "  ur timezone [<name>...] [--network=<network>]",
-		summary:  "The time zone your network's times are shown in, or set it for all of its devices",
-		examples: "ur timezone                    which one it is\nur timezone America/Chicago    set it",
-		run:      runUrTimeZone,
+		name:    "timezone",
+		usage:   "  ur timezone [<name>...] [--network=<network>]",
+		summary: "The time zone that your network's times are shown in, or set it for all of its devices",
+		run:     runUrTimeZone,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urTimeZoneMethods)
 }

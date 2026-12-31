@@ -126,7 +126,7 @@ func TestHarnessEditOfTheNetworkHoldsToItsRules(t *testing.T) {
 		"folder": "the path is a folder",
 		"branch": "a file is written on its repository's main version",
 		"binary": "is saved as text",
-		"none":   `no repository has the name or id "zebra"`,
+		"none":   `there is no repository "zebra"`,
 		"slash":  "a path that ends with / is a folder",
 	} {
 		if !strings.Contains(answers[id], want) {

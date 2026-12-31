@@ -78,7 +78,7 @@ var everyChanging = map[string]*everyChange{
 
 // The commands of ur bash that only read, print or run nothing else.
 var everyReading = strings.Fields(`[ arch b2sum base32 base64 basename basenc bc cal cat cksum cmp column comm cut date df diff dir dirname du echo egrep expand expr factor false fgrep file fmt fold grep
-	groups hd head hexdump hostname id join jq logname ls md5sum ncal nl nproc numfmt od paste pathchk pr printenv printf ptx pwd readlink realpath rev rg seq sha1sum sha224sum sha256sum sha384sum
+	groups hd head hexdump hostname id ifconfig join jq logname ls md5sum ncal nl nproc numfmt od paste pathchk pr printenv printf ptx pwd readlink realpath rev rg seq sha1sum sha224sum sha256sum sha384sum
 	sha512sum shasum shuf sleep stat strings sum sync tac tail test tr tree true tsort tty uname unexpand uniq vdir wc which whoami xxd yes zcat`)
 
 // The tools that may change something and change no file: what they change, their own answers tell. A tool that writes files
@@ -88,6 +88,7 @@ var everyOtherTool = map[string]string{
 	"agent_launch": "starts an agent", "agent_prompt": "gives an agent its next work", "agent_stop": "stops an agent", "job_stop": "stops a command that runs behind the turn",
 	"context_edit": "what the agent itself still reads", "work_plan": "the run's plan", "work_items": "the items of that plan",
 	"thread_file": "what waits for the person", "report_problem": "a report, once the person sends it", "record_append": "one record, whose id it answers",
+	"go_build": "a program that is to run later", "go_run": "whatever the program asks for", "repo_create": "a repository, once the person says yes",
 	"enclave_create": "an enclave", "enclave_delete": "the same", "enclave_start": "the same", "enclave_stop": "the same",
 	// no command of ours, and nobody sees which files it touched
 	"bash": "whatever the shell of an enclave's container does", "ssh_exec": "whatever another computer's shell does",

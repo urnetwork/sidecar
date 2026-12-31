@@ -384,14 +384,14 @@ func gitRunClone(ctx context.Context, args *GitRunArgs, settings *GitSettings, r
 	repository, result, err := GitClone(ctx, cloneArgs)
 	if errors.Is(err, ErrGitCloneTargetNotEmpty) {
 		// as git, which looks at the folder before it says that it clones
-		out.err("fatal: destination path '" + dir + "' already exists and is not an empty directory.")
+		out.err("fatal: destination path " + gitQuotedName(dir) + " already exists and is not an empty directory.")
 		out.exitCode = 128
 		if args.cloned != nil {
 			args.cloned(&gitCloned{url: url, isTaken: true, isBusy: errors.Is(err, errGitCloneBusy)})
 		}
 		return nil
 	}
-	out.err("Cloning into '" + dir + "'...")
+	out.err("Cloning into " + gitQuotedName(dir) + "...")
 	if err != nil {
 		return err
 	}

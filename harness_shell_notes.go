@@ -734,10 +734,10 @@ func (self *harnessShellNoter) holds(ctx context.Context) []string {
 		case names == nil:
 		case len(names) == 0:
 			if self.memory.emptiedText(name) == "" {
-				lines = append(lines, HarnessSanitizeLine(name)+" is empty")
+				lines = append(lines, harnessShownName(name)+" is empty")
 			}
 		default:
-			lines = append(lines, HarnessSanitizeLine(name)+" holds "+harnessHolds(names)+": "+harnessNoteNames(names, self.seen.settings.HarnessNoteSettings))
+			lines = append(lines, harnessShownName(name)+" holds "+harnessHolds(names)+": "+harnessNoteNames(names, self.seen.settings.HarnessNoteSettings))
 		}
 	}
 	return lines
@@ -924,7 +924,7 @@ func (self *harnessShellNoter) changedInWorkspace() *harnessShellChanged {
 	}
 	lines := []string{}
 	for _, clone := range clones {
-		lines = append(lines, HarnessSanitizeLine(clone)+" was a clone, and what wasn't pushed from it is gone with it")
+		lines = append(lines, harnessShownName(clone)+" was a clone, and what wasn't pushed from it is gone with it")
 	}
 	if isNew && !self.memory.isTold("own folder") {
 		lines = append(lines, harnessShellFolder+" is your own folder. Your person never sees it: what they asked for goes under "+evsPlaceRoot)
@@ -950,10 +950,11 @@ func (self *harnessShellNoter) readBefore(save *harnessShellSave) []string {
 	for _, read := range self.seen.reads[:save.readCount] {
 		if name := self.shown(read.place); read.place != save.place && !slices.Contains(names, name) {
 			names = append(names, name)
+			text := harnessShownName(name)
 			if table := ToolTableOf(read.place.path, read.content); table != nil {
-				name += harnessTableWords(harnessFileFacts(read, table, zone))
+				text += harnessTableWords(harnessFileFacts(read, table, zone))
 			}
-			said = append(said, name)
+			said = append(said, text)
 		}
 	}
 	return said
@@ -963,7 +964,7 @@ func (self *harnessShellNoter) readBefore(save *harnessShellSave) []string {
 func (self *harnessShellNoter) tablesBefore() []string {
 	said := []string{}
 	for _, table := range self.memory.tablesRead() {
-		said = append(said, table.name+harnessTableWords(table.facts))
+		said = append(said, harnessShownName(table.name)+harnessTableWords(table.facts))
 	}
 	return said
 }
@@ -1225,7 +1226,7 @@ func (self *harnessShellNoter) filesRead(ctx context.Context) string {
 	blocks, counts := [][]string{}, []int{}
 	for _, file := range files {
 		if file.said != "" {
-			blocks, counts = append(blocks, []string{HarnessSanitizeLine(file.name) + "  " + file.said}), append(counts, 1)
+			blocks, counts = append(blocks, []string{harnessShownName(file.name) + "  " + file.said}), append(counts, 1)
 		}
 	}
 	if shared != "" {
@@ -1244,7 +1245,7 @@ func (self *harnessShellNoter) filesRead(ctx context.Context) string {
 			content := settings.text(file.read.content)
 			odd := (&harnessChange{path: file.name, after: content, sources: self.sourceTables()}).tableLines(settings.HarnessNoteSettings)
 			if len(odd) != 0 && !self.memory.isTold(fmt.Sprintf("own\x00%s\x00%d", file.name, file.read.version.Version)) {
-				lines = append([]string{HarnessSanitizeLine(file.name) + ", which this run wrote:"}, odd...)
+				lines = append([]string{harnessShownName(file.name) + ", which this run wrote:"}, odd...)
 			}
 		} else if readCount <= settings.ReadCount {
 			if older := self.older(ctx, file.read); older != "" {
@@ -1267,7 +1268,7 @@ func (self *harnessShellNoter) filesRead(ctx context.Context) string {
 func (self *harnessShellNoter) isPrinted(name string, fact string) bool {
 	for line := range strings.Lines(self.stderr) {
 		for part := range strings.SplitSeq(line, "; ") {
-			if _, said, ok := strings.Cut(part, name+" has "); ok && strings.Contains(" "+strings.TrimSpace(said)+",", " "+fact+",") {
+			if _, said, ok := strings.Cut(part, harnessShownName(name)+" has "); ok && strings.Contains(" "+strings.TrimSpace(said)+",", " "+fact+",") {
 				return true
 			}
 		}
@@ -1318,11 +1319,11 @@ func (self *harnessShellNoter) goneFrom(ctx context.Context) []string {
 			if len(gone) == 0 {
 				continue
 			}
-			name, more := HarnessSanitizeLine(self.shown(*place)), ""
+			name, more := self.shown(*place), ""
 			if 1 < len(gone) {
 				more = " and " + harnessCounted(len(gone)-1, "more line", "more lines")
 			}
-			lines = append(lines, fmt.Sprintf("Version %d of %s had %s%s, which isn't in it any more. That version: ur evs read %s --version %d", version, name,
+			lines = append(lines, fmt.Sprintf("Version %d of %s had %s%s, which isn't in it any more. That version: ur evs read %s --version %d", version, harnessShownName(name),
 				strconv.Quote(harnessNoteLine(gone[0], 0, settings.HarnessNoteSettings)), more, harnessNoteWord(name), version))
 			break
 		}

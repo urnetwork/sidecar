@@ -193,7 +193,7 @@ func (self *GitRepository) Add(ctx context.Context, args *GitAddArgs) error {
 		}
 		info, err := self.fileSystem.Lstat(spec)
 		if err != nil {
-			return fmt.Errorf("%w: '%s'", ErrGitPathspecUnmatched, spec)
+			return fmt.Errorf("%w: %s", ErrGitPathspecUnmatched, gitQuotedName(spec))
 		}
 		if ignored, err := ignore.Ignored(spec, info.IsDir()); err != nil {
 			return err
@@ -266,13 +266,13 @@ func (self *GitRepository) Rm(ctx context.Context, args *GitRmArgs) ([]string, e
 		for _, entry := range index.Entries {
 			if entry.Path == cleaned || cleaned == "" || strings.HasPrefix(entry.Path, cleaned+"/") {
 				if entry.Path != cleaned && !args.Recursive {
-					return nil, fmt.Errorf("%w: '%s'", ErrGitRmRecursive, spec)
+					return nil, fmt.Errorf("%w: %s", ErrGitRmRecursive, gitQuotedName(spec))
 				}
 				matched = append(matched, entry)
 			}
 		}
 		if len(matched) == 0 {
-			return nil, fmt.Errorf("%w: '%s'", ErrGitPathspecUnmatched, spec)
+			return nil, fmt.Errorf("%w: %s", ErrGitPathspecUnmatched, gitQuotedName(spec))
 		}
 		for _, entry := range matched {
 			if !args.Force && entry.Stage == 0 {
@@ -331,7 +331,7 @@ func (self *GitRepository) Mv(ctx context.Context, sources []string, destination
 	if info, err := self.fileSystem.Lstat(target); err == nil && info.IsDir() && target != "" {
 		intoDirectory = true
 	} else if 1 < len(sources) {
-		return fmt.Errorf("%w: destination '%s' is not a directory", ErrGitMvExists, destination)
+		return fmt.Errorf("%w: destination %s is not a directory", ErrGitMvExists, gitQuotedName(destination))
 	}
 	for _, source := range sources {
 		from, err := gitCleanPathspec(source)
@@ -349,10 +349,10 @@ func (self *GitRepository) Mv(ctx context.Context, sources []string, destination
 			}
 		}
 		if len(moved) == 0 {
-			return fmt.Errorf("%w: not under version control, source=%s, destination=%s", ErrGitPathspecUnmatched, from, to)
+			return fmt.Errorf("%w: not under version control, source=%s, destination=%s", ErrGitPathspecUnmatched, harnessShownName(from), harnessShownName(to))
 		}
 		if _, err := self.fileSystem.Lstat(to); err == nil {
-			return fmt.Errorf("%w: source=%s, destination=%s", ErrGitMvExists, from, to)
+			return fmt.Errorf("%w: source=%s, destination=%s", ErrGitMvExists, harnessShownName(from), harnessShownName(to))
 		}
 		if err := gitCheckPath(to, 0); err != nil {
 			return err

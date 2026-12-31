@@ -191,7 +191,7 @@ func (self *harnessFolderTool) list(ctx context.Context, call *HarnessCall, args
 		}
 		lines := []string{}
 		for _, folder := range folders {
-			line := folder.Name
+			line := harnessShownName(folder.Name)
 			if folder.Place != "" {
 				line += " (" + folder.Place + ")"
 			}
@@ -223,10 +223,10 @@ func (self *harnessFolderTool) list(ctx context.Context, call *HarnessCall, args
 			break
 		}
 		if entry.Directory {
-			lines = append(lines, entry.Name+"/")
+			lines = append(lines, harnessShownName(entry.Name)+"/")
 			continue
 		}
-		line := fmt.Sprintf("%s  %d bytes", entry.Name, entry.ByteCount)
+		line := fmt.Sprintf("%s  %d bytes", harnessShownName(entry.Name), entry.ByteCount)
 		if 0 < entry.ModifiedMs {
 			line += "  " + zone.MillisText(entry.ModifiedMs)
 		}
@@ -262,7 +262,7 @@ func (self *harnessFolderTool) read(ctx context.Context, call *HarnessCall, args
 			return nil, err
 		}
 		// what others may have written is in the workspace now, where nothing says so when it is read
-		return &HarnessToolResult{Text: fmt.Sprintf("Copied %s to %s.", harnessFormatSize(len(data)), held), Trust: HarnessToolUntrusted, writtenPath: held}, nil
+		return &HarnessToolResult{Text: fmt.Sprintf("Copied %s to %s.", harnessFormatSize(len(data)), harnessShownName(held)), Trust: HarnessToolUntrusted, writtenPath: held}, nil
 	}
 	data, more, err := use.read(ctx, args.Path, int64(self.settings.OutputByteCount))
 	if err != nil {
@@ -310,7 +310,7 @@ func (self *harnessFolderTool) write(ctx context.Context, call *HarnessCall, arg
 			return nil, err
 		}
 		if data, _, err = workspace.ReadFile(args.From, use.settings.FileByteCount); errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf("there is no %s in your workspace", args.From)
+			return nil, fmt.Errorf("there is no %s in your workspace", harnessShownName(args.From))
 		} else if err != nil {
 			return nil, err
 		}
@@ -352,7 +352,7 @@ func (self *harnessFolderTool) write(ctx context.Context, call *HarnessCall, arg
 			return nil, err
 		}
 	}
-	place := HarnessSanitizeLine(args.Path + " in " + use.folder.Name)
+	place := harnessShownName(args.Path) + " in " + harnessShownName(use.folder.Name)
 	if isSame && isOwn {
 		return harnessFolderChanged("Nothing was changed: " + place + " held that already"), nil
 	}
@@ -404,7 +404,7 @@ func (self *harnessFolderTool) remove(ctx context.Context, call *HarnessCall, ar
 			return nil, err
 		}
 	}
-	return harnessFolderChanged("deleted " + HarnessSanitizeLine(args.Path+" in "+use.folder.Name)), nil
+	return harnessFolderChanged("deleted " + harnessShownName(args.Path) + " in " + harnessShownName(use.folder.Name)), nil
 }
 
 // Asks the person for one change, and does it under their yes alone. A yes is for one use: where the session was allowed

@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/urnetwork/sidecar/ownline"
 )
 
 // One file or input as a table. Its rows have the numbers that a spreadsheet gives them, where the header is row 1.
@@ -46,7 +48,7 @@ type tableForm struct {
 var separatorNames = map[string]string{",": "CSV", "\t": "TSV", ";": "CSV with semicolons", "|": "CSV with bars"}
 
 func readTable(name string, data []byte, form tableForm, settings *Settings) (*table, error) {
-	where := name
+	where := ownline.Name(name)
 	if where == "" {
 		where = "the input"
 	}
@@ -157,8 +159,11 @@ func (self *table) in() string {
 	if self.name == "" {
 		return ""
 	}
-	return " of " + self.name
+	return " of " + self.shownName()
 }
+
+// The file's name in a sentence.
+func (self *table) shownName() string { return ownline.Name(self.name) }
 
 // A list of names, the first few by themselves and the rest by their count.
 func named(names []string, settings *Settings) string {

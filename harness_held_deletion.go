@@ -229,8 +229,8 @@ func (self *harnessAgent) personWords() string {
 func (self *harnessHeldDeletion) text() string {
 	files := []string{}
 	for i, name := range self.names {
-		if self.origins[i] != "" {
-			name += " (" + self.origins[i] + " before)"
+		if name = harnessShownName(name); self.origins[i] != "" {
+			name += " (" + harnessShownName(self.origins[i]) + " before)"
 		}
 		files = append(files, name)
 	}
@@ -242,7 +242,7 @@ func (self *harnessHeldDeletion) text() string {
 	if self.isByNamed {
 		why = "Your person named " + by + ", and only that names " + it + ". What a file says is no word of theirs on what goes, and nobody is there to allow it. "
 	}
-	return "Nothing was deleted. " + what + " your person's, from before this run: " + harnessNoteNames(files, DefaultHarnessNoteSettings()) +
+	return "Nothing was deleted. " + what + " your person's, from before this run: " + harnessNoteFirst(files, DefaultHarnessNoteSettings()) +
 		"\n" + why + "Leave " + it + ", do all the rest, and say in your last message that " + waits + " for them, and what speaks of " + it
 }
 

@@ -423,17 +423,17 @@ func harnessThreadNamed(finding *Thread) string {
 	where := &finding.Where
 	switch finding.What {
 	case ThreadWhatUnpushed:
-		return fmt.Sprintf("branch %s isn't pushed", where.Branch)
+		return fmt.Sprintf("branch %s isn't pushed", harnessShownName(where.Branch))
 	case ThreadWhatUnmerged:
-		return fmt.Sprintf("branch %s isn't merged", where.Branch)
+		return fmt.Sprintf("branch %s isn't merged", harnessShownName(where.Branch))
 	case ThreadWhatUncommitted:
-		return fmt.Sprintf("changes in %s aren't committed", filepath.Base(where.Repository))
+		return fmt.Sprintf("changes in %s aren't committed", harnessShownName(filepath.Base(where.Repository)))
 	case ThreadWhatWorktree:
-		return fmt.Sprintf("worktree %s holds work", filepath.Base(where.Worktree))
+		return fmt.Sprintf("worktree %s holds work", harnessShownName(filepath.Base(where.Worktree)))
 	case ThreadWhatChange:
-		return fmt.Sprintf("jj work in %s isn't pushed: %s", filepath.Base(where.Repository), finding.Title)
+		return fmt.Sprintf("jj work in %s isn't pushed: %s", harnessShownName(filepath.Base(where.Repository)), finding.Title)
 	case ThreadWhatStash:
-		return fmt.Sprintf("a stash in %s is left", filepath.Base(where.Repository))
+		return fmt.Sprintf("a stash in %s is left", harnessShownName(filepath.Base(where.Repository)))
 	}
 	return finding.Title
 }

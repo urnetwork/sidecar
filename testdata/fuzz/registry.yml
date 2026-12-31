@@ -509,6 +509,13 @@ rows:
     targets:
       - {name: FuzzTlsRouteTable, package: ".", reference: testTlsRouteReference}
 
+  - id: names-in-lines
+    spec: "DESIGN-COMPUTE.md 31.5 (SKL-21): FuzzNameStaysOnItsLine, a name in a line of ours one line whatever it holds, never beginning as ours do, and the same name again where a shell reads it"
+    owner: HARN-M11-05
+    milestone: M16
+    targets:
+      - {name: FuzzNameStaysOnItsLine, package: ownline}
+
   - id: jj-state
     spec: "DESIGN-THIRD-PASS.md 52.5: FuzzThreadJjState, the readers of jj's own files total on anything a hostile repository holds, refusing without a panic, only commit ids, git ref names and change ids of the right shape coming out"
     owner: GIT-M13-02

@@ -111,7 +111,7 @@ func (self *harnessEditReplacement) added(content string, name string, label fun
 					near = "below"
 				}
 				return nil, nil, &harnessEditReason{text: fmt.Sprintf("%s stands %d times in %s, in lines %s. Give the line %s it as well",
-					label(field), len(places), name, harnessLineNumbers(places), near)}
+					label(field), len(places), harnessShownName(name), harnessLineNumbers(places), near)}
 			}
 			if len(places) == 1 {
 				if from, to, newText = places[0], places[0]+lineCount, reading.newText; reading.note != "" {
@@ -121,7 +121,7 @@ func (self *harnessEditReplacement) added(content string, name string, label fun
 			}
 		}
 		if from == len(layout.lines) {
-			return nil, nil, harnessEditNear(content, beside, name, label(field))
+			return nil, nil, harnessEditNear(content, beside, harnessShownName(name), label(field))
 		}
 	}
 	lines := strings.Split(strings.TrimSuffix(newText, "\n"), "\n")

@@ -118,6 +118,7 @@ func (self *harnessEditMatch) takeLineEnd(content string, later []*harnessEditMa
 // content, the text of the file named name, with edits applied, each matched once against content as it was, never
 // overlapping. readSo says what of the edits was read another way than it was written.
 func harnessApplyEdits(content string, edits []*harnessEditReplacement, name string) (edited string, readSo []string, err error) {
+	shown := harnessShownName(name)
 	refusal := &harnessEditRefusal{}
 	label := func(index int, text string) string {
 		if len(edits) == 1 {
@@ -152,7 +153,7 @@ func harnessApplyEdits(content string, edits []*harnessEditReplacement, name str
 		oldText, newText := harnessEditLineEnds(edit.OldText), harnessEditLineEnds(edit.NewText)
 		isSame = isSame && oldText == newText
 		if oldText == "" {
-			refuse(&harnessEditReason{text: label(i, "oldText") + " is empty. It is the text of " + name + " that newText takes the place of. To add newText and replace nothing, give after, before or atEnd"})
+			refuse(&harnessEditReason{text: label(i, "oldText") + " is empty. It is the text of " + shown + " that newText takes the place of. To add newText and replace nothing, give after, before or atEnd"})
 			continue
 		}
 		count := strings.Count(content, oldText)
@@ -170,10 +171,10 @@ func harnessApplyEdits(content string, edits []*harnessEditReplacement, name str
 		}
 		switch {
 		case count == 0:
-			refuse(harnessEditNear(content, oldText, name, label(i, "oldText")))
+			refuse(harnessEditNear(content, oldText, shown, label(i, "oldText")))
 		case 1 < count:
 			refuse(&harnessEditReason{text: fmt.Sprintf("%s stands %d times in %s, %s. Give more of the text around the one that you mean",
-				label(i, "oldText"), count, name, harnessEditPlaces(content, oldText))})
+				label(i, "oldText"), count, shown, harnessEditPlaces(content, oldText))})
 		default:
 			matches = append(matches, &harnessEditMatch{editIndex: i, at: strings.Index(content, oldText), length: len(oldText), newText: newText})
 		}
@@ -185,7 +186,7 @@ func harnessApplyEdits(content string, edits []*harnessEditReplacement, name str
 	for i := 1; i < len(matches); i += 1 {
 		previous, current := matches[i-1], matches[i]
 		if current.at < previous.at+previous.length {
-			refuse(&harnessEditReason{text: fmt.Sprintf("edits[%d] and edits[%d] overlap in %s. Make one edit of them", previous.editIndex, current.editIndex, name)})
+			refuse(&harnessEditReason{text: fmt.Sprintf("edits[%d] and edits[%d] overlap in %s. Make one edit of them", previous.editIndex, current.editIndex, shown)})
 		}
 	}
 	if len(refusal.reasons) != 0 {
@@ -215,7 +216,7 @@ func harnessApplyEdits(content string, edits []*harnessEditReplacement, name str
 	case isSame:
 		refuse(&harnessEditReason{text: "in each edit oldText and newText are the same"})
 	default:
-		refuse(&harnessEditReason{text: name + " already has the text that the edits make"})
+		refuse(&harnessEditReason{text: shown + " already has the text that the edits make"})
 	}
 	return "", nil, refusal
 }

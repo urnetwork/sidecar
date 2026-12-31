@@ -481,10 +481,10 @@ func (self *harnessFormLine) scriptText(name string, now string, canEdit bool, s
 	quote := func(line string) string { return strconv.Quote(harnessNoteLine(strings.TrimSpace(line), 0, settings)) }
 	first, _, _ := strings.Cut(now, "\n")
 	text := fmt.Sprintf("%s wasn't changed: line %d, its %s %s, would be gone, and %s would stand in its place",
-		HarnessSanitizeLine(name), self.at+1, self.what, quote(self.line()), quote(first))
+		harnessShownName(name), self.at+1, self.what, quote(self.line()), quote(first))
 	replace, add := self.replacing(name, now), self.adding(name, now)
 	if !canEdit || replace == "" || add == "" {
-		return text + fmt.Sprintf("\nTo take the %s out all the same, have the script change the line below it with it. "+
+		return text + fmt.Sprintf("\nTo take the %s out all the same, have the script change the line below it with it\n"+
 			"To keep it and add a line below, add in sed with a, and not with c or s", self.what)
 	}
 	return text + "\nTo take the " + self.what + " out all the same, call edit with " + replace + "\nTo keep it and add below it, call edit with " + add

@@ -27,9 +27,9 @@ func TestEachLineOfOursIsOurs(t *testing.T) {
 		return func(says ...string) { steps = append(steps, &step{tool: tool, args: args, says: says}) }
 	}
 	// a replacement
-	add(script(`sed -i 's/Pier 6/Dock 9/' /evs/house/list.csv`))("1 of the 2 places held another number, \"Pier 63\" and not \"Pier 6\", and says \"Dock 93\" now: /evs/house/list.csv:", "  to put that line back: ur evs undo /evs/house/list.csv --version 4 --line ",
+	add(script(`sed -i 's/Pier 6/Dock 9/' /evs/house/list.csv`))("1 of the 2 places held another number, \"Pier 63\" and not \"Pier 6\", and says \"Dock 93\" now: /evs/house/list.csv:2", "  to put that line back: ur evs undo /evs/house/list.csv --version 4 --line 2",
 		"\"Pier 6\" still stands in 1 file that this command didn't change:", "  /evs/house/keys.md:1  \"spare: Pier 6, locker 2\"", "changed /evs/house/list.csv: 2 lines changed", "version 3 of it is kept: ur evs read ")
-	add(script(`sed -i '2s/Quay 1/Pier 6/' /evs/house/log.csv`))("The place held another number, \"Quay 12\" and not \"Quay 1\", ", "  to put that line back: ur evs undo /evs/house/log.csv --version 4 --line 2")
+	add(script(`sed -i '2s/Quay 1/Pier 6/' /evs/house/log.csv`))("The place held another number, \"Quay 12\" and not \"Quay 1\", and says \"Pier 62\" now: ", "  to put that line back: ur evs undo /evs/house/log.csv --version 4 --line 2")
 	add(script(`sed -i 's/Pier 6/Dock 9/' /evs/house/keys.md`))("\"Pier 6\" stands in none of the ")
 	// what a search didn't look at, and what a file held before
 	add(script(`grep -rn "brass anchor" /evs/house/bills`))("Nothing holds \"brass anchor\", nor a word like it, in the 2 files searched: ", "Not searched: ")
@@ -46,7 +46,7 @@ func TestEachLineOfOursIsOurs(t *testing.T) {
 	add(script(`mkdir /evs/house/attic/a /evs/house/attic/b`))("made 2 folders: /evs/house/attic/a, /evs/house/attic/b. They are empty: ")
 	add(script(`mv /evs/house/keys.md /evs/house/nowhere/keys.md`))("exit 1", "the folder /evs/house/nowhere isn't there")
 	add(script(`cp /evs/house/keys.md /evs/house/nowhere/keys.md`))("the folder /evs/house/nowhere isn't there")
-	add(script(`mv /evs/house/keys.md /evs/plum/`))("Nothing was moved: /evs/house/keys.md is where it was, ", "A new repository is made by your person alone. ")
+	add(script(`mv /evs/house/keys.md /evs/plum/`))("Nothing was moved: /evs/house/keys.md is where it was, ", "Your person named no repository \"plum\", and only they make one. ")
 	add(script(`sed -i 's/Dock 9/Pier 6' /evs/house/keys.md`))("sed: the last / is missing. The form is s/old/new/")
 	add(script(`sed -n '/[a/p' /evs/house/keys.md`))("sed: a [ is never closed. For the character itself, write \\[")
 	add(script(`sed -i 's/anchor/rope/' /evs/house/keys.md`))("Nothing was changed: no line of /evs/house/keys.md fits s/anchor/rope/")
@@ -61,7 +61,7 @@ func TestEachLineOfOursIsOurs(t *testing.T) {
 	// what isn't there
 	add(script(`cat /evs/house/3/a.csv`))("/evs/house/3/a.csv isn't there. There are /evs/house/1/a.csv and /evs/house/2/a.csv")
 	add(script(`cat /evs/house/bills/oar.txt`))("/evs/house/bills/oar.txt isn't there. /evs/house/bills holds 2 files: rope.md, tar.md")
-	add(script(`mv /evs/house/list.csv /evs/cellar/`))("Nothing was moved: /evs/house/list.csv is where it was, and can be changed there", "Your person named no repository \"cellar\", and only they make one. ")
+	add(script(`mv /evs/house/list.csv /evs/cellar/`))("Nothing was moved: /evs/house/list.csv is where it was, and can be changed there", "Your person named no repository \"cellar\", and only they make one. Use one that there is: /evs/boat, /evs/house")
 	add(script(`mv /evs/house/list.csv /evs/cellar/`))("It is refused as at turn ")
 	// a deletion that a read text alone asks for
 	add(script(`cat /evs/house/note.md`))()

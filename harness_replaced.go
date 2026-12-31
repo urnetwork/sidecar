@@ -188,7 +188,7 @@ func (self *harnessShellNoter) oddReplacements() []string {
 		head += fmt.Sprintf("%s, %s and not %s", kind, harnessQuotedNames(longer, settings), text)
 		places := []string{}
 		for _, one := range odd {
-			place, now := HarnessSanitizeLine(one.name)+":"+strconv.Itoa(one.number), ""
+			place, now := harnessShownName(one.name)+":"+strconv.Itoa(one.number), ""
 			if after, isKnown := one.after(self.savedAs(one.name)); isKnown {
 				if now = after[one.from : len(after)-(len(one.line)-one.to)]; now != "" {
 					now = strconv.Quote(harnessNoteLine(now, 0, settings))
@@ -257,7 +257,7 @@ func (self *harnessShellNoter) lineBack(places []*harnessOddPlace) string {
 		if _, isKnown := one.after(save); !isKnown || save.madeAfter(one.saveCount) == 0 {
 			continue
 		}
-		call := fmt.Sprintf("ur evs undo %s --version %d --line ", harnessNoteWord(HarnessSanitizeLine(one.name)), save.madeAfter(one.saveCount))
+		call := fmt.Sprintf("ur evs undo %s --version %d --line ", harnessNoteWord(one.name), save.madeAfter(one.saveCount))
 		if number := strconv.Itoa(one.number); !slices.Contains(lines[call], number) {
 			if len(lines[call]) == 0 {
 				calls = append(calls, call)
@@ -447,7 +447,7 @@ func (self *harnessStillLook) file(ctx context.Context, place harnessShellPlace,
 func (self *harnessStillLook) notSearched() string {
 	said := []string{}
 	for _, name := range self.locked {
-		said = append(said, name+" (locked)")
+		said = append(said, harnessShownName(name)+" (locked)")
 	}
 	if 0 < self.unreadCount {
 		said = append(said, harnessCounted(self.unreadCount, "file", "files")+" that can't be shown here")
@@ -488,7 +488,7 @@ func (self *harnessStillLook) said(text string, check func(text string) string, 
 		if check(found.line) == found.line {
 			line = "  " + strconv.Quote(harnessNoteLine(found.line, harnessWholeIndex(found.line, text), settings))
 		}
-		lines = append(lines, fmt.Sprintf("  %s:%d%s", HarnessSanitizeLine(found.name), found.number, line))
+		lines = append(lines, fmt.Sprintf("  %s:%d%s", harnessShownName(found.name), found.number, line))
 	}
 	if rest != "" {
 		lines = append(lines, "  not searched: "+rest)
