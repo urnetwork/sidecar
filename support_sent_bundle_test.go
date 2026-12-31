@@ -268,7 +268,7 @@ func TestSupportSentBundleRefusesAnEnrollmentChangeWhileItWaits(t *testing.T) {
 		awaitSupportSentReadGeneration(t, fixture.running, 2)
 	})()
 	document, err := fixture.running.SupportSentBundleForNetwork(t.Context(), fixture.enrollment.networkId, supportSentReadClientRef)
-	if document != nil || !errors.Is(err, ErrSupportUnavailable) {
+	if document != nil || !errors.Is(err, ErrSupportBusy) {
 		t.Fatalf("the read that waited across enrollment replacement returned %+v, %v", document, err)
 	}
 	if fixture.clock.onWait.Load() != nil {
@@ -286,7 +286,7 @@ func TestSupportSentBundleRefusesAnEnrollmentChangeDuringRead(t *testing.T) {
 		fixture.enrollment.commitReplacement(t, fixture.running)
 	}
 	fixture.backend.afterOpen.Store(&rebind)
-	if document, err := fixture.running.SupportSentBundleForNetwork(t.Context(), fixture.enrollment.networkId, supportSentReadClientRef); document != nil || !errors.Is(err, ErrSupportUnavailable) {
+	if document, err := fixture.running.SupportSentBundleForNetwork(t.Context(), fixture.enrollment.networkId, supportSentReadClientRef); document != nil || !errors.Is(err, ErrSupportBusy) {
 		t.Fatalf("the read across enrollment replacement returned %+v, %v", document, err)
 	}
 	if fixture.backend.afterOpen.Load() != nil {
@@ -323,7 +323,7 @@ func TestSupportSentBundleRefusesRevocationDuringRead(t *testing.T) {
 		awaitSupportSentReadGeneration(t, fixture.running, 0)
 	}
 	fixture.backend.afterOpen.Store(&revoke)
-	if document, err := fixture.running.SupportSentBundleForNetwork(t.Context(), fixture.enrollment.networkId, supportSentReadClientRef); document != nil || !errors.Is(err, ErrSupportUnavailable) {
+	if document, err := fixture.running.SupportSentBundleForNetwork(t.Context(), fixture.enrollment.networkId, supportSentReadClientRef); document != nil || !errors.Is(err, ErrSupportBusy) {
 		t.Fatalf("the read across signed revocation returned %+v, %v", document, err)
 	}
 	if status := fixture.running.Status(); fixture.backend.afterOpen.Load() != nil ||
