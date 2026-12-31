@@ -175,11 +175,11 @@ func (self *harnessAgent) placeWrite(ctx context.Context, run *HarnessRun, toolC
 		if err == nil {
 			err = edit.oddChange(self, file, before, after, looked.result.Trust == HarnessToolUntrusted)
 		}
-		if err != nil && looked.result.Trust != HarnessToolUntrusted {
-			err = self.anothersRefusal(ctx, call, place, file, next.BaseVersion, edit, err, string(data), before, after)
-		}
 		if err != nil && looked.result.Trust == HarnessToolUntrusted {
 			err = harnessEditErrorOutside(err)
+		}
+		if err != nil && looked.result.Trust != HarnessToolUntrusted {
+			err = self.anothersRefusal(ctx, call, place, file, next.BaseVersion, edit, err, string(data), before, after)
 		}
 		if err != nil {
 			return nil, err
