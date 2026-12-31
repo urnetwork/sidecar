@@ -211,6 +211,29 @@ func (self *GitTool) oneWorktree(ctx context.Context, workspace *harnessWorkspac
 	return changed[0]
 }
 
+// The working copy of the only Git repository that the agent reaches, for a call of its own that names no folder: where the run
+// has no worktree yet, the call means that one. "" for none and for more than one, for one that isn't known to be git's, and for
+// a script's git, whose folder is known.
+func (self *GitTool) onlyRepository(ctx context.Context, call *HarnessCall, args []byte) string {
+	workspace := call.Workspace()
+	if self.jj || self.harness == nil || self.harness.network == nil || workspace.inContainer() || HarnessScriptFolder(ctx) != "" {
+		return ""
+	}
+	if len(self.clones(workspace, nil))+len(harnessCopiesOf(workspace)) != 0 {
+		return ""
+	}
+	if argv, err := gitToolArgv(args); err != nil {
+		return ""
+	} else if folder, _ := gitFolderOf(argv); folder != "" {
+		return ""
+	}
+	_, repoIds := harnessGitRepoIds(ctx, self.harness.network, self.harness.clock.Now())
+	if len(repoIds) != 1 || harnessRepoMode(ctx, self.harness.network, repoIds[0]) != scriptRefModeGit {
+		return ""
+	}
+	return harnessCopyFolder(repoIds[0])
+}
+
 // What the run tried to change in a repository of the network and couldn't (harness_open_facts.go), " Your change of a.md at
 // turn 3 wasn't made", "" for nothing: git finds no change there, and doesn't know why.
 func (self *HarnessCall) unmadeIn(ctx context.Context, repository *GitRepository) string {
