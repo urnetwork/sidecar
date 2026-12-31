@@ -128,7 +128,11 @@ func (self *harnessAgent) fileNotes(ctx context.Context, call *HarnessCall, out 
 		return first
 	}
 	seen := &harnessShellSeen{settings: settings, check: call.run.checkedText, reads: []*harnessShellRead{read}}
-	noter := &harnessShellNoter{look: look, places: places, seen: seen, stdout: out.Content, agentId: call.AgentId(), memory: self.runMemory(call.run.runId)}
+	if newest := look.read(ctx, read.place, 0); newest != nil && !newest.version.Copied && out.Version < newest.version.Version {
+		// an older one says what it is
+		seen.reads, seen.olderReads = nil, []*harnessOlderRead{{name: out.Path, version: out.Version}}
+	}
+	noter := &harnessShellNoter{look: look, places: places, seen: seen, stdout: out.Content, agentId: call.AgentId(), memory: self.runMemory(call.run.runId), isOpened: true}
 	files := noter.notes(ctx).files
 	if text := seen.check(string(read.content)); newest.text == nil {
 		newest.text = &text

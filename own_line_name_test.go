@@ -292,7 +292,7 @@ func TestNoNameSpeaksInALineOfOurs(t *testing.T) {
 		{name: "a file's versions", said: func(t *testing.T, name string) string {
 			before, after := "one\ntwo\n", "one\n"
 			versions := []*harnessFileVersion{{version: 4, time: "2026-05-04T09:30Z", text: &after}, {version: 2, time: "2026-05-03T09:30Z", text: &before}}
-			return harnessHistoryText("/evs/shed/"+name, versions, 1, settings) + "\n" + harnessOlderText("/evs/shed/"+name, versions, settings)
+			return harnessHistoryText("/evs/shed/"+name, versions, 1, settings) + "\n" + testOlderText("/evs/shed/"+name, versions, settings)
 		}},
 		{name: "the names in a folder", said: func(t *testing.T, name string) string { return listed(name).names() }},
 		{name: "what a folder holds", said: func(t *testing.T, name string) string { return listed(name).holds() }},

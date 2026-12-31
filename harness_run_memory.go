@@ -31,6 +31,10 @@ type harnessRunMemory struct {
 	// What was said, and at which turn.
 	said      map[string]int
 	byteCount int64
+	// The hints on one thing that were told, and whether beside the thing itself, and the versions that it read of a file
+	// that weren't the newest (harness_file_hints.go).
+	hints     map[string]bool
+	olderRead map[string][]uint64
 	// What the prompt at hand left open, whether it tried a change, and whether it changed a file of the network
 	// (harness_open_facts.go).
 	open           []*harnessOpenChange
