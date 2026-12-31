@@ -173,7 +173,7 @@ func (self *urUpdater) findInstall(ctx context.Context) (*urUpdateInstall, error
 			return nil, err
 		}
 		if owner != nil && self.urnetworkPackage(owner) {
-			return &urUpdateInstall{kind: urUpdateInstallPackage, who: fmt.Sprintf("a %s package (%s)", owner.manager, owner.name), owner: owner,
+			return &urUpdateInstall{kind: urUpdateInstallPackage, who: fmt.Sprintf("%s package (%s)", urUpdatePackageKind(owner.manager), owner.name), owner: owner,
 				path: self.settings.PackageBinPath, info: info}, nil
 		}
 		if owner != nil {

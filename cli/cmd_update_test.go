@@ -811,7 +811,7 @@ func TestUpdateOnlyThePersonUpdates(t *testing.T) {
 	world.harness = true
 	for _, args := range [][]string{{}, {"--yes"}, {"--rollback"}, {"--rollback", "--yes"}} {
 		code, _, stderr := world.update(&testTty{lines: []string{"y"}}, args...)
-		if code != urExitFailed || !strings.Contains(stderr, "never under a harness process") {
+		if code != urExitFailed || !strings.Contains(stderr, "only a person can install an update") {
 			t.Fatalf("an agent's %v: %d %q", args, code, stderr)
 		}
 	}
