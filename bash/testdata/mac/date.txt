@@ -1,0 +1,113 @@
+# What a Mac's /bin/date takes and GNU's has no meaning for, as bash/testdata/compat holds the rest of date. No case goes by
+# the moment that it runs at. The answers are from macOS 27.2.1, recorded on a Mac with
+# go test ./bash/compat -run TestDateDoesAsAMacs -record-mac, and the test needs none.
+
+## date
+normal: date -r 1780315384 -v+1d +%F
+normal: date -r 1780315384 -v-1d
+normal: date -r 1780315384 -v +2w '+%F %T'
+normal: date -r 1780315384 -v +3m +%F
+normal: date -r 1780315384 -v-2y +%F
+normal: date -r 1780315384 -v+90M '+%F %T'
+normal: date -r 1780315384 -v-13H '+%F %T'
+normal: date -r 1780315384 -v+100S '+%F %T'
+normal: date -r 1780315384 -v1d +%F
+normal: date -r 1780315384 -v12m -v24d -v18H -v0M -v0S '+%F %T'
+normal: date -r 1780315384 -v2027y +%F; date -r 1780315384 -v27y +%F
+normal: date -r 1780315384 -v5w '+%a %F'
+normal: date -r 1780315384 -vmon '+%a %F'; date -r 1780315384 -vsun '+%a %F'; date -r 1780315384 -vsat '+%a %F'
+normal: date -r 1780315384 -v+fri '+%a %F'; date -r 1780315384 -v-fri '+%a %F'
+normal: date -r 1780315384 -v+mon '+%a %F'; date -r 1780315384 -v-mon '+%a %F'
+normal: date -r 1780315384 -vfeb +%F; date -r 1780315384 -v+feb +%F; date -r 1780315384 -v-feb +%F
+normal: date -r 1780315384 -v+Friday +%F; date -r 1780315384 -v+TUES +%F; date -r 1780315384 -vDecember +%F
+normal: date -r 1780315384 -v1d -v+1m -v-1d +%F
+normal: date -r 1780315384 -v1d -v+1m -v-1d -v-fri '+%a %F'
+normal: date -r 1780315384 -v+1d -R
+normal: date -r 1780315384 -v+1d -Iseconds
+normal: TZ=Asia/Kolkata date -u -r 1780315384 -v0H '+%F %T %Z'
+normal: TZ=Asia/Kolkata date -r 1780315384 -v0H '+%F %T %Z'
+normal: date -r 1780315384 +%F
+normal: date -r 0; date -r -86400 +%F
+normal: date -j -f '%Y-%m-%d' '2026-05-02' +%F
+normal: date -j -f '%Y-%m-%d %H:%M:%S' '2026-05-02 09:30:00' +%s
+normal: date -jf '%Y-%m-%d %H:%M:%S' '2026-05-02 09:30:00'
+normal: date -j -f %s 1780315384 '+%F %T'
+normal: date -j -f '%d %b %Y' '2 May 2026' +%F; date -j -f '%B %d, %Y' 'September 9, 2026' +%F
+normal: date -j -f '%a %b %d %T %Y' 'Sat May 02 09:30:00 2026' +%FT%T
+normal: date -j -f '%m/%d/%y' '05/02/26' '+%A, %d %B %Y'
+normal: date -j -f '%Y%m%dT%H%M%SZ' '20260502T093000Z' '+%F %T'
+normal: date -j -f '%F %R' '2026-05-02 09:30' '+%F %R'; date -j -f '%D %r' '05/02/26 09:30:00 PM' '+%F %T'
+normal: date -j -f '%I:%M:%S %p %F' '12:05:00 AM 2026-05-02' '+%F %T'
+normal: TZ=Europe/Zurich date -j -f '%Y-%m-%dT%H:%M:%S%z' '2026-05-02T09:30:00-0500' '+%F %T %z'
+normal: TZ=Europe/Zurich date -j -f '%F %T %Z' '2026-05-02 09:30:00 GMT' '+%F %T %Z'
+normal: date -j -f '%Y %j' '2026 200' +%F; date -j -f '%Y %U %w' '2026 10 3' +%F; date -j -f '%Y %W %u' '2026 10 3' +%F
+normal: date -j -v+1m -v-1d -f '%F' '2026-05-01' +%F
+normal: date -j -f %F +%A 2026-05-02; date -j -f %F 2026-05-02 +%A
+normal: date -j 050209302027 '+%F %T'; date -j 0502093027.15 '+%F %T'; date -j 0930 +%T
+normal: echo $((($(date -j -f '%F %T' '2026-12-24 00:00:00' +%s) - $(date -j -f '%F %T' '2026-12-01 00:00:00' +%s)) / 86400))
+normal: for i in 1 2 3; do date -j -v+${i}m -f %F 2026-01-31 +%F; done
+normal: [ "$(date -j +%F)" = "$(date +%F)" ] && echo same; [ "$(date -v+0d +%F)" = "$(date +%F)" ] && echo same
+empty: date -r 1780315384 -v ''
+empty: date -r 1780315384 -v+
+empty: [ "$(date -j -f '' '' +%F)" = "$(date +%F)" ] && echo today
+empty: date -j -f '%F' '' +%F
+empty: date -j ''
+error: date -r 1780315384 -v+1x
+error: date -r 1780315384 -v5
+error: date -r 1780315384 -v+1.5d
+error: date -r 1780315384 -v+1h; date -r 1780315384 -v+1D; date -r 1780315384 -v+1Y
+error: date -r 1780315384 -v32d; date -r 1780315384 -v31d; date -r 1780315384 -v0d
+error: date -r 1780315384 -v13m; date -r 1780315384 -v0m; date -r 1780315384 -v7w; date -r 1780315384 -v24H; date -r 1780315384 -v60M; date -r 1780315384 -v60S
+error: date -r 1780315384 -v+1d+1m
+error: date -r 1780315384 -v+someday
+error: date -v
+error: date -j -f '%Y-%m-%d' 'next week' +%F
+error: date -j -f '%Y-%m-%d' '2026-13-01' +%F; date -j -f '%Y-%m-%d' '2026-05-32' +%F
+error: date -j -f '%Y-%m-%d' '02/05/2026' +%F
+error: date -j -f '%Y-%m-%d'
+error: date -j -f '%Y-%m-%d' +%F
+error: date -j -f
+error: date -j -f '%Q' 5 +%F
+error: date -j -f '%H:%M' '25:00' +%T; date -j -f '%I:%M %p' '13:05 PM' +%T
+error: date -j sometime; date -j 123; date -j 9999
+error: date -r 1e9; date -r 5.5; date -r oars
+corner: date -r 1769860800 -v+1m +%F
+corner: date -r 1769860800 -v+1m -v+1m +%F; date -r 1769860800 -v+2m +%F
+corner: date -r 1774915200 -v-1m +%F
+corner: date -r 1798588800 -v+2m +%F
+corner: date -r 1769860800 -vfeb +%F; date -r 1769860800 -v4m +%F; date -r 1769860800 -v+apr +%F
+corner: date -r 1709208000 -v+1y +%F; date -r 1709208000 -v+12m +%F; date -r 1709208000 -v2025y +%F
+corner: date -r 1769860800 -v31d -v+1m +%F; date -r 1769860800 -v+1m -v1d +%F; date -r 1769860800 -v1d -v+1m +%F
+corner: date -r 1798761600 -v+1d +%F; date -r 1767225600 -v-1S '+%F %T'
+corner: date -r 1780315384 -v-6m +%F; date -r 1780315384 -v+7m +%F; date -r 1780315384 -v-18m +%F
+corner: date -r 1780315384 -v0y +%F; date -r 1780315384 -v68y +%F; date -r 1780315384 -v69y +%F
+corner: date -r 1780315384 -v+0d +%F; date -r 1780315384 -v-0m +%F
+corner: TZ=Europe/Zurich date -r 1774695600 -v+1d; TZ=Europe/Zurich date -r 1774695600 -v+24H
+corner: TZ=Europe/Zurich date -r 1774661400 -v+1d; TZ=Europe/Zurich date -r 1792801800 -v+1d
+corner: TZ=Europe/Zurich date -r 1792888200 -v+1H; TZ=Europe/Zurich date -r 1792888200 -v+2H
+corner: TZ=America/New_York date -r 1772953200 -v2H -v30M
+corner: date -j -f '%Y-%m-%d' '2026-02-30' +%F
+corner: date -j -f '%Y-%m-%d' '2026-05-02 10:00' +%F
+corner: date -j -f '%Y-%m-%d' '20265-05-02' +%F
+corner: date -j -f '%y' 68 +%Y; date -j -f '%y' 69 +%Y; date -j -f '%C%y' 1926 +%Y
+corner: date -j -f '%d/%m/%Y' ' 2/05/2026' +%F; date -j -f '%Y-%m-%d ' '2026-05-02' +%F
+corner: date -j -f '%Y-%m-%d%%' '2026-05-02%' +%F
+corner: TZ=America/Chicago date -j -f '%F %T' '2026-03-08 02:30:00'; TZ=America/Chicago date -j -f '%F %T' '2026-11-01 01:30:00'
+
+# Where ours does otherwise.
+normal: touch -t 202611011000 1780315384; date -r 1780315384 +%F; rm 1780315384; date -r 1780315384 +%F
+differs: where a file has the number for its name it is the file that is meant, as with GNU's date, and a Mac reads the number
+normal: TZ=Europe/Zurich date -j -f '%Y-%m-%dT%H:%M:%S%z' '2026-05-02T09:30:00+01:00' '+%F %T %z'; date -j -f '%FT%T%z' '2026-05-02T09:30:00Z' +%s
+differs: the offsets that ISO 8601 writes, +01:00 and Z, are read too
+normal: date -j -f '%F %T %Z' '2026-05-02 09:30:00 PDT' '+%F %T'
+differs: the zones that date -d knows by name are read here too
+normal: date -j -f '%-d.%-m.%Y' '2.5.2026' +%F; date -j -f '%k:%M:%S' ' 9:30:00' +%T; date -j -f '%p %I:%M:%S' 'PM 09:30:00' +%T
+differs: flags and spaces that the output has are taken, and %p may stand before the hour
+error: date -r 1780315384 -v+month +%F
+differs: a name has to be a day's or a month's, whole or cut short, where a Mac goes by its first three letters alone and takes this for Monday
+error: date -j -f %s soon +%F; date -j -f %F 2026-05-00 +%F; date -j -f %Y%m%d%H%M 2026050209 +%F
+differs: what isn't there is refused, where a Mac answers 1970, the day before the month and the minute of now
+corner: TZ=Europe/Zurich date -r 1774609200 -v+mon; TZ=Europe/Zurich date -r 1790935200 -v+nov
+differs: a day or a month by its name keeps the time of day as -v+3d does, where a Mac's is an hour off once the clocks have changed
+corner: date -j -f %j 200 +%m-%d
+differs: the day of the year is one of this year, where a Mac reads it and goes by today
