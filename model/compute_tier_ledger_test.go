@@ -62,7 +62,6 @@ func TestComputeTierLedgerTablesAsPrinted(t *testing.T) {
 		"compute_charge_declared", "compute_overrun_question", "compute_op_binding", "compute_charge_binding",
 		"compute_account_storage_deleted_time", "compute_tier_store_sidecar", "compute_other_plan", "compute_other_plan_due",
 		"compute_other_plan_ref", "compute_credit_closed", "compute_auto_renew_monthly_start",
-		"compute_lot_chargeback",
 	}
 	for i, id := range order {
 		position, ok := index[id]
@@ -74,7 +73,7 @@ func TestComputeTierLedgerTablesAsPrinted(t *testing.T) {
 		}
 	}
 	if index[order[len(order)-1]] != len(steps)-1 {
-		t.Error("the ledger must end with what reversed a lot")
+		t.Error("the ledger must end with a monthly renewal's start")
 	}
 	linePattern := regexp.MustCompile(`^(\w+) (\w+)( NOT NULL)?$`)
 	for table, printed := range testComputePrintedTables {
