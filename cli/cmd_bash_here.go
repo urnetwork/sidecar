@@ -6,6 +6,8 @@
 //	       The first change in a git repo's folder, and the first git command in any, makes the
 //	       folder's working copy, which the daemon's git.run clones (cmd_bash_git.go)
 //	/tmp   the computer's own folder, held to it by the system (bash.LocalFiles)
+//	curl   package curl, over the daemon's web mode, which sends each request itself (web_request_daemon.go). To this
+//	       computer and its network a person's curl connects here, once the daemon has said that a person asks
 //	ur     every command of ur, by itself or after ur, run by this same command line with the
 //	       script's streams. It has no other files than the script: a word that names one of
 //	       /tmp is given by its whole name on the computer, one of /evs as the ur:// url it
@@ -48,8 +50,8 @@ var urScriptUnixNames = []string{"cat", "find", "grep", "history", "id", "instal
 
 // Where a script is told to look for what isn't here.
 var urScriptHints = map[string]string{
-	"curl": "ur bash has no curl; fetch <url> gets a page", "wget": "ur bash has no wget; fetch <url> gets a page",
-	"scp": "ur bash has no scp; share add <path> gives somebody a file", "rsync": "ur bash has no rsync; cp -r copies a folder, and share add <path> gives somebody a file",
+	"wget": "ur bash has no wget; curl -LO <url> gets a file, and fetch <url> the text of a page",
+	"scp":  "ur bash has no scp; share add <path> gives somebody a file", "rsync": "ur bash has no rsync; cp -r copies a folder, and share add <path> gives somebody a file",
 	"gh": "ur bash has no gh; connections ls lists the person's accounts at other services", "ssh": "ur ssh opens a terminal on the person's own device or enclave",
 }
 
@@ -98,7 +100,7 @@ func (self *urCli) runScript(ctx context.Context, parsed *urBashArgs, name strin
 	if clock == nil {
 		clock = sidecar.RealClock{}
 	}
-	session := &urScript{cli: self, network: parsed.network, folder: folder}
+	session := &urScript{cli: self, network: parsed.network, folder: folder, webKeep: sidecar.NewId()}
 	say := func(text string) { fmt.Fprintf(self.stderr, "bash: %s\n", text) }
 	evs := &scriptevs.Evs{
 		Network: parsed.network, Ask: self.confirmScriptChanges, Say: say,
@@ -217,6 +219,8 @@ type urScript struct {
 	evs     *scriptevs.Evs
 	// Where /tmp is on the computer.
 	folder string
+	// Whom the window out is kept for from one request of curl's to the next.
+	webKeep sidecar.Id
 
 	stateLock sync.Mutex
 	// Each time a command was missing, by the name the script gave.
@@ -240,7 +244,26 @@ func (self *urScript) commands() map[string]bash.Command {
 		}
 		return bash.Rg(ctx, call)
 	}
+	commands["curl"] = urbash.CurlCommand(&scriptevs.WebSender{Exchange: self.exchange, MayDial: self.mayDial}, "", nil, nil)
 	return commands
+}
+
+// Has the daemon send one request of curl's, over a session of its own.
+func (self *urScript) exchange(ctx context.Context, request *sidecar.WebRequest) (*sidecar.WebAnswer, error) {
+	client, err := self.cli.connectDaemon(ctx, self.cli.hello(sidecar.DaemonModeWeb), nil)
+	if err != nil {
+		return nil, err
+	}
+	return client.WebExchange(ctx, self.network, self.webKeep, request)
+}
+
+// Asks the daemon whether a person runs the script, whose curl may reach this computer and its network.
+func (self *urScript) mayDial(ctx context.Context, host string) error {
+	client, err := self.cli.connectDaemon(ctx, self.cli.hello(sidecar.DaemonModeWeb), nil)
+	if err != nil {
+		return err
+	}
+	return client.WebMayDial(ctx, self.network, host)
 }
 
 func (self *urScript) missing(name string) string {

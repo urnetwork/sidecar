@@ -28,6 +28,7 @@ Runs a bash script inside ur. Its files are the network's: /evs/<name> is a repo
 own /tmp. It has the Unix commands and every command of ur by its plain name, and starts no program.
 
   buffer ... sync   hold the changes between them, and save them together
+  curl <url>        files and APIs of the web, with curl's own options. For a page's text there is fetch
 
 With --enclave it runs one command with real bash in your enclave, which a script that asks you for a value has to.
 

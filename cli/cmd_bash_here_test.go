@@ -1,10 +1,13 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -32,7 +35,7 @@ type testScriptDaemon struct {
 	missing []string
 }
 
-func startTestScriptDaemon(t *testing.T) (*testScriptDaemon, string) {
+func startTestScriptDaemon(t *testing.T, registers ...func(daemon *sidecar.Daemon)) (*testScriptDaemon, string) {
 	t.Helper()
 	script := &testScriptDaemon{copy: filepath.Join(t.TempDir(), "copy"), notes: sidecar.NewId(), version: 1, files: map[string]string{"todo.md": "fix the gate\n", "2026/may.md": "Plum Ltd\n"}}
 	plum := sidecar.NewId()
@@ -169,6 +172,9 @@ func startTestScriptDaemon(t *testing.T) (*testScriptDaemon, string) {
 			if err := daemon.RegisterMethod(method); err != nil {
 				t.Fatal(err)
 			}
+		}
+		for _, register := range registers {
+			register(daemon)
 		}
 	})
 	return script, daemon.socketPath
@@ -421,5 +427,69 @@ func TestNoUrCommandHidesAUnixOne(t *testing.T) {
 		if name != "rg" && slices.Contains(bash.CommandNames(), name) {
 			t.Errorf("%s in a script is ur's: add it to urScriptUnixNames", name)
 		}
+	}
+}
+
+// curl goes over the daemon's web mode, one session for each request, all of a script's with the same window out.
+func TestUrBashCurl(t *testing.T) {
+	stateLock, heads, keeps := sync.Mutex{}, []string{}, map[string]bool{}
+	_, socketPath := startTestScriptDaemon(t, func(daemon *sidecar.Daemon) {
+		if err := daemon.RegisterMode(sidecar.DaemonModeWeb, func(_ context.Context, _ *sidecar.DaemonHello, stream io.ReadWriter) error {
+			reader := bufio.NewReader(stream)
+			line, err := reader.ReadBytes('\n')
+			if err != nil {
+				return err
+			}
+			call := struct {
+				Keep    string              `json:"keep"`
+				Network string              `json:"network"`
+				Request *sidecar.WebRequest `json:"request"`
+				Local   string              `json:"local"`
+			}{}
+			if err := json.Unmarshal(line, &call); err != nil {
+				return err
+			}
+			if call.Local != "" {
+				reply := "{}\n"
+				if call.Local != "127.0.0.1" {
+					reply = `{"code":"address_refused","message":"an agent asks"}` + "\n"
+				}
+				_, err := io.WriteString(stream, reply)
+				return err
+			}
+			body := make([]byte, max(0, call.Request.BodyByteCount))
+			if _, err := io.ReadFull(reader, body); err != nil {
+				return err
+			}
+			func() {
+				stateLock.Lock()
+				defer stateLock.Unlock()
+				heads = append(heads, call.Network+" "+call.Request.Method+" "+call.Request.Address()+" "+string(body))
+				keeps[call.Keep] = true
+			}()
+			if call.Request.Target == "/robots" {
+				_, err = io.WriteString(stream, `{"code":"denied","message":"not that one"}`+"\n")
+				return err
+			}
+			answer := "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nplum\n"
+			_, err = io.WriteString(stream, "{}\n"+string([]byte{0, 0, 0, byte(len(answer))})+answer+"\x00\x00\x00\x00{}\n")
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	cli, stdout, stderr := newTestUrCli(socketPath)
+	cli.settings.ScriptTemporary = t.TempDir()
+	here := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(writer, "here\n") }))
+	defer here.Close()
+	const script = `curl -s https://plum.example/a; curl -sd x=1 http://plum.example:8080/b -o b.txt && cat b.txt; curl -sS https://plum.example/robots; echo $?; curl -s "$0"; curl -s http://localhost:1/; echo $?`
+	if code := cli.main(context.Background(), []string{"ur", "bash", "--network=home", "-c", script, here.URL}); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	if stdout.String() != "plum\nplum\n9\nhere\n9\n" || stderr.String() != "curl: (9) not that one\n" {
+		t.Errorf("%q %q", stdout.String(), stderr.String())
+	}
+	if want := []string{"home GET https://plum.example/a ", "home POST http://plum.example:8080/b x=1", "home GET https://plum.example/robots "}; !slices.Equal(heads, want) || len(keeps) != 1 {
+		t.Errorf("asked %q with %d windows", heads, len(keeps))
 	}
 }

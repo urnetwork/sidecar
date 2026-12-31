@@ -1906,6 +1906,11 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		daemon.Close()
 		return err
 	}
+	// the requests of ur bash's curl (the root's web_request_daemon.go)
+	if err := daemon.RegisterMode(sidecar.DaemonModeWeb, sidecar.NewWebDaemonMode(daemon)); err != nil {
+		daemon.Close()
+		return err
+	}
 	// §16's MCP, whatever the networks' states: a call on a Locked or Unenrolled one names what the person runs
 	mcpServer := mcp.NewMcpServer(mcp.DaemonOf(daemon), mcp.NewMcpServerSettings(settings, sidecar.Version))
 	network.serveMcp(mcpServer)

@@ -38,7 +38,7 @@ func init() {
 	registerUrCommand(&urCommand{
 		name:    "fetch",
 		usage:   urFetchUsage,
-		summary: "fetch one web page through the network's egress, as an agent's fetch",
+		summary: "fetch one web page's text through the network's egress, as an agent's fetch; for files and APIs, curl in ur bash",
 		run:     runUrFetch,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urFetchMethods)
