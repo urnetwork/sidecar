@@ -18450,7 +18450,8 @@ it to block a sender and unsubscribe from a list.
 
 1. The agent calls `evs_list` on Dana's mailbox: `bw/` is omitted; `evs_read` and `evs_write` on a `bw/` path are
    refused.
-2. The agent calls `evs_repos`: the block set's `secret` repo is not named.
+2. The agent calls `evs_repos`: the block set's `secret` repo is named as locked, with no folder and no address
+   (CO-232), and `evs_read` and `evs_write` on it are refused.
 3. The agent sends Dana a message suggesting what to unsubscribe from: nothing is blocked or sent until Dana decides
    in Block Wizard.
 
