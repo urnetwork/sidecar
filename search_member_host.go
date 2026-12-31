@@ -370,7 +370,7 @@ func (self *memberSearchSource) repos(ctx context.Context, mailboxes map[Id]memb
 			if mailboxes != nil && mailboxes[id] == nil {
 				holdMailboxRefs(repo, self.servedMail(id))
 			} else {
-				self.holdMailbox(repo, state, mailboxes[id])
+				self.holdMailbox(ctx, repo, state, mailboxes[id])
 			}
 		}
 		if memberSearchCompanion(repo.Kind) && slices.ContainsFunc(repo.Refs, func(ref *SearchScopeRef) bool { return !ref.Unbuilt && !ref.IndexOff }) {
