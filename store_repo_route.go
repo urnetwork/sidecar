@@ -34,17 +34,16 @@ type storageRepoRoute interface {
 	hostedGkm() (StorageEndpoint, error)
 }
 
-// How often repos came to the hosted store while the network's storage moves there. The zero value is ready. Safe for
-// concurrent use.
-type storageReposCame struct {
+// How often something came about, for what waits on the next time. The zero value is ready. Safe for concurrent use.
+type sidecarCountSignal struct {
 	stateLock sync.Mutex
 	count     int
 	// Closes at the next one, nil while nobody waits.
 	changed chan struct{}
 }
 
-// Repos came.
-func (self *storageReposCame) add() {
+// It came about.
+func (self *sidecarCountSignal) add() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.count += 1
@@ -55,7 +54,7 @@ func (self *storageReposCame) add() {
 }
 
 // The count, and a channel that closes at the next one.
-func (self *storageReposCame) get() (count int, changed <-chan struct{}) {
+func (self *sidecarCountSignal) get() (count int, changed <-chan struct{}) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.changed == nil {

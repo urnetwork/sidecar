@@ -41,7 +41,8 @@
 // until a try or a pass uploads it; the backoff goes on across passes, which a late ask may ask for once a
 // LateAskInterval, and starts over only after an upload went up. One that found no scope to present is tried again as
 // soon as the api's scopes give it one (GkmApi's accessScopes), where the api can tell. gkm's 400 and 401, which no try
-// of the same bytes and token mends, wait for the next pass.
+// of the same bytes and token mends, wait for the next pass. A value that is to be sealed to this device while gkm has no
+// key of its asks for a pass at once, whatever the backoff says, and hears of the key as gkm took it (oauth_seal.go).
 //
 // Safe for concurrent use. Passes and the ReaderKey's tries between them run one at a time, under passLock, so one
 // upload is in flight at most: on the upkeep's own goroutine, or a test's.
@@ -158,6 +159,11 @@ type GkmUpkeepArgs struct {
 	// How often repos came to the hosted store while the network's storage moves there, and a channel that closes at the
 	// next time. nil hears of none.
 	reposCame func() (count int, changed <-chan struct{})
+	// How often a seal asked for a ReaderKey of this device's that gkm holds, and a channel that closes at the next time.
+	// nil hears of none.
+	readerKeyAsked func() (count int, changed <-chan struct{})
+	// Told each time gkm took a ReaderKey, once the keychain says so. nil tells nobody.
+	readerKeyTaken func()
 	// A foreground-only member parks between passes and ReaderKey retries.
 	beforeWork sidecarWorkWait
 }
@@ -386,6 +392,10 @@ func (self *GkmUpkeep) run() {
 		if self.args.reposCame != nil {
 			_, reposCame = self.args.reposCame()
 		}
+		var readerKeyAsked <-chan struct{}
+		if self.args.readerKeyAsked != nil {
+			_, readerKeyAsked = self.args.readerKeyAsked()
+		}
 		if !self.runItem(self.pass) || self.ctx.Err() != nil {
 			// an upkeep that ended as the pass ran asks the clock for nothing
 			return
@@ -409,6 +419,9 @@ func (self *GkmUpkeep) run() {
 				waiting = false
 			case <-reposCame:
 				// the pass sends the key to the hosted store, once
+				waiting = false
+			case <-readerKeyAsked:
+				// a person waits for what is sealed to it, so it goes before its retry is due
 				waiting = false
 			case <-retryDue:
 				retry = true
@@ -830,6 +843,9 @@ func (self *GkmUpkeep) keepReaderKey(ctx context.Context, now time.Time) error {
 	if err := self.putReaderKeyRecord(current); err != nil {
 		return err
 	}
+	if self.args.readerKeyTaken != nil {
+		self.args.readerKeyTaken()
+	}
 	// A joining device may have asked before it had a ReaderKey. Retry its config wrap now the
 	// published digest and its private key are durable.
 	self.resyncAsks()
@@ -1156,7 +1172,9 @@ func (self *Sidecar) GkmUpkeepArgs(api GkmUpkeepApi, hints *GkmHints) (*GkmUpkee
 			}
 			return sidecarForwardingReaderKey(self, *networkId)
 		},
-		reposCame:  self.hostedReposCame.get,
-		beforeWork: self.awaitWorkItem,
+		reposCame:      self.hostedReposCame.get,
+		readerKeyAsked: self.readerKeyAsked.get,
+		readerKeyTaken: self.readerKeyTaken.add,
+		beforeWork:     self.awaitWorkItem,
 	}, nil
 }
