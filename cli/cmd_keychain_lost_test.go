@@ -462,7 +462,7 @@ func testUrDoctorAfterAStartOverForGood(t *testing.T, fileGone bool) {
 	if err := cli.callDaemon(ctx, urMethodStatus, &urStatusParams{}, false, status); err != nil {
 		t.Fatal(err)
 	}
-	want := "Not signed in to network " + networkId.String() + ". Run ur login --network=" + networkId.String() + "."
+	want := "This computer started over in network " + networkId.String() + " and isn't in it yet. Run ur login --network=" + networkId.String() + "."
 	if findings := (&urDoctor{cli: cli}).identities(status); len(findings) != 1 || findings[0].message != want {
 		t.Errorf("doctor finds %+v, want %q", findings, want)
 	}
