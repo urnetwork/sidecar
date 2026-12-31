@@ -45,6 +45,8 @@ var Exceptions = map[string]string{
 	"harness_tool_evs.go:harnessReadForJob:<-readCtx.Done()":                                                            "A stopped K-28 read asks the store no more.",
 	"harness_tool_evs.go:harnessReadForJob:<-harness.clock.After(interval)":                                             "Pace a K-28 read's attempts at a hosted store.",
 	"harness_tool_evs.go:harnessReadForJob:<-answered":                                                                  "Join the K-28 read, answered or canceled, before its bytes are read.",
+	"harness_question_thread.go:closeThread:<-others":                                                                   "Join the caller who already closes the question's threads, which this device writes. The person has answered or the agent took the question back, so nobody is waited for.",
+	"harness_question_thread.go:closeThread:<-ctx.Done()":                                                               "The run's end or a stop leaves that close to who began it.",
 	"harness_serve.go:start:service.reopening.Wait()":                                                                   "Join the canceled enclave service's recovery worker after detaching its role.",
 	"harness_session_claim_e2e.go:Interrupt:<-self.held.done":                                                           "The isolated DEC-6 fixture joins the interrupted renewal service.",
 	"harness_session_claim_e2e.go:Interrupt:<-ctx.Done()":                                                               "The fixture can cancel teardown without publishing a release.",
