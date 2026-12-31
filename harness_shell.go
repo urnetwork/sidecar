@@ -40,7 +40,7 @@ const HarnessToolUrBash = "ur_bash"
 const harnessShellDescription = "Runs a bash script inside sidecar, over the network's files: /evs/<name> is a repository, and " + harnessShellFolderWords +
 	"It is the cheapest and fastest way to look through your person's files or change them: one script does many steps in one call. " +
 	"For any arithmetic use ur calc, which takes Excel formulas and tables: ur calc 'sum(price)' /evs/<name>/orders.csv --by customer. " +
-	"It has bash's own language, the usual Unix commands (ls, cat, grep, find, sed, awk, sort, jq, tar and more) and ur's commands by name, and starts no " +
+	"It has bash's own language, the usual Unix commands (ls, cat, grep, find, sed, awk, sort, jq, tar and more), curl for files and APIs, and ur's commands by name, and starts no " +
 	"program. A change under /evs is saved when its command ends; between buffer and sync, all of them are saved together. " +
 	"git works in the folder of a Git repository as it stands, and what you change there is yours alone until you commit and push it. The script stops at the first command that your person has to allow."
 
@@ -58,6 +58,13 @@ type HarnessScript struct {
 	Command func(ctx context.Context, words []string, stdin *string) (*HarnessScriptAnswer, error)
 	// The first words of those commands.
 	CommandNames []string
+	// Sends one request of the script's curl, whose answer ends with ctx (harness_web.go). Nil where the agent has no way to
+	// the web. An error that HarnessScriptEnds has a word for ends the script.
+	Web func(ctx context.Context, request *WebRequest) (*WebAnswer, error)
+	// The User-Agent that its curl has by itself, how many redirects it follows and how much it sends in one request.
+	WebAgent         string
+	WebRedirectCount int
+	WebSendByteCount int64
 	// The agent's workspace, which scripts have as /tmp. Nil where it is on no disk, and /tmp is then Temporary.
 	Workspace *HarnessScriptWorkspace
 	// /tmp of this agent, as the shell made it for an earlier script, nil for its first.
@@ -143,6 +150,12 @@ func (*harnessShellTool) Mode() string { return HarnessToolSequential }
 // W, since a script may save. What reaches others is judged as each command's own tool is.
 func (*harnessShellTool) Tier() string { return HarnessToolTierWrite }
 
+// Whether a request of a script's curl waits for the person, at which the script ends as at any command that does.
+func HarnessScriptEnds(err error) bool {
+	parked := (*harnessShellParked)(nil)
+	return errors.As(err, &parked)
+}
+
 type harnessShellResult struct {
 	ExitCode int    `json:"exit_code"`
 	TimedOut bool   `json:"timed_out,omitempty"`
@@ -214,7 +227,7 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 	defer workspace.changed()
 	memory := call.agent.runMemory(call.run.runId)
 	var stopped atomic.Pointer[harnessShellParked]
-	end, err := self.shell.RunScript(ctx, &HarnessScript{
+	script := &HarnessScript{
 		Workspace: workspace, Folders: memory.madeFolders(nil),
 		Text: in.Command, CommandNames: harnessShellCommandNames(), Temporary: call.agent.shellTemporary(nil), Now: self.harness.clock.Now,
 		Timeout: settings.ScriptTimeout, OutputByteCount: settings.ScriptOutputByteCount, Watch: seen, Say: seen.noteSaid,
@@ -240,7 +253,16 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 			}
 			return answer, err
 		},
+	}
+	call.agent.scriptWeb(ctx, call, script, func(answer *WebAnswer, err error) {
+		if parked := (*harnessShellParked)(nil); errors.As(err, &parked) {
+			stopped.Store(parked)
+		}
+		if answer != nil {
+			guard.noteTaint()
+		}
 	})
+	end, err := self.shell.RunScript(ctx, script)
 	if end != nil {
 		call.agent.shellTemporary(end.Temporary)
 		memory.madeFolders(end.Folders)

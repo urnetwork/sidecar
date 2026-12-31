@@ -15,6 +15,7 @@ package sidecar
 
 import (
 	"cmp"
+	"crypto/sha256"
 	"fmt"
 	"path"
 	"slices"
@@ -54,6 +55,8 @@ type harnessRunMemory struct {
 	turn func() int
 	// The folders that its scripts made, as its shell keeps them, nil for none (harness_made_folders.go).
 	folders HarnessScriptFolders
+	// The requests of its scripts' curl that its person was asked about, by what is in each (harness_web.go).
+	webSends map[[sha256.Size]byte]harnessWebSend
 }
 
 // A file that the run changed, by the name that every tool shows.

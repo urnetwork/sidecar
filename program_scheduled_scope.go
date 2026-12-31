@@ -39,7 +39,7 @@ func (self *HarnessCall) scheduledFetchReview(url string) bool {
 	}
 	origin := self.run.schedule
 	host, ok := ApprovalUntrustedUrlHost(url)
-	return !ok || host == "" || origin == nil || self.run.Tainted() || self.toolName != WebFetchToolName ||
+	return !ok || host == "" || origin == nil || self.run.Tainted() || self.toolName != WebFetchToolName && self.toolName != HarnessToolCurl ||
 		!slices.Contains(origin.tools, WebFetchToolName) || !slices.Contains(origin.fetchHosts, host)
 }
 

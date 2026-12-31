@@ -71,6 +71,8 @@ var harnessGuestTools = map[string]bool{
 	harnessToolUr: true,
 
 	WebFetchToolName: false, harnessToolBash: false, "ssh_exec": false,
+	// a script's curl
+	HarnessToolCurl: false,
 	// the person's own skills are theirs
 	HarnessToolSkillFind: false,
 	HarnessToolUrBash:    false,

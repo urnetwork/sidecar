@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,7 +17,7 @@ import (
 )
 
 // A shell whose script is ur's commands with a semicolon between them, "cd <folder>", and "cat <path>", "save <path> <word>"
-// and "remove <path>" in the one repository.
+// and "remove <path>" in the one repository, and "curl <path>", which sends a form.
 type testHarnessShell struct {
 	repoId Id
 
@@ -39,6 +40,24 @@ func (self *testHarnessShell) RunScript(ctx context.Context, script *HarnessScri
 			folder = words[1]
 		case "mkdir":
 			end.Folders = testMadeFolders{self.repoId.String(): {words[1]}}
+		case "curl":
+			// of a script that ends where its request waits, as scriptevs does it
+			if script.Web == nil {
+				end.Stderr += "no curl\n"
+				continue
+			}
+			answer, err := script.Web(ctx, testWebAskWith("POST", words[1], "a=1"))
+			if HarnessScriptEnds(err) {
+				return end, err
+			} else if err != nil {
+				end.Stderr, end.Status = end.Stderr+err.Error()+"\n", 9
+				continue
+			}
+			content, err := io.ReadAll(answer.Stream)
+			if err != nil {
+				return end, err
+			}
+			end.Stdout += string(content)
 		case "crash":
 			end.Crash, end.Status, end.Stderr = words[1], 70, "a fault in the shell\n"
 			return end, nil
