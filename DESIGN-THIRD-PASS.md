@@ -931,6 +931,7 @@ A model has to choose to open a skill, and often doesn't: with our skills instal
 - **The tool comes first** (CO-249). Where a tool can take what a model gives it, that beats a line of text. Found by watching models: the `evs_*` tools refused a repository's name, and take it now; `ask_person` refused a long title, and fits it now; `tls_publish` didn't say which audiences it knows, and its schema does now.
 - **It is measured** on tasks its writer hasn't seen, for passes, calls, tokens and time, and on ordinary work that doesn't need `ur`, where it must do no harm. It ships for a model only where it helps (§42.9).
 - **Where it goes:** Claude Code and Codex get it from sidecar's hook as a session starts, before the folder's open threads (`skill_standing.md`). It is the release's own text and taints nothing. Our own Harness doesn't have it yet, since only Codex was measured.
+- **Once, and within one hook's text.** A session that is resumed or forked goes on with what the earlier one was told, so it gets the threads alone. One whose context was cleared or compacted gets the text again. A harness adds 10,000 bytes from one hook at most, so the threads get what the text leaves of them, and `threads_list` has them all.
 
 **What it found** (2026-12-28). 109 new tasks of several steps, in 15 areas. The text was written and corrected on 54 of them, and then judged once on the other 55, which nobody had read. Each kind ran once on each model.
 

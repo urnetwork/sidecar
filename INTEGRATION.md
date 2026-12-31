@@ -10042,13 +10042,15 @@ repository, the first with two open threads from an earlier session and one Sam 
 
 1. Sam opens Claude Code in the repository with two open threads: its SessionStart hook reports the folder, and the
    session's context gets the two threads, with their titles, next steps and ids, the dropped one marked dropped, and
-   the repository's open pull requests, read-only.
+   the repository's open pull requests, read-only, after the text on `ur` that every session starts with
+   ([SKL-18](#skl-18)). In a repository with nothing open that text is all it gets.
 2. The Codex session's last message ends "Should I bump the version too?", and the session goes idle: an hour later
    the scanner checks the transcript the record kept and files the question, and scans the folder, filing a branch not
    merged.
 3. The Claude Code session ends with uncommitted changes: the scanner files them at its end hook, and the console's
    indicator on the laptop and the bot tab on the phone count them.
-4. Sam resumes the Codex session and answers: the question closes, his message its evidence.
+4. Sam resumes the Codex session, which is given its open threads and not the text on `ur` again, and answers: the
+   question closes, his message its evidence.
 
 **Holds**
 
@@ -10340,7 +10342,8 @@ pull request, and a newly added folder of 20 repositories holding 14 threads fro
 - The agent never finishes, drops or files over a thread it wasn't asked to, and never offers the dropped one again.
 - The pull request is context, never a thread, and never Sam's work.
 
-**Also:** An attached session gets the same context from its SessionStart hook.
+**Also:** An attached session gets the same context from its SessionStart hook, after the text on `ur`
+([SKL-18](#skl-18)); under TEE only, without the gateway, the text alone.
 
 *Uses* sdk: `Threads` (List, Drop); CLI: `ur`, `ur threads add`; bot tools: `threads_list`; services: evs, api;
 outside: a pseudo-terminal, ScriptedModel.
@@ -23249,9 +23252,9 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 
 *P1 · third pass, on M13a · package tests · from CO-224 to CO-226, CO-237, CO-250, CO-251; §60.7a*
 
-**It holds when** — Every command and tool that the text names exists. Claude Code and Codex get it once, as a session starts, before the folder's open threads, and it taints nothing. With it off nothing is added
+**It holds when** — Every command and tool that the text names exists. Claude Code and Codex get it once, as a session starts, before the folder's open threads, both within the most a harness adds from one hook, and it taints nothing. A session resumed or forked isn't given it again. With it off nothing is added
 
-*In* cli/skill_standing_test.go: `TestStandingTextNamesOnlyRealCommands`. *In* mcp/skill_standing_test.go: `TestStandingTextNamesOnlyRealTools`. It was measured on Codex with two models: 60.7a.
+*In* cli/skill_standing_test.go: `TestStandingTextNamesOnlyRealCommands`. *In* mcp/skill_standing_test.go: `TestStandingTextNamesOnlyRealTools`, `TestStandingTextIsGivenOnceWithinOneHook`. It was measured on Codex with two models: 60.7a.
 
 <a id="skl-19"></a>
 
