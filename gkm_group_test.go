@@ -415,11 +415,20 @@ func TestCreateGroupResumesAfterASyncReadItsGroupFirst(t *testing.T) {
 func TestCreateGroupDrawsAnotherIdWhenTheMarkerIsTaken(t *testing.T) {
 	world, _ := newGkmCreateWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
 	a := world.flows[world.a]
+	// a 404 that gkm kept may hide the repo's own group, so the draft waits before it goes
+	for _, wait := range []time.Duration{0, 5 * time.Second} {
+		world.advance(wait)
+		world.store.refuseOnce("CreateGroup", http.StatusConflict)
+		if _, err := world.createThenActivate(a); !sidecar.IsGkmStatus(err, http.StatusNotFound) {
+			t.Fatalf("an id that was taken, %v on: %v", wait, err)
+		}
+	}
+	world.advance(sidecar.DefaultGkmSettings().CreateGroupAbsentTimeout)
 	world.store.refuseOnce("CreateGroup", http.StatusConflict)
 	if activated, err := world.createThenActivate(a); err != nil || !activated {
 		t.Fatal(err)
 	}
-	if world.store.callCount("CreateGroup") != 2 || len(world.store.groupOwnerRepoIds) != 1 {
+	if world.store.callCount("CreateGroup") != 4 || len(world.store.groupOwnerRepoIds) != 1 {
 		t.Errorf("%d creations sent, %d groups formed", world.store.callCount("CreateGroup"), len(world.store.groupOwnerRepoIds))
 	}
 	if groupId, _, err := a.client.TestPins(world.repoId); err != nil || world.store.groupOwnerRepoIds[groupId] != world.repoId {

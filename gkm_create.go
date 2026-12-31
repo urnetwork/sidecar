@@ -222,6 +222,10 @@ func (self *gkmGroupManager) createInFlow(ctx context.Context, args *GkmCreateGr
 		if taken {
 			// a 409 after the 404 that gkm keeps for some seconds says nothing of whose form stands: the draft waits
 			standing, err = client.placedServiceForm(ctx, self.repoId, Id{})
+			if IsGkmStatus(err, http.StatusNotFound) && self.isAbsentLong(draft.groupId) {
+				// no form of this repo stands, so the id is another repo's
+				standing, err = nil, nil
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -291,6 +295,15 @@ func (self *gkmGroupManager) createInFlow(ctx context.Context, args *GkmCreateGr
 		return self.finishCreate(ctx, state, draft.groupId, first)
 	}
 	return nil, fmt.Errorf("%w: every group id drawn was taken", ErrGkmWait)
+}
+
+// Whether gkm has shown no form of the repo for longer than it keeps a 404, since it first said that groupId was taken.
+func (self *gkmGroupManager) isAbsentLong(groupId Id) bool {
+	now := self.client.clock.Now()
+	if self.absentGroupId != groupId {
+		self.absentGroupId, self.absentSince = groupId, now
+	}
+	return self.client.settings.CreateGroupAbsentTimeout < now.Sub(self.absentSince)
 }
 
 // Whether the draft's gen/1 was signed more than maxAge from now, and gkm may refuse it for that: a kept rotation's limit

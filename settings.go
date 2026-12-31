@@ -1090,6 +1090,9 @@ type GkmSettings struct {
 	// KF1: how many group ids a creation draws while each is another repo's at the owner marker: 4. Ids are 16
 	// random bytes, so a second draw means a squatter.
 	CreateGroupDrawCount int
+	// How long a creation whose id was taken waits for the form of its repo's own group, past the 5 s for which gkm keeps
+	// a 404. After it another id is drawn.
+	CreateGroupAbsentTimeout time.Duration
 	// When and how many times a device tries again to form the group of an agent repo its member's enclave just
 	// created (DESIGN-COMPUTE §16.6), which evs places moments after its RepoCreate: 200 ms after the first try, then
 	// twice as long after each, at most 3 s, 8 times over 12 s; gkm's pending hint tries it again after that.
@@ -1170,6 +1173,7 @@ func DefaultGkmSettings() *GkmSettings {
 		CommitSendCount:              3,
 		ShedSendCount:                6,
 		CreateGroupDrawCount:         4,
+		CreateGroupAbsentTimeout:     10 * time.Second,
 		AgentRepoFormWait:            200 * time.Millisecond,
 		AgentRepoFormMaxWait:         3 * time.Second,
 		AgentRepoFormTryCount:        8,

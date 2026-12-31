@@ -207,6 +207,11 @@ func TestCreateGroupFormedByAnyGoesPastTheNotFoundItsOwnSyncCached(t *testing.T)
 	if key, err := b.client.CreateGroup(world.ctx, args); key != nil || err == nil {
 		t.Fatalf("another device's creation over the group that stands: %v, %v", key, err)
 	}
+	// nor does it form a second one where the 404 stays, whatever id it draws
+	world.advance(2 * sidecar.DefaultGkmSettings().CreateGroupAbsentTimeout)
+	if key, err := b.client.CreateGroup(world.ctx, args); key != nil || err == nil {
+		t.Fatalf("another device's creation where gkm finds no group for long: %v, %v", key, err)
+	}
 	unplaced.placed.Store(true)
 	// before its delivery came, then with it: the group's own key
 	deliveries := map[string][]byte{}
