@@ -4199,7 +4199,9 @@ boundary  a merged repo's history keeps its statements, chains and signatures, t
           each ref's EvsMoved, so readers see none of it before (QD-1555); at the cut-over the driver signs per ref
           an EvsMoved (11.6) naming the moved head, as a repo admin in the destination, which keeps it at
           reseed/<repo>/<ref> and
-          serves it with the head as it serves an EvsReseed; readers take the history at or below it as the driver
+          serves it with the head as it serves an EvsReseed; a reader that walks the log with no head read since its
+          start, as HeadCheck's catch-up does, asks for it before it refuses a statement as of another log, and
+          alarms nothing while the store gives no answer; readers take the history at or below it as the driver
           verified it in the source, checking its chain and the refs-table rules no right excuses but judging no pin,
           as for a statement pinned before their retained window (11.9's judged row), the group's forms and
           generations likewise (§10.9), so whatever a reader judges at a push's own pin (a version's repo lock, a
