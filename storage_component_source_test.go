@@ -101,8 +101,8 @@ func TestStorageComponentKeepsTheIslandItLeftAsTheMovesSource(t *testing.T) {
 }
 
 // A device that joined another's store keeps the island it left open as its move's source, also once the move is done. A
-// sign-out reads that island as it did while the island was in use, says that nobody else has what it holds, and leaves it
-// open.
+// sign-out reads that island and leaves it open: while the move goes on it names the move, and then it reads the island as
+// it did while that was in use, and says that nobody else has what it holds.
 func TestASignOutReadsTheIslandThatAMoveKeepsOpen(t *testing.T) {
 	// an island that holds nothing of the person's isn't asked about at all
 	loss := newStorageRestoreTestLossWith(t, func(net *testConfigNet) { net.createRepo("notes") })
@@ -153,12 +153,25 @@ func TestASignOutReadsTheIslandThatAMoveKeepsOpen(t *testing.T) {
 			t.Fatalf("a move %s: the island is open as its source %t, as the store in use %t", state, opened != nil, component.Service() != nil)
 		}
 		left, err := component.logoutStorage(t.Context(), networkId)
-		if err != nil || left.State != SidecarLogoutStorageOwn || left.FolderCount != inUse.FolderCount || left.MailboxCount != inUse.MailboxCount ||
-			left.VaultCount != inUse.VaultCount || left.Moving {
-			t.Fatalf("a move %s: a sign-out reads %+v, %v, and in use it read %+v", state, left, err, inUse)
+		if err != nil {
+			t.Fatalf("a move %s: a sign-out can't read the island: %v", state, err)
 		}
-		if err := left.refusal(&SidecarLogoutArgs{}); !errors.Is(err, ErrSidecarLogoutStorageOwn) {
-			t.Errorf("a move %s: without the person's yes to the loss: %v", state, err)
+		if state == SidecarMigrationDone {
+			if left.State != SidecarLogoutStorageOwn || left.FolderCount != inUse.FolderCount || left.MailboxCount != inUse.MailboxCount ||
+				left.VaultCount != inUse.VaultCount || left.Moving {
+				t.Fatalf("a move %s: a sign-out reads %+v, and in use it read %+v", state, left, inUse)
+			}
+			if err := left.refusal(&SidecarLogoutArgs{}); !errors.Is(err, ErrSidecarLogoutStorageOwn) {
+				t.Errorf("a move %s: without the person's yes to the loss: %v", state, err)
+			}
+		} else {
+			// a yes to the loss would delete what is still to move
+			if left.State != SidecarLogoutStorageUnknown || !left.Moving {
+				t.Fatalf("a move %s: a sign-out reads %+v and doesn't name the move", state, left)
+			}
+			if err := left.refusal(testLogoutDeletes); !errors.Is(err, ErrSidecarLogoutStorageUnknown) {
+				t.Errorf("a move %s: with the person's yes to the loss: %v", state, err)
+			}
 		}
 		if component.sourceService(source) != opened || opened.Context().Err() != nil {
 			t.Fatalf("a move %s: the reading closed its source", state)

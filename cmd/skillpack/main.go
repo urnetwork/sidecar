@@ -1,3 +1,5 @@
+//go:build !js
+
 // skillpack makes the library of public skills that agents search on the device (DESIGN-COMPUTE §60.4; package skillpack),
 // for a stage of build/all/run.sh:
 //
