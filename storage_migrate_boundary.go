@@ -17,6 +17,12 @@
 //	above        every push is judged in this store's log, as any statement is (VerifyStatement)
 //	none         a ref with no verified EvsMoved is judged as any ref is, so a merged history no admin vouched for
 //	             reads as refused: activation needs the EvsMoved, and readers see none of it before
+//	asked        the EvsMoved comes with a read of the head, and a walk may come before any since the start: HeadCheck's
+//	             catch-up reads the log alone, from a pin of before the start up to the head that a peer named. So a walk
+//	             that keeps no boundary asks the store for the ref's, once, before it refuses a statement pinned in
+//	             another log, one whose signer this log had not admitted, or the pins' fall that a history of two logs
+//	             shows, and goes on by what it is answered (askMoved). With none served the refusal and its alarm stand.
+//	             A store that gives no answer leaves the walk undecided: nothing is taken, and nobody is accused
 //
 // `ur evs log` marks the boundary from EvsHistoryMovedBelow (evs_history.go).
 //
@@ -36,8 +42,11 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"sync"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The default and ceiling for a moved-history log page, with room for the response buffer and decoded statements.
@@ -122,6 +131,89 @@ func (self *EvsVerifier) verifyWalked(ctx context.Context, statementBytes []byte
 		return self.verifyMovedStatement(statementBytes, repoId, refId)
 	}
 	return self.VerifyStatement(ctx, statementBytes, repoId, refId)
+}
+
+// Whether err refuses a statement only as none of this store's log: pinned off its chain, or by a signer it had not
+// admitted at the pin. A merged history's statements fail so for a reader that keeps no boundary of its ref.
+func evsMayBeMoved(err error) bool {
+	return errors.Is(err, ErrGkmAuthOffChain) || errors.Is(err, ErrConfigSignerNotAdmitted)
+}
+
+// The ref's boundary, asked of the store where none is kept: the head read above every version, whose answer is the
+// EvsMoved with no statement and no object. Nil where the store serves none, refuses the read, or serves one that does
+// not verify, which acceptMovedServed says. An error is a store that gave no answer, or an EvsMoved pinned above what this
+// device's log reaches in time (awaitPin): neither says whose the history is.
+func (self *EvsVerifier) askMoved(ctx context.Context, repoId Id, refId Id) (*EvsMovedBoundary, error) {
+	if boundary := self.client.MovedBoundary(repoId, refId); boundary != nil {
+		// another read took it since this walk began
+		return boundary, nil
+	}
+	reply, objects, err := self.client.fetchReadWithin(ctx, repoId, &protocol.EvsReadRequest{
+		RefId: refId.Bytes(), PinVersion: math.MaxUint64 - 1, Fresh: true,
+	}, nil)
+	if err != nil {
+		if !evsDeliveryRetries(err, true) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("evs: whether a ref's history was moved here was not learned: %w", err)
+	}
+	objects.close()
+	if boundary := self.client.MovedBoundary(repoId, refId); boundary != nil || reply.movedServed == nil {
+		return boundary, nil
+	}
+	boundary, err := self.AcceptMoved(reply.movedServed, repoId, refId)
+	if errors.Is(err, ErrGkmAuthAhead) {
+		_, served, parseErr := parseEvsMoved(reply.movedServed)
+		newest, configErr := self.config()
+		if err := errors.Join(parseErr, configErr); err != nil {
+			return nil, err
+		}
+		self.awaitPin(ctx, newest, served.Auth.GetVersion())
+		if boundary, err = self.AcceptMoved(reply.movedServed, repoId, refId); errors.Is(err, ErrGkmAuthAhead) {
+			return nil, err
+		}
+	}
+	if err != nil {
+		return nil, nil
+	}
+	return boundary, nil
+}
+
+// askMoved for a walk that took walked with no boundary: each at or below the one answered is held to its C_v and
+// marked as any moved statement is. asks is evsWalkInput's.
+func (self *EvsVerifier) askMovedWalked(ctx context.Context, repoId Id, refId Id, walked []*EvsVerifiedStatement, asks bool) (*EvsMovedBoundary, error) {
+	boundary, err := self.askMoved(ctx, repoId, refId)
+	if err != nil || boundary == nil {
+		return nil, err
+	}
+	for _, statement := range walked {
+		if boundary.Version < statement.Version {
+			break
+		}
+		if err := evsMovedChainCheck(boundary, statement.Version, statement.Chain); err != nil {
+			if !asks {
+				self.client.alarm(repoId, refId, SidecarEvsAlarmTamper, "", nil)
+			}
+			return nil, err
+		}
+		statement.Statement.movedUnjudged = true
+	}
+	return boundary, nil
+}
+
+// Connects a walk that ended at version, below the boundary, to the EvsMoved's C_v. asks is evsWalkInput's.
+func (self *EvsVerifier) connectMoved(ctx context.Context, boundary *EvsMovedBoundary, version uint64, chain [sha256.Size]byte, asks bool) error {
+	if !asks {
+		return self.vouchMovedChain(ctx, boundary, version, chain)
+	}
+	holds, err := self.movedChainHolds(ctx, boundary, version, chain)
+	if err != nil {
+		return err
+	}
+	if !holds {
+		return fmt.Errorf("%w: another history than the moved one", ErrEvsChainBroken)
+	}
+	return nil
 }
 
 // Checks a standalone statement, proving any moved version's membership in the boundary's chain. Version 0, one whose

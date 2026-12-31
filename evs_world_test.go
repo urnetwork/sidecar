@@ -44,6 +44,8 @@ type evsTestConfig struct {
 	offChainFrom uint64
 	// the least auth version At answers ahead of the state, as a log's later pins are, 0 for none
 	aheadFrom uint64
+	// the least auth version the state retains, every pin below it answered as not retained, 0 for all of them
+	retainedFrom uint64
 	// the states At answers at other auth versions than this one's, as a retained history does
 	states       map[uint64]GkmAuthView
 	identityKeys map[Id][]byte
@@ -79,6 +81,9 @@ func (self *evsTestConfig) At(pin *bridge.AuthPin) (GkmAuthView, error) {
 	}
 	if self.aheadFrom != 0 && self.aheadFrom <= pin.GetVersion() {
 		return nil, fmt.Errorf("a pin past this log's end: %w", ErrConfigPinAhead)
+	}
+	if pin.GetVersion() < self.retainedFrom {
+		return nil, fmt.Errorf("a pin before the window: %w", ErrGkmAuthNotRetained)
 	}
 	if state, ok := self.states[pin.GetVersion()]; ok {
 		return state, nil
