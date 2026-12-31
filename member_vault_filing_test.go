@@ -14,10 +14,21 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// Who files a member's vault through their own Sidecar. The record's push loop asks for one that nobody confirmed, which a
-// client with a poster of its own files and a daemon's refuses; a change to the harness config that the person confirmed
-// files it on a daemon too, as their own act (UPD-8, DESIGN §16.6).
-func TestASidecarFilesItsMembersVaultForWhoAskedForIt(t *testing.T) {
+// A running Sidecar of one of a member's devices, whose record's keeper makes the member's vault, on a network where no
+// device of theirs has made one.
+type testMemberVaultFiler struct {
+	*testConfigClientWorld
+	laptop  testConfigDevice
+	client  *ConfigClient
+	running *Sidecar
+	record  *SidecarRecord
+	config  *MemberHarnessConfig
+	evs     *EvsClient
+}
+
+// The device on evs, which is told whose device it serves.
+func newTestMemberVaultFiler(t *testing.T, evs *EvsClient) *testMemberVaultFiler {
+	t.Helper()
 	world := newTestConfigClientWorld(t)
 	net := world.net
 	_, laptop := net.consentedMember("dana")
@@ -33,7 +44,7 @@ func TestASidecarFilesItsMembersVaultForWhoAskedForIt(t *testing.T) {
 	}
 	running.networkId = &net.networkId
 	running.identity = &SidecarIdentity{NetworkId: net.networkId, SidecarId: laptop.sidecarId, ClientId: NewId(), Generation: 1, IdentityPublicKey: laptop.publicKey()}
-	evs := &EvsClient{args: &EvsClientArgs{NetworkId: net.networkId, Identity: running.Identity}}
+	evs.args.NetworkId, evs.args.Identity = net.networkId, running.Identity
 	running.leg = &sidecarConnectLeg{sidecar: running, components: []SidecarComponent{&EvsComponent{client: evs}}}
 	follower := &SidecarConfigFollower{
 		sidecar: running, args: &SidecarConfigFollowerArgs{}, client: client, state: NewMonitorValue(SidecarConfigFollowerStanding),
@@ -59,15 +70,23 @@ func TestASidecarFilesItsMembersVaultForWhoAskedForIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer remove()
+	t.Cleanup(remove)
 	config, err := running.MemberHarnessConfig()
 	if err != nil {
 		t.Fatal(err)
 	}
-
 	if record.writer.vaultFiler == nil {
 		t.Fatal("the record's push loop has nobody to file the vault")
 	}
+	return &testMemberVaultFiler{testConfigClientWorld: world, laptop: laptop, client: client, running: running, record: record, config: config, evs: evs}
+}
+
+// Who files a member's vault through their own Sidecar. The record's push loop asks for one that nobody confirmed, which a
+// client with a poster of its own files and a daemon's refuses; a change to the harness config that the person confirmed
+// files it on a daemon too, as their own act (UPD-8, DESIGN §16.6).
+func TestASidecarFilesItsMembersVaultForWhoAskedForIt(t *testing.T) {
+	world := newTestMemberVaultFiler(t, &EvsClient{args: &EvsClientArgs{}})
+	evs, record, config := world.evs, world.record, world.config
 	asked, stops := []bridge.SignedType{}, errors.New("the filing stops here")
 	evs.args.FileStatement = func(ctx context.Context, kind bridge.SignedType, body proto.Message) error {
 		asked = append(asked, kind)

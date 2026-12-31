@@ -100,30 +100,48 @@ func (self *harnessSessionClaims) acquire(ctx context.Context, runId Id) (*harne
 	if self.stopping() {
 		return nil, ErrHarnessClosed
 	}
-	vault, err := self.openForStart(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return self.acquireIn(ctx, runId, vault)
+	return self.startIn(ctx, func(vault *sessionClaimVault) (*harnessSessionLease, error) {
+		return self.acquireIn(ctx, runId, vault)
+	})
 }
 
-// The vault of a session that starts, made where this device's member has none yet and this device may make it.
-func (self *harnessSessionClaims) openForStart(ctx context.Context) (*sessionClaimVault, error) {
+// Has take claim a session that starts, in the vault made where this device's member has none yet and this device may
+// make it. The log names a vault seconds before the store takes anything of it, and a claim refused for that is taken
+// again once the vault is finished: the person who was let in a moment ago did nothing wrong.
+func (self *harnessSessionClaims) startIn(ctx context.Context, take func(vault *sessionClaimVault) (*harnessSessionLease, error)) (*harnessSessionLease, error) {
 	vault, err := self.openCurrent()
-	if err != nil && self.makeVault != nil {
-		makeCtx, cancel := context.WithCancel(ctx)
-		defer cancel()
-		if self.owner != nil {
-			unwatch := context.AfterFunc(self.owner, cancel)
-			defer unwatch()
+	if err != nil {
+		if self.makeVault == nil {
+			return nil, err
 		}
-		if made := self.makeVault(makeCtx); made == nil {
-			vault, err = self.openCurrent()
-		} else if errors.Is(made, ErrEvsNoStatementPoster) {
-			err = errSessionClaimNoVault
+		if vault, err = self.openMade(ctx); err != nil {
+			return nil, err
 		}
 	}
-	return vault, err
+	lease, err := take(vault)
+	if err == nil || self.makeVault == nil || !recordVaultInTheMaking(err) {
+		return lease, err
+	}
+	if vault, err = self.openMade(ctx); err != nil {
+		return nil, err
+	}
+	return take(vault)
+}
+
+// The vault once makeVault has it made. The error keeps why it isn't.
+func (self *harnessSessionClaims) openMade(ctx context.Context) (*sessionClaimVault, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if self.owner != nil {
+		unwatch := context.AfterFunc(self.owner, cancel)
+		defer unwatch()
+	}
+	if err := self.makeVault(ctx); errors.Is(err, ErrEvsNoStatementPoster) {
+		return nil, errSessionClaimNoVault
+	} else if err != nil {
+		return nil, &sessionClaimError{cause: err}
+	}
+	return self.openCurrent()
 }
 
 // Acquire on the exact enrollment and namespace checked by the caller.

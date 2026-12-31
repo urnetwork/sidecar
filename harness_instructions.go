@@ -264,9 +264,23 @@ type harnessInstructionsNetwork interface {
 	HarnessInstructions(ctx context.Context) (*HarnessInstructions, error)
 }
 
-// Reads the member's instructions through the network's existing config store, for a run that starts. The first chat on a
-// device let into its network a moment ago waits for the first key of its member's vault (evs_first_key.go).
+// Reads the member's instructions through the network's existing config store, for a run that starts. Where a device of
+// the person is still making their vault, as this one is right after they were let in, they are read once it is finished
+// (record_vault_unfinished.go).
 func (self *harnessSidecarNetwork) HarnessInstructions(ctx context.Context) (*HarnessInstructions, error) {
+	instructions, err := self.keyedInstructions(ctx)
+	if err == nil || !recordVaultInTheMaking(err) {
+		return instructions, err
+	}
+	if waitErr := self.sidecar.awaitVaultFinished(ctx); waitErr != nil {
+		return nil, fmt.Errorf("%w: %w", waitErr, err)
+	}
+	return self.keyedInstructions(ctx)
+}
+
+// The instructions as they stand. The first chat on a device let into its network a moment ago waits for the first key of
+// its member's vault (evs_first_key.go).
+func (self *harnessSidecarNetwork) keyedInstructions(ctx context.Context) (*HarnessInstructions, error) {
 	waits, err := self.sidecar.awaitMemberVaultKey(ctx)
 	if err != nil {
 		return nil, err
