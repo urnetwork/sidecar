@@ -285,7 +285,7 @@ func TestToolReadingOfRecordedCalls(t *testing.T) {
 			{args: `{"path":"a.md","atEnd":true,"newText":"y"}`, want: `{"path":"a.md","edits":[{"atEnd":true,"newText":"y"}]}`, note: `as one of "edits"`},
 			{args: `{"path":"a.md","insert_after":"x","insert_text":"y"}`, want: `{"path":"a.md","edits":[{"after":"x","newText":"y"}]}`, note: `as one of "edits"`},
 			{args: `{"path":"a.md","before":"x","edits":[{"newText":"y"}]}`, want: `{"path":"a.md","edits":[{"before":"x","newText":"y"}]}`, note: `as one of "edits"`},
-			{args: `{"path":"a.md","edits":[{"insertBefore":"x","new_string":"y"}]}`, want: `{"path":"a.md","edits":[{"before":"x","newText":"y"}]}`, note: `"insertBefore" as "before"`},
+			{args: `{"path":"a.md","edits":[{"insertBefore":"x","new_string":"y"}]}`, want: `{"path":"a.md","edits":[{"before":"x","newText":"y"}]}`, note: `"edits.insertBefore" as "edits.before"`},
 		}},
 		{name: "write", schema: harnessWriteSchema, readings: []testToolReading{
 			// the declaration lets it by, and what it says would be lost
