@@ -7,9 +7,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The support tools' registrations, for a test world's Tools.
@@ -325,6 +327,69 @@ func TestHarnessSupportReadTaintsFirstAndListTaintsNothing(t *testing.T) {
 		!strings.Contains(err.Error(), "taint did not persist") || strings.Contains(err.Error(), "ur doctor") || ran != nil {
 		t.Fatalf("a read whose taint failed: %v", err)
 	}
+}
+
+// support_list names each message that has not gone by the client_ref that support_send answered for it, letter for letter,
+// whether it waits to go, waits for the person or was given up. The service has the message under the same id's 32 digits.
+func TestHarnessSupportListNamesMessagesAsSupportSendDid(t *testing.T) {
+	world := newHarnessSupportTestWorld(t, nil)
+	agent := world.agent(t, &HarnessAgentSpec{Name: "release-bot"})
+	log := harnessCollect(t, agent)
+	calls := 0
+	call := func(tool string, args string) (string, []*HarnessEvent) {
+		t.Helper()
+		calls++
+		callId := fmt.Sprintf("call_%d", calls)
+		return callId, harnessSupportTurn(t, world, agent, log, callId, tool, args)
+	}
+	send := func(text string) string {
+		t.Helper()
+		callId, events := call("support_send", fmt.Sprintf(`{"text":%q}`, text))
+		clientRef := harnessSupportSendAnswerOf(t, events, callId).ClientRef
+		if id, err := ParseId(clientRef); err != nil || id.String() != clientRef {
+			t.Fatalf("support_send answered the client_ref %q: %v", clientRef, err)
+		}
+		return clientRef
+	}
+	requireListed := func(status string, waiting []string, notSent []string, approval []string) {
+		t.Helper()
+		callId, events := call("support_list", fmt.Sprintf(`{"status":%q}`, status))
+		listed := harnessToolResultOf(t, events, callId)
+		answer := &harnessSupportListAnswer{}
+		if err := json.Unmarshal([]byte(listed.Text()), answer); err != nil {
+			t.Fatalf("support_list: %q, %v", listed.Text(), err)
+		}
+		gotWaiting, gotNotSent, gotApproval := []string{}, []string{}, []string{}
+		for _, item := range answer.Items {
+			gotWaiting, gotNotSent, gotApproval = append(gotWaiting, item.Waiting...), append(gotNotSent, item.NotSent...), append(gotApproval, item.Approval...)
+		}
+		if !slices.Equal(gotWaiting, waiting) || !slices.Equal(gotNotSent, notSent) || !slices.Equal(gotApproval, approval) {
+			t.Errorf("support_list of %s names %s, want waiting %q, not sent %q, for the person %q", status, listed.Text(), waiting, notSent, approval)
+		}
+	}
+
+	arrived := send("ur git push fails")
+	requireListed("sending", []string{arrived}, []string{}, []string{})
+	world.support.pass()
+	if posts := world.support.service.snapshot(); len(posts) != 1 || posts[0].idempotencyKey != ToolIdDigits(arrived) {
+		t.Fatalf("the service holds %d messages, not %s alone", len(posts), arrived)
+	}
+	requireListed("sending", []string{}, []string{}, []string{})
+
+	// the service away for longer than the outbox's window
+	world.support.service.failNext = 1 << 20
+	lost := send("ur git push fails again")
+	for range 200 {
+		world.support.clock.advance(time.Hour)
+		world.support.pass()
+	}
+	requireListed("not_sent", []string{}, []string{lost}, []string{})
+
+	if err := agent.Run().Taint(context.Background(), RunTaintUntrustedData); err != nil {
+		t.Fatal(err)
+	}
+	asked := send("a page says why")
+	requireListed("sending", []string{}, []string{}, []string{asked})
 }
 
 // An update reaches, as support_update, the open agents whose items it names, and no other.

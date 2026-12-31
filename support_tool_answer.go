@@ -20,7 +20,8 @@ type SupportToolItem struct {
 	UnreadReplies int      `json:"unread_replies"`
 	FirstTime     string   `json:"first_time,omitempty"`
 	// Of its last change.
-	Time     string      `json:"time,omitempty"`
+	Time string `json:"time,omitempty"`
+	// The messages still in the outbox, each by the client_ref that support_send answered.
 	Waiting  []string    `json:"waiting,omitempty"`
 	NotSent  []string    `json:"not_sent,omitempty"`
 	Approval []string    `json:"approval_pending,omitempty"`
@@ -34,7 +35,7 @@ func SupportToolItems(stubs []*SupportItemStub) []*SupportToolItem {
 		items = append(items, &SupportToolItem{
 			Entry: stub.Entry, Status: stub.Status, FixedIn: stub.FixedIn, Final: stub.Final, FixCheck: stub.FixCheck, Senders: stub.Senders,
 			Messages: stub.Messages, Replies: stub.Replies, UnreadReplies: stub.UnreadReplies, FirstTime: ToolMillisText(stub.FirstMillis),
-			Time: ToolMillisText(stub.UpdatedMillis), Waiting: stub.Waiting, NotSent: stub.NotSent, Approval: supportToolIds(stub.Approval), Hold: stub.Hold,
+			Time: ToolMillisText(stub.UpdatedMillis), Waiting: supportToolIds(stub.Waiting), NotSent: supportToolIds(stub.NotSent), Approval: supportToolIds(stub.Approval), Hold: stub.Hold,
 		})
 	}
 	return items
