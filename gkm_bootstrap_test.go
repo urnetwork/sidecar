@@ -257,8 +257,9 @@ func TestCreateGroupAtTheGenesisStateStillRefusesGenRotateOne(t *testing.T) {
 	}
 }
 
-// A 409 for the config group's drafted id ends the creation with ErrGkmDraftTaken and draws no other, since a push
-// base 1 names is sealed under it: the draft stays, and the next creation posts the same group.
+// A 409 for the config group's drafted id ends the creation with ErrGkmDraftTaken, once gkm has shown no form of the repo for
+// CreateGroupAbsentTimeout, and draws no other, since a push base 1 names is sealed under it: the draft stays, and the next
+// creation posts the same group.
 func TestTheConfigGroupsDraftedIdIsNeverDrawnAgain(t *testing.T) {
 	world := newGkmBareFlowWorld(t, protocol.RepoKind_REPO_KIND_CONFIG)
 	a := world.flows[world.a]
@@ -266,15 +267,28 @@ func TestTheConfigGroupsDraftedIdIsNeverDrawnAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	world.store.refuseOnce("CreateGroup", http.StatusConflict)
-	if _, err := a.client.CreateGroup(world.ctx, world.createArgs()); !errors.Is(err, sidecar.ErrGkmDraftTaken) {
-		t.Fatalf("a 409 on the drafted id: %v", err)
+	refused := func() error {
+		t.Helper()
+		world.store.refuseOnce("CreateGroup", http.StatusConflict)
+		_, err := a.client.CreateGroup(world.ctx, world.createArgs())
+		if kept, signed, err := a.client.TestCreateDraft(world.repoId); err != nil || !kept || !signed {
+			t.Fatalf("the draft after the 409: kept %t, signed %t, %v", kept, signed, err)
+		}
+		return err
 	}
-	if kept, signed, err := a.client.TestCreateDraft(world.repoId); err != nil || !kept || !signed {
-		t.Fatalf("the draft after the 409: kept %t, signed %t, %v", kept, signed, err)
+	// a 404 that gkm kept may hide the repo's own group, so the creation waits before it says that the id is taken
+	for _, wait := range []time.Duration{0, 5 * time.Second} {
+		world.advance(wait)
+		if err := refused(); !sidecar.IsGkmStatus(err, http.StatusNotFound) {
+			t.Fatalf("a 409 on the drafted id, %v on: %v", wait, err)
+		}
+	}
+	world.advance(sidecar.DefaultGkmSettings().CreateGroupAbsentTimeout)
+	if err := refused(); !errors.Is(err, sidecar.ErrGkmDraftTaken) {
+		t.Fatalf("a 409 on the drafted id for good: %v", err)
 	}
 	formed, err := a.client.CreateGroup(world.ctx, world.createArgs())
-	if err != nil || formed.GroupId() != drafted.GroupId() || world.store.callCount("CreateGroup") != 2 {
+	if err != nil || formed.GroupId() != drafted.GroupId() || world.store.callCount("CreateGroup") != 4 {
 		t.Fatalf("the creation after the 409: %v", err)
 	}
 }
