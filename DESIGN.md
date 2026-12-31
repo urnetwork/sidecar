@@ -23153,7 +23153,8 @@ resources, all subscribable: ur://evs/{repo}/{+path}  ur://mail/{alias}  ur://re
 
 ```text
 refused from MCP   every evs tool, search tool and ur://evs resource on repos of kind secret, which evs_repos
-                   and search_status omit; every evs tool and ur://evs resource on the config repo, which
+                   shows as locked, with no folder and no URL (DESIGN-COMPUTE.md §61.9, CO-232), and
+                   search_status omits; every evs tool and ur://evs resource on the config repo, which
                    evs_repos alone names, whose records hold K_sock and each share's ShareSigner seed (§7.9,
                    §17.9), its views coming from team_members, team_agents, acl_grants and acl_check; every evs
                    tool and ur://evs resource on the search index's files (§11.14), whose display fields only
@@ -33109,7 +33110,7 @@ presence   each profile refuses a wrong key, a replayed challenge or a counter r
 actions    an admin sidecar's agent calling any evs tool, or reading or subscribing to ur://evs, on the config
            repo, which evs_repos alone names, and ur acl push from a non-terminal caller, are refused, while
            team_members, team_agents, acl_grants and acl_check answer; on a secret repo holding a fixture ACME
-           account key, evs_repos omits it and evs_list, evs_history, evs_read, evs_write, evs_delete, from
+           account key, evs_repos shows it as locked, with no folder and no URL, and evs_list, evs_history, evs_read, evs_write, evs_delete, from
            M10 evs_drop_preview, refused on the config repo too, and ur://evs reads and subscriptions are
            refused, CC4 finding no testHookSecret key in any of these
            results; every MCP evs tool and ur://evs read and subscription on the search index's files (.ur-index/
