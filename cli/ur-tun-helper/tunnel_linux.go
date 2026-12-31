@@ -57,6 +57,12 @@ type heldRoute struct {
 	route
 	protocol uint8
 	kind     uint8
+	foreign  bool
+}
+
+// A gateway, multipath or non-unicast replacement cannot prove coverage.
+func (self *heldRoute) is(want route) bool {
+	return !self.foreign && self.route == want && self.protocol == protocol && (want.Index == 0 && self.kind == unix.RTN_THROW || want.Index > 0 && self.kind == unix.RTN_UNICAST)
 }
 
 // Which table a family's lookups take, and when: the main one without its default route, or the tunnel's.
@@ -73,21 +79,29 @@ type heldRule struct {
 	all bool
 	// The shortest matching route allowed through this rule, zero without suppression.
 	minBits uint32
+	foreign bool
 }
 
 // Whether rule is on as this one.
 func (self *heldRule) is(rule rule) bool {
-	return self.rule == rule && self.protocol == ruleProtocol
+	if self.foreign || self.rule != rule || self.protocol != ruleProtocol || !self.all {
+		return false
+	}
+	if rule.Priority == mainFirst && rule.Table == unix.RT_TABLE_MAIN {
+		return self.minBits == 1
+	}
+	return self.minBits == 0
 }
 
 // Whether this program put the rule on, which its place says.
 func (self *heldRule) ours() bool {
-	return self.protocol == ruleProtocol &&
+	return self.is(self.rule) &&
 		(self.Priority == mainFirst && self.Table == unix.RT_TABLE_MAIN || self.Priority == ownTableAfter && self.Table == ownTable)
 }
 
 // What this program asks of the system.
 type kernel interface {
+	ipv6Disabled() bool
 	// Opens a tunnel, not up yet: its descriptor, its name and its index.
 	open() (*os.File, string, int, error)
 	// Has the interface take no address, route or setting from a packet, whatever the computer's own settings are.
@@ -115,7 +129,8 @@ type tunnel struct {
 	name   string
 	index  int
 	// the lock that says which tunnel carries default traffic, nil while this one doesn't (left_linux.go)
-	carrying *os.File
+	carrying  *os.File
+	confirmed bool
 
 	addresses []netip.Addr
 	// the last of them comes off first
@@ -158,7 +173,7 @@ func (self *tunnel) set(wanted *tunhelper.Set) *tunhelper.Done {
 		// without the tables nothing can be compared: what is on stays, and ur asks again
 		done.FailedCount += 1
 		done.Refuse(what, false, err)
-		if self.carrying != nil {
+		if self.confirmed {
 			done.DefaultTraffic = tunhelper.DefaultOn
 		} else if wanted.DefaultTraffic {
 			done.DefaultTraffic = tunhelper.DefaultRefused
@@ -175,9 +190,16 @@ func (self *tunnel) set(wanted *tunhelper.Set) *tunhelper.Done {
 		routes = append(routes, route{Table: unix.RT_TABLE_MAIN, To: to, Index: self.index})
 	}
 	if !wanted.DefaultTraffic || !self.setDefault(routes, held, heldRules, wanted, done) {
-		self.setRules(nil, nil, done)
+		self.setRules(nil, heldRules, done)
 		done.LeftCount += self.setRoutes(routes, held, done)
 		self.letGo()
+	}
+	if self.carrying != nil {
+		self.confirmed = done.DefaultTraffic == tunhelper.DefaultOn
+		if err := self.remember(nil, nil); err != nil {
+			done.FailedCount++
+			done.Refuse(tunhelper.ChangeTable, false, err)
+		}
 	}
 	done.Names = self.setNames(wanted)
 	return done
@@ -196,6 +218,7 @@ func (self *tunnel) setDefault(routes []route, held []heldRoute, heldRules []hel
 		done.DefaultTraffic = tunhelper.DefaultNoDefaultRoute
 		return false
 	}
+	repair := self.carrying != nil
 	if self.defaultOfOthers(held, heldRules) || !self.carry() {
 		done.DefaultTraffic = tunhelper.DefaultHalfInUse
 		return false
@@ -213,37 +236,34 @@ func (self *tunnel) setDefault(routes []route, held []heldRoute, heldRules []hel
 	for _, ipv6 := range []bool{false, true} {
 		rules = append(rules, rule{Ipv6: ipv6, Priority: mainFirst, Table: unix.RT_TABLE_MAIN}, rule{Ipv6: ipv6, Priority: ownTableAfter, Table: ownTable})
 	}
+	if !has(default6) && self.helper.kernel.ipv6Disabled() {
+		extras = slices.DeleteFunc(extras, func(r route) bool { return r.To.Addr().Is6() })
+		rules = rules[:2]
+	}
+	if err := self.remember(extras, rules); err != nil {
+		done.DefaultTraffic = tunhelper.DefaultRefused
+		done.Refuse(tunhelper.ChangeTable, false, err)
+		done.FailedCount++
+		return repair
+	}
 	// the rules last, so nothing meets a table that isn't whole
 	tried.LeftCount = self.setRoutes(slices.Concat(routes, extras), held, tried)
 	self.setRules(rules, heldRules, tried)
-	// IPv4's and IPv6's, or nothing: the traffic of a family that stays out would leave beside the tunnel. A computer with
-	// no IPv6 of its own may refuse IPv6's, and loses nothing by it
-	missingCount := func(ipv6 bool) int {
-		count := 0
-		for _, route := range extras[:2] {
-			if route.To.Addr().Is6() == ipv6 && !slices.Contains(self.routes, route) {
-				count += 1
-			}
-		}
-		for _, rule := range rules {
-			if rule.Ipv6 == ipv6 && !slices.Contains(self.rules, rule) {
-				count += 1
-			}
-		}
-		return count
-	}
-	if 0 < missingCount(false) || 0 < missingCount(true) && has(default6) {
-		// the network's own routes are tried once more without the rest
-		done.Refused = append(done.Refused, slices.DeleteFunc(tried.Refused, func(refusal tunhelper.Refusal) bool {
-			return refusal.What == tunhelper.ChangeRoute
-		})...)
+	// A failed repair leaves the surviving routes in place for the next attempt.
+	missing := slices.ContainsFunc(extras, func(r route) bool { return r.Index != 0 && !slices.Contains(self.routes, r) }) ||
+		slices.ContainsFunc(rules, func(r rule) bool { return !slices.Contains(self.rules, r) })
+	if missing && !repair {
+		done.Refused = append(done.Refused, slices.DeleteFunc(tried.Refused, func(r tunhelper.Refusal) bool { return r.What == tunhelper.ChangeRoute })...)
 		done.DefaultTraffic = tunhelper.DefaultRefused
 		return false
 	}
 	done.LeftCount += tried.LeftCount
-	done.FailedCount += tried.FailedCount - missingCount(true)
+	done.FailedCount += tried.FailedCount
 	done.Refused = append(done.Refused, tried.Refused...)
 	done.DefaultTraffic = tunhelper.DefaultOn
+	if missing {
+		done.DefaultTraffic = tunhelper.DefaultRefused
+	}
 	return true
 }
 
@@ -291,6 +311,9 @@ func (self *tunnel) setRoutes(wanted []route, held []heldRoute, done *tunhelper.
 		done.Refuse(what, route.To.Addr().Is6(), err)
 	}
 	for _, held := range slices.Backward(self.routes) {
+		if held.Table == ownTable && self.carrying == nil {
+			continue
+		}
 		if !slices.Contains(wanted, held) {
 			err := self.helper.kernel.route(held, false)
 			if err == nil || errors.Is(err, unix.ESRCH) {
@@ -300,20 +323,31 @@ func (self *tunnel) setRoutes(wanted []route, held []heldRoute, done *tunhelper.
 		}
 		on = slices.Insert(on, 0, held)
 	}
-	for _, route := range wanted {
-		ours := slices.Contains(on, route)
-		if ours && slices.ContainsFunc(held, func(other heldRoute) bool { return other.route == route && other.protocol == protocol }) {
+	for _, r := range wanted {
+		at := slices.Index(on, r)
+		matches := func(other heldRoute) bool { return other.is(r) }
+		if at >= 0 && slices.ContainsFunc(held, matches) {
 			continue
 		}
-		err := self.helper.kernel.route(route, true)
-		switch {
-		case ours && (err == nil || errors.Is(err, unix.EEXIST)):
-		case err == nil:
-			on = append(on, route)
-		case errors.Is(err, unix.EEXIST) && route.Table == unix.RT_TABLE_MAIN:
-			leftCount += 1
-		default:
-			refuse(route, err)
+		err := self.helper.kernel.route(r, true)
+		if at >= 0 && errors.Is(err, unix.EEXIST) {
+			if current, readErr := self.helper.kernel.routes(); readErr == nil && slices.ContainsFunc(current, matches) {
+				continue
+			}
+		}
+		if err == nil {
+			if at < 0 {
+				on = append(on, r)
+			}
+			continue
+		}
+		if at >= 0 {
+			on = slices.Delete(on, at, at+1)
+		}
+		if errors.Is(err, unix.EEXIST) && r.Table == unix.RT_TABLE_MAIN {
+			leftCount++
+		} else {
+			refuse(r, err)
 		}
 	}
 	self.routes = on
@@ -323,6 +357,9 @@ func (self *tunnel) setRoutes(wanted []route, held []heldRoute, done *tunhelper.
 // Puts exactly wanted on, and takes off first what isn't wanted, the last to go on the first. Of what is on already, it
 // puts on again what held no longer has: an administrator or another program may have taken it off.
 func (self *tunnel) setRules(wanted []rule, held []heldRule, done *tunhelper.Done) {
+	if self.carrying == nil {
+		return
+	}
 	on := []rule{}
 	for _, held := range slices.Backward(self.rules) {
 		if !slices.Contains(wanted, held) {
@@ -335,20 +372,29 @@ func (self *tunnel) setRules(wanted []rule, held []heldRule, done *tunhelper.Don
 		}
 		on = slices.Insert(on, 0, held)
 	}
-	for _, rule := range wanted {
-		ours := slices.Contains(on, rule)
-		if ours && slices.ContainsFunc(held, func(other heldRule) bool { return other.is(rule) }) {
+	for _, r := range wanted {
+		at := slices.Index(on, r)
+		matches := func(other heldRule) bool { return other.is(r) }
+		if at >= 0 && slices.ContainsFunc(held, matches) {
 			continue
 		}
-		err := self.helper.kernel.rule(rule, true)
-		switch {
-		case ours && (err == nil || errors.Is(err, unix.EEXIST)):
-		case err == nil:
-			on = append(on, rule)
-		default:
-			done.FailedCount += 1
-			done.Refuse(tunhelper.ChangeRule, rule.Ipv6, err)
+		err := self.helper.kernel.rule(r, true)
+		if at >= 0 && errors.Is(err, unix.EEXIST) {
+			if current, readErr := self.helper.kernel.rules(); readErr == nil && slices.ContainsFunc(current, matches) {
+				continue
+			}
 		}
+		if err == nil {
+			if at < 0 {
+				on = append(on, r)
+			}
+			continue
+		}
+		if at >= 0 {
+			on = slices.Delete(on, at, at+1)
+		}
+		done.FailedCount++
+		done.Refuse(tunhelper.ChangeRule, r.Ipv6, err)
 	}
 	self.rules = on
 }

@@ -22,6 +22,8 @@ import (
 
 const (
 	clonePath = "/dev/net/tun"
+	// RTA_NH_ID in linux/rtnetlink.h, absent from this version of x/sys.
+	routeNextHopId = 30
 	// the kernel puts the first free number for %d
 	namePattern = "ur%d"
 	// struct fib_rule_hdr
@@ -84,6 +86,12 @@ func (self *linuxKernel) open() (*os.File, string, int, error) {
 		return nil, "", 0, err
 	}
 	return device, name, index, nil
+}
+
+// Missing upstream routes say nothing about whether a new network can enable this family.
+func (self *linuxKernel) ipv6Disabled() bool {
+	_, err := os.Stat(self.ipv6ConfPath)
+	return errors.Is(err, os.ErrNotExist)
 }
 
 // IPv6: no router advertisement, from which a default route, others, addresses and an MTU would come, no redirect and no
@@ -228,6 +236,7 @@ func parseRoute(body []byte, attributes map[uint16][]byte) []heldRoute {
 	if value := attributes[unix.RTA_TABLE]; len(value) == 4 {
 		one.Table = binary.NativeEndian.Uint32(value)
 	}
+	one.foreign = body[2] != 0 || body[3] != 0 || attributes[unix.RTA_GATEWAY] != nil || attributes[unix.RTA_MULTIPATH] != nil || attributes[unix.RTA_VIA] != nil || attributes[routeNextHopId] != nil
 	// the kernel keeps IPv6's throws at the loopback interface
 	if value := attributes[unix.RTA_OIF]; len(value) == 4 && one.kind != unix.RTN_THROW {
 		one.Index = int(binary.NativeEndian.Uint32(value))
@@ -275,6 +284,11 @@ func parseRule(body []byte, attributes map[uint16][]byte) heldRule {
 	apart := body[1] != 0 || body[2] != 0 || body[3] != 0
 	for kind, value := range attributes {
 		switch kind {
+		case unix.FRA_PRIORITY, unix.FRA_PROTOCOL, unix.FRA_TABLE, unix.FRA_SUPPRESS_PREFIXLEN, unix.FRA_PAD:
+		default:
+			one.foreign = true
+		}
+		switch kind {
 		case unix.FRA_IIFNAME:
 			apart = apart || string(value) != "lo\x00"
 		case unix.FRA_FWMARK:
@@ -292,6 +306,7 @@ func parseRule(body []byte, attributes map[uint16][]byte) heldRule {
 		}
 	}
 	inverted := binary.NativeEndian.Uint32(body[8:12])&unix.FIB_RULE_INVERT != 0
+	one.foreign = one.foreign || inverted || apart
 	one.all = body[7] == unix.FR_ACT_TO_TBL && apart == inverted
 	return one
 }
