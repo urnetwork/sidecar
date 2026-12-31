@@ -877,6 +877,52 @@ func TestHarnessParkedEffect(t *testing.T) {
 	}
 }
 
+// Two calls that waited are made again at once. The mail of the first is out and its result is on its way to the agent, which rests: the
+// second call goes on, and the person isn't asked whether the first mail went out.
+func TestHarnessCallsMadeAgainAtOnceAskNothingOfEachOther(t *testing.T) {
+	world := newTestActWorld(t)
+	away := &harnessOpenAct{id: NewId(), deviceId: world.approval.spend.phone,
+		evidence: protocol.ApprovalEarlierEvidence_APPROVAL_EARLIER_EVIDENCE_DEVICE_AWAY}
+	if err := world.keeper.(*harnessAgent).carryActs(t.Context(), []*harnessOpenAct{away}); err != nil {
+		t.Fatal(err)
+	}
+	world.ask("ada@example.test")
+	world.ask("bob@example.test")
+	world.wantSent(0, "nobody has decided")
+	if count := len(world.requests()); count != 2 {
+		t.Fatalf("%d requests, want one for each mail", count)
+	}
+
+	// the agent is told of the first mail only after the second call has ended or asked again
+	secondEnded := make(chan struct{})
+	endSecond := sync.OnceFunc(func() { close(secondEnded) })
+	told := atomic.Int64{}
+	func() {
+		parked := world.harness.parked
+		parked.stateLock.Lock()
+		defer parked.stateLock.Unlock()
+		parked.tellHook = func(callId string) {
+			if told.Add(1) == 1 {
+				<-secondEnded
+			}
+		}
+	}()
+	defer endSecond()
+	asked := len(world.router.made())
+	if err := world.keeper.(*harnessAgent).harness.StopAskingAwayActs(t.Context(), world.keeper.Id()); err != nil {
+		t.Fatal(err)
+	}
+	evsTestAwait(t, "the second mail is sent, or the person is asked about it again", func() bool {
+		return world.sent() == 2 || len(world.requests()) != 2
+	})
+	if count := len(world.requests()); count != 2 {
+		t.Fatalf("the person is asked again, %d requests in all, though the agent is about to hear of the first mail", count)
+	}
+	endSecond()
+	world.awaitSent(world.keeper, 2, asked)
+	world.awaitResults(world.keeper)
+}
+
 // What a device did that was away may be any number of acts of any kind: one answer of the person settles none of it, and neither does a
 // restart. It ends when that device is revoked, or when the person says so for this session. A call that waits for its answer goes on past a
 // restart (DESIGN-COMPUTE §34.6).

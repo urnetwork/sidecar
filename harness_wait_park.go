@@ -319,6 +319,8 @@ type harnessParkedCalls struct {
 	agents map[Id]map[Id]*harnessParkedCall
 	// A call that saw a pending decision can still be unwinding its preflight.
 	reservations map[*HarnessCall]bool
+	// called with the id of a call before its agent is told how it stands, nil outside a test
+	tellHook func(callId string)
 }
 
 // None parked.
@@ -684,6 +686,8 @@ const (
 // Makes entry's call again now its approval moved. Answers true once the call is settled: it ran, or was refused at
 // its check; false where it parked again, on the same approval (a decision the gate did not count) or a new one.
 func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParkedCall) bool {
+	// another call that is made again beside this one asks nothing about what this one did, whose result is on its way to the agent
+	defer entry.agent.run.openActs.remake(entry.toolCall.Id)()
 	expired := "its approval expired before the call could run"
 	refused := harnessParkedRefusedWords
 	succeeded := harnessParkedRanWords
@@ -1047,6 +1051,12 @@ func (self *harnessParkedCalls) settleWithCalendar(ctx context.Context, entry *h
 
 // Tells the agent between turns, logging a message that does not reach it.
 func (self *harnessParkedCalls) tell(ctx context.Context, entry *harnessParkedCall, text string, calendar *calendarParkedDelivery, resultOf []string) {
+	self.stateLock.Lock()
+	hook := self.tellHook
+	self.stateLock.Unlock()
+	if hook != nil {
+		hook(entry.toolCall.Id)
+	}
 	// The call_resumed event is the receipt. Do not launch another
 	// turn to report an independent verdict or a person's decision.
 	if entry.failedDelivery != nil || ctx.Err() != nil {

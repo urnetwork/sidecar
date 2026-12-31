@@ -226,6 +226,8 @@ type harnessOpenActs struct {
 
 	// begun in this process by a call whose result isn't in the record yet
 	unrecorded []*harnessOpenAct
+	// how often each call that waited is being made again now, by its id: the agent is about to be told of what such a call began
+	remakes map[string]int
 	// how many messages of the model asked for calls: the results of one batch are in the record before the next one, or they never come
 	batch int
 	// the acts that the run's record says are settled: a child's own record doesn't know it
@@ -786,6 +788,25 @@ func (self *harnessOpenActs) recorded(message *HarnessPiMessage) {
 	}
 }
 
+// The call of callId, which waited, is made again. Until ended is called, which comes once the agent has been told how the call ended, no
+// other call takes what it began for an act whose result never came.
+func (self *harnessOpenActs) remake(callId string) (ended func()) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.remakes == nil {
+		self.remakes = map[string]int{}
+	}
+	self.remakes[callId] += 1
+	return sync.OnceFunc(func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.remakes[callId] -= 1
+		if self.remakes[callId] == 0 {
+			delete(self.remakes, callId)
+		}
+	})
+}
+
 // Whether the call of callId began an act whose result isn't in the record.
 func (self *harnessOpenActs) isUnrecorded(callId string) bool {
 	self.stateLock.Lock()
@@ -794,12 +815,12 @@ func (self *harnessOpenActs) isUnrecorded(callId string) bool {
 }
 
 // All of them as they stand for a call that is asked for now, oldest first: also those of this process whose result never came, for which
-// the calls of their batch are over. isRunning is whether the agent of the run is at work.
+// the calls of their batch are over, and with a call that waited the agent has been told. isRunning is whether the agent of the run is at work.
 func (self *harnessOpenActs) now(isRunning bool) []*harnessOpenAct {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	for _, act := range self.unrecorded {
-		if (act.batch != self.batch || !isRunning) && act.isOver() && !slices.Contains(self.acts, act) {
+		if (act.batch != self.batch || !isRunning) && act.isOver() && self.remakes[act.call] == 0 && !slices.Contains(self.acts, act) {
 			self.acts = append(self.acts, act)
 		}
 	}
