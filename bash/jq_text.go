@@ -782,7 +782,7 @@ func jsonNumberText(value any) string {
 	case json.Number:
 		return canonicalNumber(string(value))
 	case int:
-		if -whole <= value && value <= whole {
+		if exact := int64(value); -whole <= exact && exact <= whole {
 			return strconv.Itoa(value)
 		}
 		return doubleText(float64(value))

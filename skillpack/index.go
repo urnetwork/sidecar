@@ -126,7 +126,7 @@ func DecodeIndex(data []byte, settings *Settings) (*Index, error) {
 	index := &Index{settings: settings}
 	// nothing holds more entries than there are bytes
 	for range reader.number(len(data)) {
-		index.lengths = append(index.lengths, uint32(reader.number(math.MaxUint32)))
+		index.lengths = append(index.lengths, uint32(reader.number(min(math.MaxUint32, math.MaxInt))))
 		if reader.bad {
 			return nil, errIndex
 		}
@@ -198,7 +198,7 @@ func (self *Index) addScores(word string, scores map[int]float64) {
 	number := 0
 	for range found {
 		number += reader.number(len(self.lengths))
-		times := float64(reader.number(math.MaxUint32))
+		times := float64(reader.number(min(math.MaxUint32, math.MaxInt)))
 		if reader.bad || len(self.lengths) <= number {
 			return
 		}
