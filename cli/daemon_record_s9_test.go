@@ -378,7 +378,7 @@ func checkS9McpRecord(t *testing.T, world *testUrFollowWorld, daemon *testUrDaem
 		NextCursor string `json:"next_cursor"`
 		Stale      bool
 	}
-	run := sidecar.EvsKeyId(runId)
+	run := runId.String()
 	callDaemonVaultClaimTool(t, world.ctx, client, "run_coverage", map[string]any{"run": run, "gaps_only": true}, &coverage)
 	if coverage.Stale || coverage.NextCursor != "" || len(coverage.Rows) != 1 {
 		t.Fatalf("run_coverage did not return exactly one current row: %+v", coverage)
@@ -408,12 +408,12 @@ func checkS9McpRecord(t *testing.T, world *testUrFollowWorld, daemon *testUrDaem
 		Rows  []permissionRow
 		Stale bool
 	}
-	callDaemonVaultClaimTool(t, world.ctx, client, "record_query", map[string]any{"log": "vault", "entry": sidecar.EvsKeyId(permissionId)}, &permission)
+	callDaemonVaultClaimTool(t, world.ctx, client, "record_query", map[string]any{"log": "vault", "entry": permissionId.String()}, &permission)
 	if permission.Stale || len(permission.Rows) != 1 {
 		t.Fatalf("record_query did not return the current permission entry: %+v", permission)
 	}
 	evidence := permission.Rows[0]
-	if evidence.EntryId != sidecar.EvsKeyId(permissionId) || evidence.RunId != run || evidence.Writer != sidecar.EvsKeyId(writerId) ||
+	if evidence.EntryId != permissionId.String() || evidence.RunId != run || evidence.Writer != writerId.String() ||
 		evidence.Kind != "permission" || evidence.Source != "hook" || evidence.Trust != "own" || evidence.State != "live" || evidence.Stub ||
 		evidence.Body.Decision != 1 || evidence.Body.DecidedBy != 0 || evidence.Body.ToolName != "mail_send" {
 		t.Fatalf("the requested-permission evidence lost its hook label or body: %+v", evidence)
