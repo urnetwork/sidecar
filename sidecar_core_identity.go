@@ -302,6 +302,11 @@ func (self *Sidecar) leaveForLostNetwork(observedRecord *SidecarNetworkRecord) {
 func (self *Sidecar) lockFailedKeychain(err error) {
 	self.log.Warningf("[sidecar]the network's keychain failed: %s", err)
 	self.stopGeneration()
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.keychainFailed = true
+	}()
 	self.enterLocked()
 	self.emitEvent(SidecarEvent{Kind: SidecarEventRefused})
 }

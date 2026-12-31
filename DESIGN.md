@@ -5566,6 +5566,8 @@ type SidecarErasure struct { // §11.12's erasure as its eraser's device, or a d
 type SidecarStatus struct { // Status(): `ur status`, §18.5's GetState and GetStateReason
 	State       SidecarState
 	Reason      SidecarStateReason
+	Opening     bool      // State is still locked and the keychain is open: its identity is being read, and an
+	                      // event tells how that ended. What gives up on a locked device waits for it
 	Generation  int64     // the bound client generation (5.5)
 	WitnessedAt time.Time // the newest consistent HeadCheck witness (§6.4); zero: none yet
 	Unverified  [][]byte  // the open UNVERIFIED auth pins (§6.4), as AuthPin bytes; empty: none
@@ -5781,6 +5783,8 @@ type SidecarStorageSettings struct { // Community's storage service and cache (o
 
 func DefaultSidecarSettings() *SidecarSettings
 func (self *Sidecar) Unlock(passphrase []byte) error // nil: the key store's wrap of U (5.9)
+func (self *Sidecar) UnlockAndWait(ctx context.Context, passphrase []byte) error // Unlock, answered once the state has left
+	// Locked, or with the reason it stays there: what an app calls, whose person sees the state next
 func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCredential) error
 func (self *Sidecar) Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error // runs the
 	// effect: nil once action.Outcome exists, *ApprovalPendingError while pending, any other error a refusal
@@ -27776,6 +27780,7 @@ func (self *Sidecar) SetForwardingDevice(device Device) // at each start, once t
 	// re-pairing, and the role runs forwarding's setup when it is due, then and at each interval after (18.6; owner decision 490);
 	// nil: the Sidecar lets go of the component
 func (self *Sidecar) Unlock(passphrase string, callback SidecarResultCallback)       // local only; "": key-store wrap, called once the store unlocks;
+                                                                                  // answers once the state has left locked, or with why it stays there;
                                                                                   // remote: refused, the daemon unlocks (§5.9)
 func (self *Sidecar) GetState() string       // locked|unenrolled|offline|online|revoked (State, below)
 func (self *Sidecar) GetStateReason() string // unenrolled: expired|refused|parent_lost|session_ended|network_deleted|keystore_lost; revoked: signed;
@@ -29069,7 +29074,7 @@ FCM   data message, priority high                  {"data":{"t":"mail","v":"42"}
       and with no exponent, within uint64, and FCM's stays a string
 ```
 
-**What wakes a phone ([owner decision 1593](#od-1593)).** Five things beside a store's own hints: a request that this phone may answer, a mail that an agent made and that is held for the person, an answer to what they asked their team for, something that ended on another device of theirs, and news about the network's name. New mail stays as it was. The push names a class and nothing else. The phone opens its Sidecar for up to half a minute, reads what waits from the member's own storage and writes the notice itself; it answers nothing, sends no mail and starts no agent and no VPN.
+**What wakes a phone ([owner decision 1593](#od-1593)).** Five things beside a store's own hints: a request that this phone may answer, a mail that an agent made and that is held for the person, an answer to what they asked their team for, something that ended on another device of theirs, and news about the network's name. New mail stays as it was. The push names a class and nothing else. The phone opens its Sidecar for up to half a minute, reads what waits from the member's own storage and writes the notice itself; it answers nothing, sends no mail and starts no agent and no VPN. Where the phone's key store is shut, as before its first unlock, or the idle time has closed the keychain, the wake ends with no notice. A Sidecar that has just opened says `locked` too, until it has read its keychain (`SidecarStatus.Opening`), and the wake waits for that inside its 25 seconds.
 
 **What ended** is written by the device it ended on: `ends/<sidecar id>.json` on the main ref of the member's vault, one file for each device, signed by it, read only from a device that is live. It holds ids, a reason and a time, the newest 64 of 7 days, and no name, path or text. Told are the programs whose finish the person wants to hear of, every schedule that failed or paused, and a session of theirs that worked for 2 minutes and then settled, unless they stopped it. The first is written at once, more at most once a minute, so many ends are one push. Nothing is written while the person has no other device.
 

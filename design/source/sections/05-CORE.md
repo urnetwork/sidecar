@@ -323,6 +323,8 @@ type SidecarErasure struct { // §11.12's erasure as its eraser's device, or a d
 type SidecarStatus struct { // Status(): `ur status`, §18.5's GetState and GetStateReason
 	State       SidecarState
 	Reason      SidecarStateReason
+	Opening     bool      // State is still locked and the keychain is open: its identity is being read, and an
+	                      // event tells how that ended. What gives up on a locked device waits for it
 	Generation  int64     // the bound client generation (5.5)
 	WitnessedAt time.Time // the newest consistent HeadCheck witness (§6.4); zero: none yet
 	Unverified  [][]byte  // the open UNVERIFIED auth pins (§6.4), as AuthPin bytes; empty: none
@@ -538,6 +540,8 @@ type SidecarStorageSettings struct { // Community's storage service and cache (o
 
 func DefaultSidecarSettings() *SidecarSettings
 func (self *Sidecar) Unlock(passphrase []byte) error // nil: the key store's wrap of U (5.9)
+func (self *Sidecar) UnlockAndWait(ctx context.Context, passphrase []byte) error // Unlock, answered once the state has left
+	// Locked, or with the reason it stays there: what an app calls, whose person sees the state next
 func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCredential) error
 func (self *Sidecar) Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error // runs the
 	// effect: nil once action.Outcome exists, *ApprovalPendingError while pending, any other error a refusal
