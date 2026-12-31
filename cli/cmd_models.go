@@ -49,11 +49,13 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"net/http"
 	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/docopt/docopt-go"
 
@@ -379,14 +381,6 @@ func runUrModels(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	return nil
 }
 
-// A name for the terminal: plain where a signed source vouches for it, else between the untrusted-data markers.
-func urModelsName(name string, signed bool) string {
-	if signed {
-		return sidecar.HarnessSanitizeLine(name)
-	}
-	return sidecar.ComputeUntrustedBegin + " " + sidecar.HarnessSanitizeLine(name) + " " + sidecar.ComputeUntrustedEnd
-}
-
 // A size in bytes as a person reads it.
 func urModelsSize(byteCount int64) string {
 	const gigabyte = 1000 * 1000 * 1000
@@ -400,8 +394,56 @@ func urModelsSize(byteCount int64) string {
 	return fmt.Sprintf("%d bytes", byteCount)
 }
 
-// A signed row's measured choices in stable order, preserving explicitly disabled switches and exact
-// integer limits. The model and recorded run share this rendering but read different signed rows.
+// What each of a model's measured settings is called, as the site's page of tuning calls the ones that it shows.
+var urHarnessSettingWords = map[string]string{
+	"ask_and_continue":          "go on while a question waits",
+	"batch_reminders":           "remind it to do steps together",
+	"command_syntax":            "check a command's syntax first",
+	"cost_stop_nano_usd":        "stop at a cost of",
+	"deadline_clock":            "how it is told the time left",
+	"deadline_delivery_ms":      "time kept to deliver",
+	"deadline_drift_turns":      "turns before it hears that it is late",
+	"deadline_effort":           "effort near a deadline",
+	"deadline_estimate_percent": "correct its time estimates to",
+	"deadline_reminders":        "remind it of the deadline",
+	"deadline_wrap_percent":     "wrap up in the last",
+	"effort":                    "effort",
+	"fresh_retries":             "start retries afresh",
+	"fresh_sessions":            "start long work afresh",
+	"guards":                    "stop when it repeats itself",
+	"job_foreground_ms":         "wait for a command up to",
+	"jobs":                      "run long commands in the background",
+	"memory":                    "use its memory",
+	"no_progress_turns":         "stop after turns with no progress",
+	"park_calls":                "go on while an answer waits",
+	"parse_gates":               "refuse edits that break a file",
+	"phase_steers":              "tell it what comes next before a deadline",
+	"plan_reminders":            "remind it of its plan",
+	"push_child_answers":        "hand it other agents' answers as they come",
+	"question_cap":              "most questions",
+	"refuse_later":              "refuse later work before the first result",
+	"require_asks":              "ask for the threads that it forgot",
+	"require_intent":            "ask it what it means to do first",
+	"require_passes":            "ask for a plan first",
+	"step_checks":               "check each step",
+	"step_reviews":              "have each step reviewed",
+	"summary_reminders":         "remind it to sum up",
+	"taught_prompt":             "instructions about threads",
+	"teacher_pack":              "worked examples",
+	"tuned_prompt":              "instructions written for this model",
+	"typed_tools":               "a smaller set of tools",
+}
+
+// What a setting is called. One with no words here shows its id, so that a new one is never hidden.
+func urHarnessSettingName(name string) string {
+	if words, ok := urHarnessSettingWords[name]; ok {
+		return words
+	}
+	return name
+}
+
+// A signed row's measured choices in stable order, a switch turned off included. The model and recorded run share this
+// rendering but read different signed rows. How fast its first words came is no choice, so only --json carries it.
 func urHarnessSettingsLine(settings *sidecar.HarnessModelSettings) string {
 	if settings == nil {
 		return ""
@@ -412,18 +454,27 @@ func urHarnessSettingsLine(settings *sidecar.HarnessModelSettings) string {
 		return ""
 	}
 	delete(fields, "measured_on")
+	delete(fields, "first_token_p95_ms")
 	var choices []string
 	for _, name := range slices.Sorted(maps.Keys(fields)) {
 		value := string(fields[name])
-		switch value {
-		case "true":
+		switch {
+		case value == "true":
 			value = "on"
-		case "false":
+		case value == "false":
 			value = "off"
+		case name == "cost_stop_nano_usd":
+			value = sidecar.ComputeMoneyText(int64(min(settings.CostStopNanoUsd, math.MaxInt64)))
+		case name == "deadline_delivery_ms":
+			value = (time.Duration(settings.DeadlineDeliveryMs) * time.Millisecond).String()
+		case name == "job_foreground_ms":
+			value = (time.Duration(settings.JobForegroundMs) * time.Millisecond).String()
+		case strings.HasSuffix(name, "_percent"):
+			value += "%"
 		default:
 			value = strings.Trim(value, `"`)
 		}
-		choices = append(choices, name+"="+value)
+		choices = append(choices, urHarnessSettingName(name)+": "+value)
 	}
 	if len(choices) == 0 {
 		return ""
@@ -441,8 +492,8 @@ func urModelsListingLines(listing *sidecar.InferModelsListing) []string {
 			efforts = append(efforts, string(effort))
 		}
 		parts := []string{
-			urModelsName(entry.Name, entry.Signed),
-			urModelsName(string(entry.Label), entry.Signed),
+			sidecar.HarnessSanitizeLine(entry.Name),
+			sidecar.HarnessSanitizeLine(string(entry.Label)),
 			strings.Join(efforts, "|"),
 		}
 		if choice := entry.Attached; choice != nil {
@@ -450,7 +501,8 @@ func urModelsListingLines(listing *sidecar.InferModelsListing) []string {
 			if choice.Closed {
 				state = "closed"
 			}
-			parts = []string{urModelsName(choice.Display(), false), urModelsName(strings.Join(efforts, "|"), false), urModelsName(choice.Path, false), state}
+			parts = []string{sidecar.HarnessSanitizeLine(choice.Display()), sidecar.HarnessSanitizeLine(strings.Join(efforts, "|")),
+				sidecar.HarnessSanitizeLine(choice.Path), state}
 		}
 		if tier := urModelTierWords(entry.Tier); tier != "" {
 			// after the name, as every pill stands
@@ -554,7 +606,7 @@ func urNoModelLines(state *sidecar.InferNoModel) []string {
 	for _, way := range state.Ways {
 		switch way.Way {
 		case sidecar.InferNoModelWayDownload:
-			lines = append(lines, "  A model on this device, "+urModelsSize(way.ByteCount)+": ur models pull "+urModelsName(way.Model, true))
+			lines = append(lines, "  A model on this device, "+urModelsSize(way.ByteCount)+": ur models pull "+sidecar.HarnessSanitizeLine(way.Model))
 		case sidecar.InferNoModelWayPlans:
 			lines = append(lines, "  Your own plan: ur plan connect chatgpt (or grok)", "  Your own provider's key: ur provider-key add <provider>")
 		case sidecar.InferNoModelWayComputer:

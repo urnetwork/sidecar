@@ -450,7 +450,7 @@ func runUrApprove(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	index := slices.IndexFunc(items, func(item *urApprovalItem) bool { return item.ApprovalId == approvalId })
 	if index < 0 {
 		if err != nil {
-			fmt.Fprintf(cli.stderr, "ur approve: not every network's approvals can be listed now: %s\n", err)
+			fmt.Fprintf(cli.stderr, "ur approve: not every network's approvals can be listed now: %s\n", urErrorText(err))
 		}
 		// no authority item: a request's, dispatched by kind
 		return runUrApproveRequest(ctx, cli, approvalId, options)
@@ -483,7 +483,7 @@ func listUrApprovals(ctx context.Context, cli *urCli, networks []string) error {
 		}
 		if err != nil {
 			errs = append(errs, urApproveNetworkError(network, err))
-			fmt.Fprintf(cli.stderr, "ur approve: what waits in network %s can't be listed now: %s\n", network, err)
+			fmt.Fprintf(cli.stderr, "ur approve: what waits in network %s can't be listed now: %s\n", network, urErrorText(err))
 		}
 	}
 	if len(errs) == len(networks) {

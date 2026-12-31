@@ -27,7 +27,9 @@ type attachedNotice struct {
 	Acknowledged bool   `json:"acknowledged"`
 	// It asks nothing itself: the send waits for the tiers' page, and Acknowledged says whether that is accepted.
 	OnPage bool `json:"on_page,omitempty"`
-	shown  ComputeDisclosureShown
+	// Its one line, which a list shows where Text is the whole notice.
+	summary string
+	shown   ComputeDisclosureShown
 }
 
 // One selectable model and effort. The SDK id also binds the current principal
@@ -69,7 +71,7 @@ func attachedChoicesWithDefault(vault *attachedVault, networkId Id, generation i
 				continue
 			}
 			noticeIds[view.Id] = &attachedNotice{
-				Id: view.Id, Version: view.Version, Locale: view.Locale, Revision: view.Revision, Text: view.TerminalText(),
+				Id: view.Id, Version: view.Version, Locale: view.Locale, Revision: view.Revision, Text: view.TerminalText(), summary: view.Summary,
 				Acknowledged: view.Covered && view.Scope == ComputeDisclosureScopePerson, OnPage: view.OnPage,
 				shown: ComputeDisclosureShown{Id: view.Id, Locale: view.Locale, Version: view.Version, Revision: view.Revision},
 			}

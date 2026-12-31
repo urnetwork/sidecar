@@ -158,7 +158,7 @@ func testUrModelsListing() *sidecar.InferModelsListing {
 			{
 				Name: "engy-glm-5.2-high", Provider: "engy", Kind: sidecar.InferCatalogKindDirect, Label: sidecar.ComputeLabelNone,
 				Efforts: []sidecar.InferEffort{sidecar.InferEffortHigh}, Signed: false, DisclosureId: "inference:engy",
-				Unavailable: "the policy lists no direct provider engy, so the model is unusable",
+				Unavailable: "the signed model list has no provider engy outside a TEE",
 			},
 		},
 		Recommended:       "local-gemma-4-e4b-off",
@@ -167,7 +167,7 @@ func testUrModelsListing() *sidecar.InferModelsListing {
 }
 
 // The list: each model with its label, efforts, file state and disclosure line, the recommendation, an unsigned name
-// between the markers; --local, --tee and --provider reach the daemon as its filter.
+// with no mark that is meant for a model; --local, --tee and --provider reach the daemon as its filter.
 func TestUrModelsListsLabelsAndLines(t *testing.T) {
 	stand := &testUrModelsStand{replies: map[string][]any{sidecar.DaemonMethodModelsList: {testUrModelsListing()}}}
 	cli, output, _ := testUrModelsCli(t, stand)
@@ -180,8 +180,8 @@ func TestUrModelsListsLabelsAndLines(t *testing.T) {
 		"    Runs on this device: nothing leaves it.\n",
 		"chutes-qwen3.8-27b-tee-high  AP  low|high\n",
 		"    Chutes runs it in a TEE; its operator cannot read it.\n",
-		sidecar.ComputeUntrustedBegin + " engy-glm-5.2-high " + sidecar.ComputeUntrustedEnd,
-		"unavailable: the policy lists no direct provider engy",
+		"\nengy-glm-5.2-high  ",
+		"unavailable: the signed model list has no provider engy outside a TEE",
 	} {
 		if !strings.Contains(printed, want) {
 			t.Errorf("ur models printed no %q:\n%s", want, printed)
@@ -570,7 +570,7 @@ func TestUrModelsAttachedOnly(t *testing.T) {
 	listing := &sidecar.InferModelsListing{Entries: []*sidecar.InferModelsEntry{row}}
 	printed := strings.Join(urModelsListingLines(listing), " ")
 	if !strings.Contains(printed, "Opus 5.5 · Claude Code · project on laptop") || !strings.Contains(printed, "low|high") ||
-		!strings.Contains(printed, "hook") || !strings.Contains(printed, sidecar.ComputeUntrustedBegin) {
+		!strings.Contains(printed, "hook") || strings.Contains(printed, sidecar.ComputeUntrustedBegin) {
 		t.Fatal(printed)
 	}
 	if urGatewayCatalogEntry(listing, row.Name) != nil || len(urGatewayTierChoices(listing, &sidecar.InferModelsSettings{})) != 0 {
@@ -625,7 +625,7 @@ func TestUrModelsShowsHarnessStrength(t *testing.T) {
 		code := cli.main(t.Context(), []string{"ur", "models", "show", entry.Alias})
 		printed := output.stdout.String()
 		if code != urExitOk || !strings.Contains(printed, test.want) || !strings.Contains(printed, urHarnessStrengthExplanation) ||
-			strings.Contains(printed, "settings measured 2026-12-16: cost_stop_nano_usd=2100000000, effort=high, parse_gates=off") != test.measured ||
+			strings.Contains(printed, "settings measured 2026-12-16: stop at a cost of: $2.10, effort: high, refuse edits that break a file: off") != test.measured ||
 			strings.Contains(printed, catalog.Entries[0].Name) {
 			t.Fatalf("model detail %d: %s %s", code, printed, output.stderr)
 		}

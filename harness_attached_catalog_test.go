@@ -36,7 +36,7 @@ func TestAttachedModelListing(t *testing.T) {
 	row := current[0]
 	if row.Kind != InferCatalogKindAttached || row.Provider != "harness:claude" || row.Label != ComputeLabelNone || row.Signed ||
 		row.Unavailable != "" || row.DefaultEffort != "max" || !slices.Equal(row.Efforts, []InferEffort{"low", "max"}) ||
-		row.Attached == nil || row.Attached.Display() != "Opus 5.5 · Claude Code · project on laptop" || row.Attached.Id == "" {
+		row.Attached == nil || row.Attached.Display() != "Opus 5.5 · Claude Code · project on laptop" || row.Attached.Id == "" || row.DisclosureLine != "terms" {
 		t.Fatalf("unexpected task row: %+v", row)
 	}
 	if rows("harness:claude", true)[0].Unavailable != "model_refused" {

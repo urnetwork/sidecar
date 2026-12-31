@@ -193,7 +193,8 @@ func TestUrMailRecordsAnotherDevice(t *testing.T) {
 	if code := cli.main(t.Context(), []string{"ur", "mail", "records", "--network=acct"}); code != urExitOk {
 		t.Fatal("records unavailable", code)
 	}
-	if !strings.Contains(stdout.String(), "another_device  sam-laptop") || !strings.Contains(stdout.String(), "alias.example  ask_admin") || strings.Contains(stdout.String(), "\x1b") {
+	if !strings.Contains(stdout.String(), "acct.example  open URnetwork on sam-laptop") || !strings.Contains(stdout.String(), " to restore its key\n") ||
+		!strings.Contains(stdout.String(), "alias.example  an Owner or Admin can fix this\n") || strings.Contains(stdout.String(), "\x1b") {
 		t.Fatal("missing or unsafe prompt")
 	}
 	if code := cli.main(t.Context(), []string{"ur", "mail", "records", "fix", "--yes", "--network=acct"}); code != urExitOk {

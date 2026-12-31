@@ -387,9 +387,9 @@ func (self *urCli) printAclTests(source []byte, reply *urAclTestReply) error {
 		self.printf("FAIL %s %s: %s\n", where, text, failure.Reason)
 	}
 	if 0 < len(reply.Failures) {
-		return fmt.Errorf("%d of %d checks in %d tests failed", len(reply.Failures), reply.CheckCount, reply.TestCount)
+		return fmt.Errorf("%d of %s in %s failed", len(reply.Failures), urCountText(reply.CheckCount, "check"), urCountText(reply.TestCount, "test"))
 	}
-	self.printf("%d tests, %d checks passed\n", reply.TestCount, reply.CheckCount)
+	self.printf("%s, %s passed\n", urCountText(reply.TestCount, "test"), urCountText(reply.CheckCount, "check"))
 	return nil
 }
 
@@ -464,7 +464,10 @@ func (self *urCli) printAclPlan(reply *sidecar.AclSavePreviewAnswer) {
 			self.printf("  previously %s\n", resolution.PreviousId)
 		}
 	}
-	self.printf("%d rules added, %d removed\n", len(reply.RulesAdded), len(reply.RulesRemoved))
+	self.printf("%s added, %d removed\n", urCountText(len(reply.RulesAdded), "rule"), len(reply.RulesRemoved))
+	if len(reply.ComputeChanges) != 0 {
+		self.printf("Rules for models and compute change: %s\n", sidecar.HarnessSanitizeLine(strings.Join(reply.ComputeChanges, ", ")))
+	}
 	if reply.ProgramsShare != "" {
 		self.printf("programs.share: %s\n", reply.ProgramsShare)
 	}

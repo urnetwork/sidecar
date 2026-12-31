@@ -193,7 +193,7 @@ func (self *urSkillConsole) receive(ctx context.Context, view *urHarnessView, ev
 				self.message = "Cannot verify this skill or its disclosures. Reopen Featured skills."
 				if self.review == nil && self.rows[self.index].PriceUnread && !errors.Is(err, sidecar.ErrProgramImportChanged) {
 					// what kept the price from the card is what keeps the review from being made
-					self.message = sidecar.HarnessSanitizeLine(err.Error())
+					self.message = sidecar.HarnessSanitizeLine(urErrorText(err))
 				}
 			}
 		}

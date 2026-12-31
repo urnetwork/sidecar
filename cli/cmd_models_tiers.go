@@ -241,7 +241,7 @@ func urAcceptModelTiers(ctx context.Context, cli *urCli, network string) error {
 		case "1", "2", "3":
 			tier := page.Tiers[int(answer[0]-'1')]
 			if err := urSetModelTier(ctx, cli, network, page, tier.Tier, !tier.On); err != nil {
-				fmt.Fprintf(tty, "\nnot changed: %s\n", sidecar.HarnessSanitizeLine(err.Error()))
+				fmt.Fprintf(tty, "\nnot changed: %s\n", sidecar.HarnessSanitizeLine(urErrorText(err)))
 			}
 			fmt.Fprintln(tty)
 		default:

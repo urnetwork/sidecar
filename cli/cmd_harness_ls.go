@@ -151,11 +151,11 @@ func runUrHarnessList(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		}
 		sessions := sidecar.HarnessManageSessions(row.Agents)
 		if 0 < len(sessions) {
-			label += "  " + urAclCountText(len(sessions), "session")
+			label += "  " + urCountText(len(sessions), "session")
 		}
 		cli.printf("%q  %q  state %q  reach %q  %s\n", row.Id, row.Name, row.State, row.Reach, label)
 		for _, session := range sessions {
-			cli.printf("  %q  model %q  status %q  %s  run %s\n", session.Name, session.Model, session.Status, urAclCountText(session.AgentCount, "agent"), session.Run)
+			cli.printf("  %q  model %q  status %q  %s  run %s\n", session.Name, session.Model, session.Status, urCountText(session.AgentCount, "agent"), session.Run)
 		}
 	}
 	for _, missing := range result.NotBuilt {

@@ -88,7 +88,7 @@ func (self *urRunCommand) choose(offers []*sidecar.AttachedModelChoice) (*sideca
 		if choice == nil || choice.Closed || choice.Id == "" {
 			return nil, errors.New("stale")
 		}
-		labels = append(labels, fmt.Sprintf("%d  %s", i+1, urModelsName(choice.Display()+" · "+choice.Effort+" · "+choice.Permission+" · "+choice.Session, false)))
+		labels = append(labels, fmt.Sprintf("%d  %s", i+1, sidecar.HarnessSanitizeLine(choice.Display()+" · "+choice.Effort+" · "+choice.Permission+" · "+choice.Session)))
 	}
 	if len(offers) == 1 {
 		return offers[0], nil
@@ -135,7 +135,7 @@ func (self *urRunCommand) start(ctx context.Context, options docopt.Opts) error 
 	if input.WhenBusy == "" {
 		input.WhenBusy = selected.WhenBusy
 	}
-	name := urModelsName(selected.Display(), false)
+	name := sidecar.HarnessSanitizeLine(selected.Display())
 	if page, pageErr := urModelTiersPage(ctx, self.cli, self.network); pageErr != nil && !errors.Is(pageErr, errUrModelTiersNone) {
 		return pageErr
 	} else if pageErr != nil {

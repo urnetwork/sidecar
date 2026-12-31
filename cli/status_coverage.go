@@ -94,7 +94,7 @@ func urStatusCoverageOf(ctx context.Context, hosted []sidecar.DaemonNetwork,
 func printUrStatusCoverage(ctx context.Context, cli *urCli) {
 	reply := &urStatusCoverageReply{}
 	if err := cli.callDaemon(ctx, urMethodStatusCoverage, struct{}{}, false, reply); err != nil {
-		cli.printf("coverage:   not read: %s\n", err)
+		cli.printf("coverage:   not read: %s\n", urErrorText(err))
 		return
 	}
 	printUrCoverageReply(cli, reply)

@@ -84,7 +84,7 @@ func runUrGitFront(ctx context.Context, cli *urCli, named string, args []string,
 	reply := &sidecar.DaemonGitRunResult{}
 	params := &sidecar.DaemonGitRunParams{Args: append([]string{}, args...), Jj: jj, Dir: dir, Network: network}
 	if err := cli.awaitDaemon(ctx, sidecar.DaemonMethodGitRun, params, false, reply); err != nil {
-		fmt.Fprintf(cli.stderr, "%s: %s\n", named, urTerminalText(urPlainReason(sidecar.RedactCredentials(err.Error()))))
+		fmt.Fprintf(cli.stderr, "%s: %s\n", named, urTerminalText(urPlainReason(sidecar.RedactCredentials(urErrorText(err)))))
 		return urExitFailed
 	}
 	io.WriteString(cli.stdout, reply.Stdout)

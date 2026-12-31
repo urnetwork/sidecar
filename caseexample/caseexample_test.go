@@ -233,13 +233,13 @@ func TestCheckHoldsACaseToItsExample(t *testing.T) {
 func TestNoPageNamesASellerThatIsNotOpen(t *testing.T) {
 	recorder := NewRecorder()
 	recorder.Printed("/tmp/ur-case-1/home", recorder.Typed("/tmp/ur-case-1/home", []string{"ur", "compute", "providers", "stop", "saygm"}),
-		"SayGM (saygm)  stopped  1 overruns, $1.95 past budget\nEngy (engy)  in use, serves engy-harbor-test-off\nCathedral  in use\n")
+		"SayGM (saygm)  stopped  1 overrun, $1.95 past budget\nEngy (engy)  in use, serves engy-harbor-test-off\nCathedral  in use\n")
 	example := &Example{Case: "OVR-4", Title: "Stop a provider", Gives: "It stops.", Undo: "Nothing.", Steps: []*ExampleStep{{Do: "Stop it.", Types: []string{"ur compute providers stop …"}}}}
 	run, missing := example.RunOf(recorder.Record())
 	if 0 < len(missing) {
 		t.Fatal(missing)
 	}
-	const want = "<provider> (<provider>)  stopped  1 overruns, $1.95 past budget\n<other-provider> (<other-provider>)  in use, serves <model>\nCathedral  in use"
+	const want = "<provider> (<provider>)  stopped  1 overrun, $1.95 past budget\n<other-provider> (<other-provider>)  in use, serves <model>\nCathedral  in use"
 	if command := run.Steps[0].Commands[0]; command.Typed != "ur compute providers stop <provider>" || command.Printed != want {
 		t.Errorf("%q printed %q", command.Typed, command.Printed)
 	}

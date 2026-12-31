@@ -246,6 +246,6 @@ func showUrComputePage(cli *urCli, page *urComputePage) {
 		cli.printf("until      %s; it is added once the payment is in\n", page.Expires.UTC().Format(time.RFC3339))
 	}
 	if err := urComputeOpenBrowser(page.Url); err != nil {
-		cli.printf("open the url above in a browser: %s\n", err)
+		cli.printf("No browser opened here. Open the address above in one.\n")
 	}
 }

@@ -256,7 +256,7 @@ func runUrComputeBilling(ctx context.Context, cli *urCli, options docopt.Opts) e
 		cli.printf("The card company's page for %s: your invoices, your card and the plans it pays, which you can end there. The link is yours alone and soon expires.\n", person.name())
 		cli.printf("page       %s\n", answer.Url)
 		if err := urComputeOpenBrowser(answer.Url); err != nil {
-			cli.printf("open the url above in a browser: %s\n", err)
+			cli.printf("No browser opened here. Open the address above in one.\n")
 		}
 		return nil
 	})

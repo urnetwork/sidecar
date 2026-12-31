@@ -570,7 +570,7 @@ func RecordInPushOrder(headers []*StoredRecordHeader) bool {
 
 // A CanonicalActionDetail that is not one its action may carry: empty, a port that is none, a prefix or a destination
 // that does not read, a destination that names no port or prefix, or a sidecar the clear grant_dst does not name.
-var ErrCanonicalActionDetailInvalid = errors.New("canonical action detail invalid")
+var ErrCanonicalActionDetailInvalid = errors.New("what this asks for is not whole, or not something that this version can do")
 
 // The sidecar a clear grant_dst entry names, false for another kind of destination.
 func canonicalActionGrantDstSidecar(dst string) (string, bool) {

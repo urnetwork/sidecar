@@ -111,7 +111,7 @@ func urStatusDirectoryOf(hosted []sidecar.DaemonNetwork, lines func(running *sid
 func printUrStatusDirectory(ctx context.Context, cli *urCli) {
 	reply := &urStatusDirectoryReply{}
 	if err := cli.callDaemon(ctx, urMethodStatusDirectory, struct{}{}, false, reply); err != nil {
-		cli.printf("directory:  not read: %s\n", err)
+		cli.printf("directory:  not read: %s\n", urErrorText(err))
 		return
 	}
 	printUrDirectoryReply(cli, reply)

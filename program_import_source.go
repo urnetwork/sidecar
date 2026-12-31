@@ -178,6 +178,8 @@ var (
 	ErrProgramImportChanged = errors.New("The files at this commit changed since you reviewed them.")
 	// A shared reference never substitutes the current head for what the sender chose.
 	ErrProgramImportShared = errors.New("The files at this commit don't match what was shared.")
+	// The model asked for is a plan's, one on a device, or one that the person's rules, their network's or this release leave out.
+	ErrProgramImportModel = errors.New("This model can't be used here. Choose one that has a price, not a plan's or one on your device.")
 	// The person said no to an import or an update, so the enclave was never asked for.
 	ErrProgramImportDeclined = errors.New("This import was declined, so nothing was imported.")
 )

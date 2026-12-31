@@ -150,7 +150,7 @@ func TestRgEvsJsonCountsUntrustedFilesWithoutAMatch(t *testing.T) {
 	want := testRgJsonCounts{SearchCount: 2, MatchedSearchCount: 1, SearchedByteCount: 8 + 13}
 	check := func(what string) {
 		t.Helper()
-		if got, rest := readTestRgJsonCounts(t, access, "orchard"); got != want || !strings.Contains(rest, "1 files from untrusted writers matched and are withheld") {
+		if got, rest := readTestRgJsonCounts(t, access, "orchard"); got != want || !strings.Contains(rest, "1 file from an untrusted writer matched and is withheld") {
 			t.Errorf("%s it counted %+v and said %q, want %+v", what, got, rest, want)
 		}
 	}

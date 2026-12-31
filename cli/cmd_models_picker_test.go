@@ -171,9 +171,9 @@ func TestUrModelsPickerStartsOnChat(t *testing.T) {
 // A list whose limits leave no remote model says so under the ranked rows, as the plain catalog does. One model's
 // details and the JSON form carry no such line.
 func TestUrModelsPickerSaysWhyNoRemoteModel(t *testing.T) {
-	const id, line = "local-gemma-4-e4b-off", "no remote model: the network's assurance floor AP\n"
+	const id, line = "local-gemma-4-e4b-off", "no remote model: your network allows only models in a TEE\n"
 	listing := testUrModelsListing()
-	listing.Entries, listing.RemoteUnavailable = listing.Entries[:1], "the network's assurance floor AP"
+	listing.Entries, listing.RemoteUnavailable = listing.Entries[:1], "your network allows only models in a TEE"
 	var err error
 	listing.Picker, err = sidecar.BuildInferPicker(listing, nil, sidecar.PickerChat, false, "")
 	if err != nil {

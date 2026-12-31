@@ -229,7 +229,11 @@ func renderUrSupportList(cli *urCli, reply *urSupportListReply) {
 		if entry == "" {
 			entry = "(new)"
 		}
-		cli.printf("#%s  %-12s %d messages, %d replies (%d unread)  %s\n", entry, item.Status, item.Messages, item.Replies,
+		replies := fmt.Sprintf("%d replies", item.Replies)
+		if item.Replies == 1 {
+			replies = "1 reply"
+		}
+		cli.printf("#%s  %-12s %s, %s (%d unread)  %s\n", entry, item.Status, urCountText(int(item.Messages), "message"), replies,
 			item.UnreadReplies, strings.Join(item.Senders, ", "))
 		switch item.Hold {
 		case sidecar.SupportHoldReviewDisclosure:
