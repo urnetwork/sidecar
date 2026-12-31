@@ -549,6 +549,10 @@ func (self *OldVersionActs) Delete(ctx context.Context, args *OldVersionsDeleteA
 	if locked {
 		return nil, ErrOldVersionsLocked
 	}
+	// one text for the check, so that what the person's key confirms is the same whichever way it was given
+	asked := *args
+	asked.CheckId = ToolIdDigits(args.CheckId)
+	args = &asked
 	previewId, err := hex.DecodeString(args.CheckId)
 	if err != nil {
 		return nil, ErrEvsDropPreviewMissing

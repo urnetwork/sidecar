@@ -45,7 +45,7 @@ func daemonKeysLostMember(call *DaemonCall, scope *DaemonRecoveryScope) (Id, err
 		return Id{}, ErrSidecarOtherMember
 	}
 	// a record of an earlier build names nobody, and the core looks further for whose it is
-	if named := call.Sidecar.Enrollment().MemberId; named != "" && named != memberId.String() {
+	if named := call.Sidecar.Enrollment().MemberId; named != "" && !ToolIdNames(named, memberId) {
 		return Id{}, ErrSidecarOtherMember
 	}
 	return memberId, nil

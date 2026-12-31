@@ -17,11 +17,13 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// An Owner's device over the test network's log, with a tag its member owns and one nobody does; every Delegation asked
-// for wraps, and every line it logs.
+// An Owner's device over the test network's log, whose policy names a tag that its member owns, and one nobody does; every
+// Delegation asked for wraps, and every line it logs.
 type testPreApprovalWorld struct {
 	*testBridgeFileWorld
-	ci      Id
+	ci Id
+	// the head whose policy names the tag, which the log's newest base names
+	head    *ConfigHead
 	logger  *testApprovalLogger
 	wrapped [][]byte
 	wrapErr error
@@ -32,15 +34,28 @@ type testPreApprovalWorld struct {
 	onWraps func()
 }
 
-// That device, an admin's where admin says so, its tags in the log.
+// That device, an admin's where admin says so, and a policy that names the tag, saved as a device saves one.
 func newTestPreApprovalWorld(t *testing.T, admin bool) *testPreApprovalWorld {
 	t.Helper()
-	world := &testPreApprovalWorld{testBridgeFileWorld: newTestBridgeFileWorld(t, admin), ci: testConfigId("tag ci"), logger: &testApprovalLogger{}}
-	owner := world.member
+	world := &testPreApprovalWorld{testBridgeFileWorld: newTestBridgeFileWorld(t, admin), logger: &testApprovalLogger{}}
+	policy := `{"tagOwners": {"tag:ci": ["autogroup:member"]}}`
 	if admin {
-		owner = world.net.ownerMemberId
+		policy = `{"tagOwners": {"tag:ci": ["autogroup:admin"]}}`
 	}
-	world.net.withTagOwner(world.ci, owner)
+	state := world.net.log.State()
+	plan, err := PlanAclSave(t.Context(), &AclSaveInput{Policy: []byte(policy), Head: testConfigHead(t, world.net), State: state, Now: world.clock.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tags := &protocol.ConfigAtomTable{}
+	if err := aclSaveDecode(plan.Head, ConfigHeadTagsPath, tags); err != nil || len(tags.GetAtoms()) != 1 || tags.GetAtoms()[0].GetName() != "ci" {
+		t.Fatalf("the policy's roles: %v, %v", tags, err)
+	}
+	if world.ci, err = IdFromBytes(tags.GetAtoms()[0].GetAtomId()); err != nil {
+		t.Fatal(err)
+	}
+	world.head = plan.Head
+	world.net.writerFold(world.net.owner, plan.Head, world.net.n)
 	world.sidecar.log = world.logger
 	t.Cleanup(world.sidecar.InstallForwardingSetup(&ForwardingSetupSources{
 		Config: testForwardingConfig{testBridgeFileConfig: testBridgeFileConfig{net: world.net}},

@@ -13,7 +13,6 @@ package sidecar
 
 import (
 	"bytes"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -219,12 +218,8 @@ func (self *bridgeComponentShares) setHead(head *ConfigHead) []Id {
 			if !ok {
 				continue
 			}
-			decoded, err := hex.DecodeString(encoded)
+			shareId, err := ParseIdDigits(encoded)
 			if err != nil {
-				continue
-			}
-			shareId, err := IdFromBytes(decoded)
-			if err != nil || ConfigHeadBridgeSharePath(shareId) != path {
 				continue
 			}
 			if use, err := ReadBridgeShareSigner(head, shareId); err == nil && use != nil {

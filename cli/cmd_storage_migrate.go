@@ -612,7 +612,7 @@ func urStorageRepoInReview(migration *sidecar.DaemonStorageMigration, repoName s
 		return nil
 	}
 	for _, repo := range migration.Repos {
-		if repo.RepoId.String() == repoName {
+		if sidecar.ToolIdNames(repoName, repo.RepoId) {
 			return repo
 		}
 	}

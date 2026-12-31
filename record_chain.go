@@ -758,11 +758,10 @@ func (self *RecordChainStore) logIdsUnder(directory string) ([]Id, error) {
 		if len(parts) != 3 {
 			return nil, fmt.Errorf("%w: a file of %s named %q", ErrRecordChainCorrupt, directory, entry.Name)
 		}
-		logIdBytes, err := hex.DecodeString(parts[1])
-		if err != nil || len(logIdBytes) != len(Id{}) || parts[1] != strings.ToLower(parts[1]) {
+		logId, err := ParseIdDigits(parts[1])
+		if err != nil {
 			return nil, fmt.Errorf("%w: a directory of %s named %q", ErrRecordChainCorrupt, directory, parts[1])
 		}
-		logId := Id(logIdBytes)
 		if !slices.Contains(logIds, logId) {
 			logIds = append(logIds, logId)
 		}

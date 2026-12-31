@@ -62,11 +62,7 @@ func limitedUseYesOf(slug string) (provider string, session Id, ok bool) {
 	if !scoped {
 		return provider, Id{}, true
 	}
-	decoded, err := hex.DecodeString(encoded)
-	if err != nil || encoded != strings.ToLower(encoded) {
-		return "", Id{}, false
-	}
-	session, err = IdFromBytes(decoded)
+	session, err := ParseIdDigits(encoded)
 	if err != nil || session == (Id{}) {
 		return "", Id{}, false
 	}

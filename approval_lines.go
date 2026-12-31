@@ -21,7 +21,6 @@
 package sidecar
 
 import (
-	"encoding/hex"
 	"math"
 	"slices"
 	"strings"
@@ -801,11 +800,11 @@ var approvalLineForms = map[string]approvalLineForm{
 func approvalReachParts(id string, text string) []*ApprovalNoteValue {
 	if named, ok := strings.CutPrefix(text, "sidecar:"); ok {
 		device, port, _ := strings.Cut(named, ":")
-		decoded, err := hex.DecodeString(device)
-		if err != nil || len(decoded) != recordIdByteCount || hex.EncodeToString(decoded) != device {
+		deviceId, err := ParseIdDigits(device)
+		if err != nil {
 			return nil
 		}
-		values := []*ApprovalNoteValue{{Id: id, Kind: ApprovalValueDevice, Text: recordIdOf(decoded).String()}}
+		values := []*ApprovalNoteValue{{Id: id, Kind: ApprovalValueDevice, Text: deviceId.String()}}
 		if port != "" {
 			values = append(values, approvalContent(id, ApprovalPrintable(port)))
 		}

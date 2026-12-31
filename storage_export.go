@@ -720,14 +720,8 @@ func (self *storageExportRepos) sorted() []*protocol.EvsStoreManifestRepo {
 
 // The id a key part spells as EvsKeyId writes it, false for any other part.
 func parseStorageExportKeyId(part string) (Id, bool) {
-	var id Id
-	if len(part) != 2*len(id) || strings.ToLower(part) != part {
-		return Id{}, false
-	}
-	if _, err := hex.Decode(id[:], []byte(part)); err != nil {
-		return Id{}, false
-	}
-	return id, true
+	id, err := ParseIdDigits(part)
+	return id, err == nil
 }
 
 // A set of objects as a cluster no call changes: what the log's own reader replays an export's or a snapshot's log

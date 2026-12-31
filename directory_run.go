@@ -62,7 +62,6 @@ import (
 	"context"
 	cryptorand "crypto/rand"
 	"encoding/binary"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -469,8 +468,8 @@ func (self *DirectoryRuns) load() error {
 		return nil
 	}
 	for _, entry := range silenced {
-		if runId, err := hex.DecodeString(strings.TrimPrefix(entry.Name, directoryRunsSilencedPrefix)); err == nil && len(runId) == len(Id{}) {
-			self.silencedRunIds[Id(runId)] = true
+		if runId, err := ParseIdDigits(strings.TrimPrefix(entry.Name, directoryRunsSilencedPrefix)); err == nil {
+			self.silencedRunIds[runId] = true
 		}
 	}
 	for _, run := range runs {

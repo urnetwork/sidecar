@@ -106,8 +106,7 @@ func approvalHarnessReviewCheck(action *protocol.CanonicalAction) error {
 		fields[label] = value
 	}
 	host, session, ok := strings.Cut(device.GetTarget(), "/")
-	if !ok || len(host) != 2*recordIdByteCount || strings.Trim(host, "0123456789abcdef") != "" ||
-		strings.Contains(session, "/") || session != fields["Session"] {
+	if !ok || !isIdDigits(host) || strings.Contains(session, "/") || session != fields["Session"] {
 		return invalid
 	}
 	binary := fields["Harness"]
@@ -129,8 +128,7 @@ func approvalHarnessReviewCheck(action *protocol.CanonicalAction) error {
 		}
 	case "harness_run_steer", "ur run steer":
 		id := fields["Run"]
-		if len(id) != 2*recordIdByteCount || strings.Trim(id, "0123456789abcdef") != "" ||
-			!slices.Contains([]string{"2 steer", "3 follow_up"}, fields["Mode"]) {
+		if !isIdDigits(id) || !slices.Contains([]string{"2 steer", "3 follow_up"}, fields["Mode"]) {
 			return invalid
 		}
 	default:

@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -427,6 +428,39 @@ func TestStorageNewReposEndWithoutASlowRequest(t *testing.T) {
 	sending.CloseWithError(errors.New("gone"))
 	if <-answered {
 		t.Fatal("a request that broke off went on")
+	}
+}
+
+// The gates of moved and new repos stand before the engine, so they know a repo by each spelling of its id that the engine
+// takes: with one of them read there alone, that spelling would go around both.
+func TestStorageRepoGatesReadAnIdAsTheEngineDoes(t *testing.T) {
+	service := &StorageService{}
+	service.movedRepos.Store(&map[Id]bool{testIdOfTexts: true})
+	service.logAtHosted.Store(true)
+	request := func(method string, text string, rest string) *http.Request {
+		return &http.Request{Method: method, URL: &url.URL{Path: "/evs/v1/repos/" + text + rest}}
+	}
+	refused := errors.New("no repo of the gate's")
+	for _, rest := range []string{"", "/refs"} {
+		checkIdReader(t, "the gate of moved repos"+rest, func(text string) (Id, error) {
+			recorder := httptest.NewRecorder()
+			if !service.answerMovedRepo(recorder, &StoragePeer{}, request(http.MethodGet, text, rest)) {
+				return Id{}, refused
+			}
+			if recorder.Code != http.StatusConflict {
+				t.Errorf("a moved repo answers %d", recorder.Code)
+			}
+			return testIdOfTexts, nil
+		})
+	}
+	for _, call := range []struct{ method, rest string }{{method: http.MethodPut}, {method: http.MethodPost, rest: "/activate"}} {
+		checkIdReader(t, "the gate of new repos, "+call.method, func(text string) (Id, error) {
+			repoId, isNew := storageRequestNewRepo(request(call.method, text, call.rest))
+			if !isNew {
+				return repoId, refused
+			}
+			return repoId, nil
+		})
 	}
 }
 

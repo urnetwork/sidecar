@@ -21,6 +21,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 )
 
@@ -55,12 +56,20 @@ func NewDaemonGitMode(daemon *Daemon, service DaemonGitService) DaemonModeHandle
 		parsedNetworkId, parseErr := ParseId(network)
 		idAllowed := parseErr == nil && parsedNetworkId.String() == network
 		networkId, err := daemon.resolveNetworkName(network, false, idAllowed)
+		if err != nil && parseErr == nil && !idAllowed {
+			// a network's alias can be 32 digits, and goes first: they are the id only where no network has that name
+			idAllowed = true
+			networkId, err = daemon.resolveNetworkName(network, false, true)
+		}
 		if err != nil {
 			return refuseDaemonGit(stream, "ur: "+err.Error())
 		}
 		if idAllowed {
-			if err := daemon.checkGitNetworkName(network, networkId); err != nil {
-				return refuseDaemonGit(stream, "ur: "+err.Error())
+			// the id as it was given, and in the one text that names it everywhere else
+			for _, name := range slices.Compact([]string{network, parsedNetworkId.String()}) {
+				if err := daemon.checkGitNetworkName(name, networkId); err != nil {
+					return refuseDaemonGit(stream, "ur: "+err.Error())
+				}
 			}
 		}
 		sidecar, ok := daemon.SidecarForNetwork(networkId)

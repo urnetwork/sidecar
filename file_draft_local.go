@@ -79,9 +79,8 @@ func (self *fileLocalDraftStore) list() ([]Id, error) {
 	}
 	ids := make([]Id, 0, len(rows))
 	for _, row := range rows {
-		data, err := hex.DecodeString(row.Name)
-		if err == nil && len(data) == len(Id{}) && hex.EncodeToString(data) == row.Name && Id(data) != (Id{}) {
-			ids = append(ids, Id(data))
+		if id, err := ParseIdDigits(row.Name); err == nil && id != (Id{}) {
+			ids = append(ids, id)
 		}
 	}
 	return ids, nil

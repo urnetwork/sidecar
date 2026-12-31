@@ -11,7 +11,6 @@ package sidecar
 import (
 	"cmp"
 	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -428,11 +427,11 @@ func parseEvsMirrorCacheSegmentKey(name string) (evsMirrorCacheSegmentKey, bool)
 	if err != nil || key.Family != EvsMirrorSegments {
 		return evsMirrorCacheSegmentKey{}, false
 	}
-	repoBytes, err := hex.DecodeString(repoName)
-	if err != nil || len(repoBytes) != len(Id{}) || hex.EncodeToString(repoBytes) != repoName {
+	repoId, err := ParseIdDigits(repoName)
+	if err != nil {
 		return evsMirrorCacheSegmentKey{}, false
 	}
-	return evsMirrorCacheSegmentKey{repoId: Id(repoBytes), segmentId: [sha256.Size]byte(key.ObjectId)}, true
+	return evsMirrorCacheSegmentKey{repoId: repoId, segmentId: [sha256.Size]byte(key.ObjectId)}, true
 }
 
 // Protects the repo as soon as a full mirror or mount can begin its first read.

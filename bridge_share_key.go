@@ -249,11 +249,7 @@ func (self *BridgeShareKeyring) Shares(ctx context.Context) ([]Id, error) {
 		if !ok {
 			continue
 		}
-		decoded, err := hex.DecodeString(encoded)
-		if err != nil {
-			continue
-		}
-		if shareId, err := IdFromBytes(decoded); err == nil {
+		if shareId, err := ParseIdDigits(encoded); err == nil {
 			shareIds = append(shareIds, shareId)
 		}
 	}

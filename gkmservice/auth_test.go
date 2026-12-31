@@ -433,13 +433,21 @@ func TestGkmGateClosedAnswers503WithRetryAfter(t *testing.T) {
 	}
 }
 
-// Ids in a path are 32 lowercase hex characters, the keys' form; anything else is 400, never a lookup.
+// A path names a group in either form of its id's text; anything else is 400, never a lookup.
 func TestGkmPathIdsOutOfFormAnswer400(t *testing.T) {
 	matrix := newGkmMatrix(t)
 	token := matrix.classTokens[gkmClassAdmin]
+	digits := sidecar.EvsKeyId(matrix.groupId)
+	named := matrix.fixture.serve(http.MethodGet, "/gkm/groups/"+digits, token, nil)
+	for _, text := range []string{strings.ToUpper(digits), matrix.groupId.String(), strings.ToUpper(matrix.groupId.String())} {
+		recorder := matrix.fixture.serve(http.MethodGet, "/gkm/groups/"+text, token, nil)
+		if recorder.Code != http.StatusOK || recorder.Code != named.Code || recorder.Body.String() != named.Body.String() {
+			t.Errorf("%s: %d, and %d for its digits", text, recorder.Code, named.Code)
+		}
+	}
 	for _, path := range []string{
-		"/gkm/groups/" + strings.ToUpper(sidecar.EvsKeyId(matrix.groupId)),
-		"/gkm/groups/" + matrix.groupId.String(),
+		"/gkm/groups/" + strings.Replace(matrix.groupId.String(), "-", "_", 1),
+		"/gkm/groups/00000000-0000-0000-0000-000000000000",
 		"/gkm/groups/00000000000000000000000000000000",
 		"/gkm/groups/xyz",
 	} {

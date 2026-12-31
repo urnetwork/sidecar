@@ -670,7 +670,7 @@ func TestEvsEngineReseedExceptionPassesTheBareAdminRightMarked(t *testing.T) {
 	asked := &EvsRoute{
 		Method: http.MethodPut, Pattern: "/evs/v1/repos/{repo_id}/asked", Name: "probe", Write: true, ReseedException: true,
 		Serve: func(request *EvsRequest) {
-			repoId, err := parseEvsHexId(request.Http.PathValue(evsRepoIdPathValue))
+			repoId, err := sidecar.ParseId(request.Http.PathValue(evsRepoIdPathValue))
 			if err != nil {
 				request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 				return
@@ -844,14 +844,26 @@ func TestEvsEngineAnswersPushes503BeforeStep4WhileTheClockIsUnsure(t *testing.T)
 	requireRefusal(t, fixture.serve(http.MethodPost, path, token, nil), http.StatusNotFound, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND)
 }
 
-func TestEvsEngineRefusesARepoIdNotInKeyForm(t *testing.T) {
+// Each spelling of a repo's id meets the same guard: the rights are the repo's, and a text that is no id is refused.
+func TestEvsEngineReadsARepoIdInEachForm(t *testing.T) {
 	probe := newProbeRoute(http.MethodGet, "/evs/v1/repos/{repo_id}/probe", sidecar.AclEvsRead, false, false, false)
 	fixture := newEvsFixture(t, probe.route)
 	repoId := testId("repo")
 	sidecarId := testId("sidecar-a")
 	fixture.auth.grant(sidecarId, repoId, sidecar.AclEvsRead)
 	token := fixture.token(sidecarId, repoScope(repoId, "r"))
-	for _, text := range []string{repoId.String(), strings.ToUpper(sidecar.EvsKeyId(repoId)), "abc"} {
+	forms := func(id sidecar.Id) []string {
+		return []string{sidecar.EvsKeyId(id), strings.ToUpper(sidecar.EvsKeyId(id)), id.String(), strings.ToUpper(id.String())}
+	}
+	for _, text := range forms(repoId) {
+		if recorder := fixture.serve(http.MethodGet, "/evs/v1/repos/"+text+"/probe", token, nil); recorder.Code != http.StatusOK {
+			t.Errorf("%s: %d", text, recorder.Code)
+		}
+	}
+	for _, text := range forms(testId("another repo")) {
+		requireRefusal(t, fixture.serve(http.MethodGet, "/evs/v1/repos/"+text+"/probe", token, nil), http.StatusForbidden, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
+	}
+	for _, text := range []string{"abc", sidecar.EvsKeyId(repoId)[1:], strings.Replace(repoId.String(), "-", "_", 1), "%7B" + repoId.String() + "%7D"} {
 		requireRefusal(t, fixture.serve(http.MethodGet, "/evs/v1/repos/"+text+"/probe", token, nil), http.StatusBadRequest, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 	}
 }

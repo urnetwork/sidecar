@@ -263,7 +263,8 @@ func TestAnEnclavesDiskOpensOnceOurServersHaveItsStart(t *testing.T) {
 			if otherId == (Id{}) {
 				return
 			}
-			// the device is lost too, by the person's word, and the same yes opens the disk
+			// the device is lost too, by the person's word, and the next yes opens the disk, on a start of its own: a refused
+			// one isn't gone on with (storeStartGoesOn)
 			world.admit.sidecar.storageCopies().endSignIns = func(ctx context.Context, signInIds []Id, succession *storageSuccession) error {
 				if succession != nil || !slices.Equal(signInIds, []Id{otherId}) {
 					t.Errorf("signed out %v with %+v", signInIds, succession)
@@ -274,10 +275,10 @@ func TestAnEnclavesDiskOpensOnceOurServersHaveItsStart(t *testing.T) {
 			if err := world.admit.sidecar.endStorageOtherHolder(t.Context(), otherId, nil); err != nil {
 				t.Fatal(err)
 			}
+			world.stops()
+			world.enrollNext(t, "third")
 			result, err = world.currentWizard().unlockStore(t.Context(), world.first.StackId, nil)
-			if err != nil || world.written == nil || api.named.HolderId != world.enrolled.SidecarId {
-				t.Fatalf("after the word our servers have %s: %+v, %v", api.named.HolderId, result, err)
-			}
+			world.requireOpen(result, err, 3)
 		}()
 	}
 }

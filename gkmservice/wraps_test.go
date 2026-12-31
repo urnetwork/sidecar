@@ -420,8 +420,15 @@ func TestGkmWrapsReadServesTheCallersOwnAndAMissHints(t *testing.T) {
 	if code, wraps := read("?want=" + hex.EncodeToString(reader.keySha256[:8])); code != http.StatusOK || len(wraps) != 1 || !bytes.Equal(fixture.marshal(wraps[0]), staged) {
 		t.Errorf("the wanted key's delivery: %d", code)
 	}
-	if code, _ := read("?recipient=s:" + sidecar.EvsKeyId(holder.sidecarId)); code != http.StatusForbidden {
-		t.Errorf("another sidecar's deliveries: %d", code)
+	for _, text := range []string{sidecar.EvsKeyId(reader.sidecarId), reader.sidecarId.String()} {
+		if code, wraps := read("?recipient=s:" + text + "&want=" + hex.EncodeToString(reader.keySha256[:8])); code != http.StatusOK || len(wraps) != 1 {
+			t.Errorf("its own deliveries by %s: %d", text, code)
+		}
+	}
+	for _, text := range []string{sidecar.EvsKeyId(holder.sidecarId), holder.sidecarId.String()} {
+		if code, _ := read("?recipient=s:" + text); code != http.StatusForbidden {
+			t.Errorf("another sidecar's deliveries by %s: %d", text, code)
+		}
 	}
 	wrapPending := func(sidecarId sidecar.Id) int {
 		count := 0

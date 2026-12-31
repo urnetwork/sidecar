@@ -70,7 +70,7 @@ func (self *GkmEngine) serveMigrateSource(request *GkmRequest) {
 			return
 		}
 	}
-	migrationId, err := parseGkmHexId(query.Get("migration"))
+	migrationId, err := parseGkmRequestId(query.Get("migration"))
 	if err != nil || migrationId == (sidecar.Id{}) || query.Has("key") && query.Has("prefix") || query.Has("after") && !query.Has("prefix") {
 		request.BadRequest()
 		return

@@ -151,8 +151,9 @@ func TestEnclaveKeeperChoiceOfflineWithdrawal(t *testing.T) {
 func TestEnclaveKeeperChoiceRechecksObservation(t *testing.T) {
 	test := newTestEnclaveKeeperChoice(t, false, false)
 	good := test.evidence
-	review, err := test.settings.Plan(t.Context(), test.file.EnclaveId, good.DeviceId.String())
-	if err != nil || !review.Eligible {
+	// a review holds the device's id in one text, whichever way it was asked for
+	review, err := test.settings.Plan(t.Context(), test.file.EnclaveId, ToolIdDigits(good.DeviceId.String()))
+	if err != nil || !review.Eligible || review.Choice != good.DeviceId.String() {
 		t.Fatal(review, err)
 	}
 	for _, change := range []func(*EnclaveKeeperDevice){

@@ -597,7 +597,7 @@ func urMountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if mount == nil {
 					return nil, fmt.Errorf("no repo is mounted for %s: run ur mount add first", params.Dir)
 				}
-				if params.RepoId != mount.RepoId.String() {
+				if !sidecar.ToolIdNames(params.RepoId, mount.RepoId) {
 					return nil, fmt.Errorf("%s is mounted for repo %s now, which nobody was asked about: nothing is shared", params.Dir, mount.RepoId)
 				}
 				statements, err := urConfirmedStatements(ctx, target, params.Network)

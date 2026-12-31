@@ -140,11 +140,10 @@ func parseAgentCardId(text string, field string, allowEmpty bool) (Id, error) {
 	if text == "" && allowEmpty {
 		return Id{}, nil
 	}
-	decoded, err := hex.DecodeString(text)
-	if err != nil || len(decoded) != len(Id{}) || hex.EncodeToString(decoded) != text {
+	id, err := ParseIdDigits(text)
+	if err != nil {
 		return Id{}, fmt.Errorf("%w: %s is no id", ErrAgentCardInvalid, field)
 	}
-	id := Id(decoded)
 	if id == (Id{}) {
 		return Id{}, fmt.Errorf("%w: %s is the zero id", ErrAgentCardInvalid, field)
 	}

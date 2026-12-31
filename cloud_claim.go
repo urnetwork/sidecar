@@ -93,12 +93,12 @@ type cloudStackListing interface {
 
 // The stack a file under cloud/ is named for, false for any other name.
 func cloudStackEntryId(entry *EvsListEntry) (Id, bool) {
-	var id Id
-	if entry == nil || entry.Kind != protocol.EvsEntryKind_EVS_ENTRY_FILE || len(entry.Name) != hex.EncodedLen(len(id))+len(".json") {
+	if entry == nil || entry.Kind != protocol.EvsEntryKind_EVS_ENTRY_FILE {
 		return Id{}, false
 	}
-	if _, err := hex.Decode(id[:], entry.Name[:hex.EncodedLen(len(id))]); err != nil || id == (Id{}) ||
-		CloudStackPath(id) != cloudStackDirectory+string(entry.Name) {
+	name, found := strings.CutSuffix(string(entry.Name), ".json")
+	id, err := ParseIdDigits(name)
+	if !found || err != nil || id == (Id{}) {
 		return Id{}, false
 	}
 	return id, true

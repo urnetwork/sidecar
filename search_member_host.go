@@ -568,11 +568,10 @@ func memberSearchIndexRow(repo *SearchScopeRepo, row *indexRow) bool {
 		if row.docKind == IndexDocDerived && indexRunCardLog(repo.Kind) {
 			if repo.Kind == protocol.RepoKind_REPO_KIND_VAULT && row.fields[indexFieldFirstRegistered] == "turn" {
 				run, node, ok := strings.Cut(strings.TrimPrefix(row.locator, "turn/"), "/")
-				return ok && strings.HasPrefix(row.locator, "turn/") && len(run) == 2*len(Id{}) && len(node) == 2*len(Id{}) &&
-					strings.Trim(run+node, "0123456789abcdef") == "" && row.fields[indexFieldFirstRegistered+4] == run
+				return ok && strings.HasPrefix(row.locator, "turn/") && isIdDigits(run) && isIdDigits(node) && row.fields[indexFieldFirstRegistered+4] == run
 			}
 			id, ok := strings.CutPrefix(row.locator, indexRunCardPrefix)
-			if !ok || len(id) != 2*len(Id{}) || strings.Trim(id, "0123456789abcdef") != "" ||
+			if !ok || !isIdDigits(id) ||
 				row.fields[indexFieldFirstRegistered] != RecordKindRun.String() || row.fields[indexFieldFirstRegistered+4] != id {
 				return false
 			}
@@ -585,8 +584,8 @@ func memberSearchIndexRow(repo *SearchScopeRepo, row *indexRow) bool {
 	case protocol.RepoKind_REPO_KIND_DIRECTORY:
 		// Cards and repo files produce announcement documents named a/<announcement> or a/<writer><announcement>.
 		ids, ok := strings.CutPrefix(row.locator, directoryIndexAnnouncementPrefix)
-		return row.docKind == IndexDocDerived && ok && (len(ids) == 2*len(Id{}) || len(ids) == 4*len(Id{})) &&
-			strings.Trim(ids, "0123456789abcdef") == ""
+		half := len(ids) / 2
+		return row.docKind == IndexDocDerived && ok && (isIdDigits(ids) || isIdDigits(ids[:half]) && isIdDigits(ids[half:]))
 	}
 	return false
 }

@@ -559,15 +559,15 @@ func gkmParseHintRecipient(recipient string) (wrapType GkmWrapType, id []byte, e
 	if !found {
 		return 0, nil, fmt.Errorf("%w: a hint's recipient", ErrGkmMalformed)
 	}
-	id, err = hex.DecodeString(hexId)
-	if err != nil {
-		return 0, nil, fmt.Errorf("%w: a hint's recipient", ErrGkmMalformed)
-	}
-	switch {
-	case prefix == "s" && len(id) == gkmIdByteCount:
-		return GkmWrapTypeReader, id, nil
-	case prefix == "d" && len(id) == gkmDelegationIdByteCount:
-		return GkmWrapTypeDelegation, id, nil
+	switch prefix {
+	case "s":
+		if sidecarId, err := ParseIdDigits(hexId); err == nil {
+			return GkmWrapTypeReader, sidecarId.Bytes(), nil
+		}
+	case "d":
+		if id, err := hex.DecodeString(hexId); err == nil && len(id) == gkmDelegationIdByteCount {
+			return GkmWrapTypeDelegation, id, nil
+		}
 	}
 	return 0, nil, fmt.Errorf("%w: a hint's recipient", ErrGkmMalformed)
 }
@@ -1439,11 +1439,7 @@ func (self *GkmGroupClient) heldRepoIds() ([]Id, error) {
 		if !found {
 			continue
 		}
-		idBytes, err := hex.DecodeString(repoHex)
-		if err != nil {
-			continue
-		}
-		if repoId, err := IdFromBytes(idBytes); err == nil {
+		if repoId, err := ParseIdDigits(repoHex); err == nil {
 			repoIds = append(repoIds, repoId)
 		}
 	}

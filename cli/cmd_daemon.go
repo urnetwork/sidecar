@@ -53,6 +53,7 @@ import (
 	"github.com/urnetwork/sidecar/storageengines"
 	"github.com/urnetwork/sidecar/tlsacme"
 	"github.com/urnetwork/sidecar/tuning"
+	"github.com/urnetwork/sidecar/urhelp"
 )
 
 // The control methods ur's commands call (§5.8). Each name is a reading: §5.8 names the mode, not the methods.
@@ -1369,7 +1370,7 @@ func newUrDaemonSettings(instance string, log sidecar.Logger, cloudBoot cloudBoo
 	settings.Instance = instance
 	settings.Log = log
 	settings.LocalSettings.EgressOnly = cloudBoot != ""
-	settings.Harness.CommandText = urAgentCommandText
+	settings.Harness.CommandText = urhelp.AgentText
 	return settings
 }
 

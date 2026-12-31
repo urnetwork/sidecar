@@ -298,7 +298,7 @@ func (self *Sidecar) reviewProgram(ctx context.Context, name string) (*ProgramVe
 	}
 	var found *ProgramVersion
 	for _, version := range versions {
-		if version.Program.Name == name || version.Program.Id.String() == name {
+		if version.Program.Name == name || ToolIdNames(name, version.Program.Id) {
 			if found != nil {
 				return nil, fmt.Errorf("%w: select the program by id", ErrProgramInvalid)
 			}

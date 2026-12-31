@@ -181,18 +181,19 @@ func evsGitHostChecked(handler http.Handler, listener net.Listener, hosts []stri
 	})
 }
 
-// The mount a request's path names, /<repo_id hex>.git/..., and the registry that holds it: false for any other.
+// The mount a request's path names, /<repo_id>.git/... with the id in either form, and the registry that holds it: false
+// for any other.
 func (self *EvsGitHttpFront) mountOf(path string) (*EvsMounts, *EvsLocalRepo, bool) {
 	first, _, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
 	idText, found := strings.CutSuffix(first, evsLocalBareRepoExtension)
 	if !found {
 		return nil, nil, false
 	}
-	decoded, err := hex.DecodeString(idText)
-	if err != nil || len(decoded) != 16 || hex.EncodeToString(decoded) != idText {
+	repoId, err := ParseId(idText)
+	if err != nil {
 		return nil, nil, false
 	}
-	return self.find(Id(decoded))
+	return self.find(repoId)
 }
 
 // Basic with the user ur and the mount's own secret, compared in constant time (I-17: loopback included).
@@ -234,11 +235,13 @@ func (self *EvsGitHttpFront) serveGit(writer http.ResponseWriter, request *http.
 		}
 	}
 	git := mount.git
+	// the folder's own name, whichever way the path spells the repo's id
+	_, rest, _ := strings.Cut(strings.TrimPrefix(request.URL.Path, "/"), "/")
 	env := git.Environment(
 		"GATEWAY_INTERFACE=CGI/1.1",
 		"SERVER_PROTOCOL="+request.Proto,
 		"REQUEST_METHOD="+request.Method,
-		"PATH_INFO="+request.URL.Path,
+		"PATH_INFO="+EvsGitHttpPath(mount.RepoId)+"/"+rest,
 		"QUERY_STRING="+request.URL.RawQuery,
 		"GIT_PROJECT_ROOT="+mounts.gitTree,
 		"GIT_HTTP_EXPORT_ALL=1",

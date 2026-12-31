@@ -66,6 +66,12 @@ func threadFinishHex(value string, size int) bool {
 	return err == nil && !bytes.Equal(decoded, make([]byte, size))
 }
 
+// Whether value is the id of a thread, a run or a reviewed version as the step's signed text has it.
+func threadFinishId(value string) bool {
+	id, err := ParseIdDigits(value)
+	return err == nil && id != (Id{})
+}
+
 // Reject control characters before serialization, including a newline that could imitate another preview field.
 func threadFinishText(value string) bool {
 	return utf8.ValidString(value) && strings.TrimSpace(value) != "" && strings.IndexFunc(value, func(r rune) bool { return unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) }) < 0
@@ -144,8 +150,8 @@ func (self *ThreadFinishPlan) valid() bool {
 	previous := map[string]ThreadFinishStep{}
 	first := self.Items[0]
 	for i, item := range self.Items {
-		if seen[item.Thread] || !threadFinishHex(item.Thread, recordIdByteCount) || !threadFinishHex(item.Version, recordIdByteCount) ||
-			!threadFinishHex(item.Run, recordIdByteCount) || !threadFinishText(item.Repository) || !threadFinishText(item.Where) || !threadFinishDestination(item.Destination) ||
+		if seen[item.Thread] || !threadFinishId(item.Thread) || !threadFinishId(item.Version) ||
+			!threadFinishId(item.Run) || !threadFinishText(item.Repository) || !threadFinishText(item.Where) || !threadFinishDestination(item.Destination) ||
 			item.Session != "" && !threadFinishText(item.Session) ||
 			(len(item.Commit) > 0) != (item.Content != "") || item.Content != "" && !threadFinishHex(item.Content, sha256.Size) ||
 			!threadFinishRef(item.Branch) || !threadFinishRef(item.Target) || item.Branch == item.Target ||

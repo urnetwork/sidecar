@@ -156,8 +156,9 @@ func TestSupportResendPostsAMessageGivenUpOnceUnderItsClientRef(t *testing.T) {
 	}
 
 	world.service.failNext = 0
-	for range 2 {
-		resent, err := world.client.Resend(context.Background(), sent.ClientRef)
+	// one message, however its client_ref is written
+	for _, clientRef := range []string{sent.ClientRef, ToolIdTextOf(sent.ClientRef)} {
+		resent, err := world.client.Resend(context.Background(), clientRef)
 		if err != nil || resent.Outcome != SupportOutcomeQueued || resent.ClientRef != sent.ClientRef || resent.ApprovalId != nil {
 			t.Fatalf("Resend answered %+v, %v", resent, err)
 		}
@@ -361,8 +362,12 @@ func TestSupportDiscardRemovesAMessageNotSentAndItsFiles(t *testing.T) {
 	}
 
 	for _, clientRef := range []string{given.ClientRef, waiting.ClientRef, awaiting.ClientRef} {
-		if err := world.client.Discard(context.Background(), clientRef); err != nil {
+		// one message in either form of its client_ref: gone by the one, it is gone by the other
+		if err := world.client.Discard(context.Background(), ToolIdTextOf(clientRef)); err != nil {
 			t.Fatalf("Discard(%s): %v", clientRef, err)
+		}
+		if err := world.client.Discard(context.Background(), clientRef); SupportRefusalOf(err) != SupportRefusalNotFound {
+			t.Errorf("discarded once more, %s answered %v", clientRef, err)
 		}
 		if files := world.outboxFiles(clientRef); len(files) != 0 {
 			t.Fatalf("discarded, %s keeps %v", clientRef, files)

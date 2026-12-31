@@ -272,7 +272,7 @@ func (self *EvsEngine) serveDropPreviewRequest(request *EvsRequest) {
 
 // GET .../drops/preview/<preview_id>: see the file header.
 func (self *EvsEngine) serveDropPreview(request *EvsRequest) {
-	previewId, err := parseEvsHexId(request.Http.PathValue(evsDropPreviewIdPathValue))
+	previewId, err := sidecar.ParseId(request.Http.PathValue(evsDropPreviewIdPathValue))
 	if err != nil {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 		return

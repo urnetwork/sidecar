@@ -18,7 +18,6 @@ package sidecar
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
@@ -60,11 +59,11 @@ func (self *recordUntoldRuns) loadWithLock() error {
 	runIds := map[Id]bool{}
 	for _, entry := range entries {
 		text := strings.TrimPrefix(entry.Name, recordUntoldDirectory+"/")
-		runId, err := hex.DecodeString(text)
-		if err != nil || len(runId) != len(Id{}) || recordChainIdText(Id(runId)) != text {
+		runId, err := ParseIdDigits(text)
+		if err != nil {
 			return fmt.Errorf("%w: a note of %s named %q", ErrRecordChainCorrupt, recordUntoldDirectory, text)
 		}
-		runIds[Id(runId)] = true
+		runIds[runId] = true
 	}
 	self.runIds = runIds
 	return nil

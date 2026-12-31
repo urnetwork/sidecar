@@ -290,13 +290,10 @@ func (self *RecordProjection) ResolveLog(name string) (*RecordProjectionLog, err
 	return log, nil
 }
 
-// The id a log's name is, in 32 lowercase hex; false for any other text.
+// The id that a log's name is, in either form; false for any other text.
 func recordProjectionLogId(name string) (Id, bool) {
-	if len(name) != 2*recordIdByteCount {
-		return Id{}, false
-	}
 	logId, err := ParseId(name)
-	return logId, err == nil && recordChainIdText(logId) == name
+	return logId, err == nil
 }
 
 // Whether name has one of section 5.6's forms, "" among them.
@@ -568,7 +565,8 @@ func (self *RecordProjection) queryKeeps(args *RecordQueryArgs, entry *RecordRea
 		if len(header.GetRunId()) != 0 {
 			label = labels[recordIdOf(header.GetRunId())]
 		}
-		if hex.EncodeToString(agentId) != args.Agent && (label == "" || label != args.Agent) {
+		named, err := ParseId(args.Agent)
+		if (err != nil || !bytes.Equal(agentId, named.Bytes())) && (label == "" || label != args.Agent) {
 			return false
 		}
 	}
@@ -1263,14 +1261,8 @@ func recordTargetForm(target string) (string, string) {
 
 // An id in 32 lowercase hex, or false.
 func recordTargetId(text string) (Id, bool) {
-	if len(text) != 2*recordIdByteCount {
-		return Id{}, false
-	}
-	id, err := ParseId(text)
-	if err != nil || recordChainIdText(id) != text {
-		return Id{}, false
-	}
-	return id, true
+	id, err := ParseIdDigits(text)
+	return id, err == nil
 }
 
 // Parses targets for kind by section 6.4's grammar: claim, path prefixes, or to release, exactly one claim:<id> with

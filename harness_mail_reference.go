@@ -24,7 +24,6 @@ package sidecar
 
 import (
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"sync"
@@ -48,8 +47,8 @@ func HarnessMailReference(node *HarnessJournalNode) *SessionMailReference {
 		return reference
 	}
 	kept := details.MailReference
-	if repoBytes, err := hex.DecodeString(kept.RepoId); err == nil && len(repoBytes) == len(Id{}) {
-		reference.RepoId = Id(repoBytes)
+	if repoId, err := ParseIdDigits(kept.RepoId); err == nil {
+		reference.RepoId = repoId
 	}
 	reference.MessageIds = append(reference.MessageIds, kept.MessageIds...)
 	reference.Start, reference.MaxChars, reference.SignInWithheld = kept.Start, kept.MaxChars, kept.SignInWithheld

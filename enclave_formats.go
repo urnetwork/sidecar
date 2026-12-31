@@ -50,6 +50,7 @@ import (
 	"fmt"
 	"net/url"
 	"slices"
+	"strings"
 
 	"google.golang.org/protobuf/proto"
 
@@ -172,12 +173,9 @@ func EnclaveTagName(enclaveId Id) string {
 
 // The enclave id a tag:enclave-<id> name carries, false for any other name, an upper-case digit included.
 func ParseEnclaveTagName(name string) (Id, bool) {
-	if len(name) != len(enclaveTagNamePrefix)+2*len(Id{}) || name[:len(enclaveTagNamePrefix)] != enclaveTagNamePrefix {
-		return Id{}, false
-	}
-	digits := name[len(enclaveTagNamePrefix):]
-	var enclaveId Id
-	if _, err := hex.Decode(enclaveId[:], []byte(digits)); err != nil || hex.EncodeToString(enclaveId[:]) != digits {
+	digits, found := strings.CutPrefix(name, enclaveTagNamePrefix)
+	enclaveId, err := ParseIdDigits(digits)
+	if !found || err != nil {
 		return Id{}, false
 	}
 	return enclaveId, true

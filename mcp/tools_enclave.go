@@ -369,7 +369,7 @@ func mcpEnclaveIntent(data []byte, approval string) ([sha256.Size]byte, error) {
 	}
 	if _, has := args["approval_id"]; has {
 		id, err := sidecar.ParseId(approval)
-		if err != nil || id == (sidecar.Id{}) || id.String() != approval {
+		if err != nil || id == (sidecar.Id{}) {
 			return [sha256.Size]byte{}, errMcpInvalidArguments
 		}
 		delete(args, "approval_id")
@@ -465,7 +465,7 @@ func mcpEnclaveLaunch(ctx context.Context, call *McpCall, result *McpResult, app
 	var id sidecar.Id
 	if approval != "" {
 		id, err = sidecar.ParseId(approval)
-		if err != nil || id == (sidecar.Id{}) || id.String() != approval {
+		if err != nil || id == (sidecar.Id{}) {
 			return nil, errMcpInvalidArguments
 		}
 	}

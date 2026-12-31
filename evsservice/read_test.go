@@ -837,6 +837,11 @@ func TestLogPagesStatements(t *testing.T) {
 		fixture.commitOne(protocol.EvsRefMode_EVS_REF_FILE, label)
 	}
 	path := "/log?ref=" + sidecar.EvsKeyId(fixture.check.refId)
+	digits := fixture.call(token, http.MethodGet, path+"&since=1", nil)
+	dashed := fixture.call(token, http.MethodGet, "/log?ref="+fixture.check.refId.String()+"&since=1", nil)
+	if dashed.Code != http.StatusOK || !bytes.Equal(dashed.Body.Bytes(), digits.Body.Bytes()) {
+		t.Fatalf("the log of the same ref, its id with dashes: %d", dashed.Code)
+	}
 	page := func(since uint64, query string) *protocol.EvsLogReply {
 		recorder := fixture.call(token, http.MethodGet, path+"&since="+strconv.FormatUint(since, 10)+query, nil)
 		if recorder.Code != http.StatusOK {

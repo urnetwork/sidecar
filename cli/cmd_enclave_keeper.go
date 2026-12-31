@@ -52,7 +52,7 @@ func urEnclaveKeeperMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	}
 	return urEnclaveChoiceMethods(urEnclaveKeeperPlanMethod, urEnclaveKeeperMethod, host.enclaveKeeper,
 		func(review *sidecar.EnclaveKeeperReview, id sidecar.Id, choice string) bool {
-			return review.EnclaveId == id && review.Choice == choice
+			return review.EnclaveId == id && sidecar.ToolIdSame(review.Choice, choice)
 		})
 }
 

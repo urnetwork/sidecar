@@ -711,16 +711,17 @@ func TestDaemonHarnessStrengthsThroughUrHarness(t *testing.T) {
 		t.Fatalf("the view did not show the answer:\n%s", printed)
 	}
 	edits := played(editFrom, 3)
-	// ls's own answer on the new agent's empty workspace, then the run's status line
-	const emptyListing = "(empty directory)"
-	if listing := resultOf(edits[1], "ls-1"); !strings.HasPrefix(listing, emptyListing+"\n") {
+	// ls's own answer on the new agent's empty workspace, which names the person's repositories beside it (SKL-19), then
+	// the run's status line
+	listing, _, hasStatus := strings.Cut(resultOf(edits[1], "ls-1"), "\n[sidecar] turn ")
+	if !hasStatus || !strings.HasPrefix(listing, "(empty directory)\nYour person's repositories are not in the workspace: /evs/") {
 		t.Fatalf("the request before the edit carried %q for the listing", listing)
 	}
 	if accepted := resultOf(edits[2], "edit-1"); !strings.HasPrefix(accepted, "Accepted drop of ls-1.") {
 		t.Fatalf("context_edit answered %q", accepted)
 	}
-	if stub := resultOf(edits[2], "ls-1"); !strings.HasPrefix(stub, fmt.Sprintf("[ls result, %d bytes dropped]", len(emptyListing))) ||
-		strings.Contains(stub, emptyListing) {
+	if stub := resultOf(edits[2], "ls-1"); !strings.HasPrefix(stub, fmt.Sprintf("[ls result, %d bytes dropped]", len(listing))) ||
+		strings.Contains(stub, "(empty directory)") || strings.Contains(stub, "/evs/") {
 		t.Fatalf("the request after the edit carried %q for the listing", stub)
 	}
 	// the listing's call stays beside its stub

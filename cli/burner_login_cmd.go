@@ -431,7 +431,7 @@ func runUrBurnerPutBack(ctx context.Context, cli *urCli, options docopt.Opts) er
 	name := urOptionString(options, "<login>")
 	found := []*sidecar.MailTrashedLogin{}
 	for _, login := range logins {
-		if login.EntryId.String() == name {
+		if sidecar.ToolIdNames(name, login.EntryId) {
 			found = []*sidecar.MailTrashedLogin{login}
 			break
 		}

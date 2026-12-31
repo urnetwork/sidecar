@@ -12,6 +12,7 @@ import (
 	"time"
 
 	operator "github.com/urnetwork/operator-core"
+	"github.com/urnetwork/sidecar"
 )
 
 // The current projection cannot be safely replaced by this snapshot.
@@ -188,15 +189,15 @@ func computeRebuildIntervalField(settings *ComputeLedgerSettings, field, value, 
 	if !strings.HasPrefix(field, "h:") || len(parts) != 6 || parts[1] != kind || parts[5] != "0" || parts[2] != parts[3] {
 		return nil, fmt.Errorf("%w: invalid confirmed interval evidence", ErrComputeRebuildHeld)
 	}
-	opKey, keyErr := hex.DecodeString(field[2:])
+	opKey, keyErr := sidecar.ParseIdDigits(field[2:])
 	amount, amountErr := strconv.ParseInt(parts[2], 10, 64)
 	at, timeErr := strconv.ParseInt(parts[4], 10, 64)
-	if keyErr != nil || len(opKey) != 16 || hex.EncodeToString(opKey) != field[2:] ||
+	if keyErr != nil ||
 		amountErr != nil || amount <= 0 || amount > computeLuaMaxExactInteger ||
 		timeErr != nil || at <= 0 || at > computeLuaMaxExactInteger {
 		return nil, fmt.Errorf("%w: invalid interval key, amount or time", ErrComputeRebuildHeld)
 	}
-	evidence := &computeRebuildIntervalEvidence{opKey: operator.Id(opKey), pending: pending, value: value}
+	evidence := &computeRebuildIntervalEvidence{opKey: opKey, pending: pending, value: value}
 	grid := settings.EnclaveInterval.Milliseconds()
 	if pending {
 		if grid <= 0 || at%grid != 0 {

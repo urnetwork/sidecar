@@ -297,8 +297,8 @@ func indexParsePath(path string, companion bool) (indexPath, bool) {
 			parsed.shardNumber = n
 		case len(parts) == 6 && parts[2] == "w":
 			writer := parts[4]
-			id, err := hex.DecodeString(writer)
-			if err != nil || len(id) != indexIdByteCount || writer != strings.ToLower(writer) || parts[3] != writer[:2] {
+			id, err := ParseIdDigits(writer)
+			if err != nil || parts[3] != writer[:2] {
 				return indexPath{}, false
 			}
 			parsed.writerSidecarId = [indexIdByteCount]byte(id)

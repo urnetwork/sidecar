@@ -166,7 +166,7 @@ func (self *Sidecar) answerNames(ctx context.Context, call *HarnessNamesCall) (*
 	named := struct {
 		Network string `json:"network"`
 	}{}
-	if len(call.Params) != 0 && json.Unmarshal(call.Params, &named) != nil || named.Network != "" && named.Network != networkId.String() {
+	if len(call.Params) != 0 && json.Unmarshal(call.Params, &named) != nil || named.Network != "" && !ToolIdNames(named.Network, *networkId) {
 		return &HarnessNamesReply{Refusal: HarnessNamesRefusalInvalid}, nil
 	}
 	result, err := method.answer(ctx, self, call.Params)

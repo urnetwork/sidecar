@@ -616,7 +616,7 @@ func (self *HarnessUiBroker) respond(agent string, response *HarnessUiResponse, 
 	if pending == nil {
 		return fmt.Errorf("%w: no request %s waits", ErrHarnessUiAnswerInvalid, response.Id)
 	}
-	if agent != "" && agent != pending.agentId.String() {
+	if agent != "" && !ToolIdNames(agent, pending.agentId) {
 		return ErrHarnessUiAnswerRefused
 	}
 	if pending.request.stopWitness != ([32]byte{}) {

@@ -98,9 +98,8 @@ func (self *EvsEngine) serveMigrate(request *EvsRequest) {
 	query := request.Http.URL.Query()
 	whole := sidecar.EvsRepoWholeArrival(repo.GetState())
 	if (merge && len(body.GetMoved()) == 0) || whole || query.Has("migration") {
-		values := query["migration"]
 		migrationId, err := sidecar.IdFromBytes(repo.GetMigrationId())
-		if err != nil || len(values) != 1 || values[0] != sidecar.EvsKeyId(migrationId) {
+		if err != nil || !evsQueryNames(query["migration"], migrationId) {
 			request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 			return
 		}

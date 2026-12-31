@@ -161,14 +161,11 @@ type AclRequestMatch struct {
 
 // 32 lowercase hex digits as an id.
 func aclParseHexId(text string) (Id, error) {
-	if len(text) != 2*len(Id{}) || strings.ToLower(text) != text {
-		return Id{}, fmt.Errorf("%w: an id of %d characters", ErrAclGrantFieldInvalid, len(text))
-	}
-	idBytes, err := hex.DecodeString(text)
+	id, err := ParseIdDigits(text)
 	if err != nil {
-		return Id{}, fmt.Errorf("%w: an id not in hex", ErrAclGrantFieldInvalid)
+		return Id{}, fmt.Errorf("%w: an id that isn't 32 lowercase hex digits", ErrAclGrantFieldInvalid)
 	}
-	return Id(idBytes), nil
+	return id, nil
 }
 
 // One grant_dst entry: its target, and the port it names, nil for none.
