@@ -40,8 +40,8 @@ type harnessOtherValue struct {
 	amount             *harnessAmount
 	// Whether the value beside it is changed as well.
 	isBesideChanged bool
-	// How many other lines the change has.
-	otherCount int
+	// How many other lines the change has, and how many other changes were to be saved with it.
+	otherCount, otherChangeCount int
 }
 
 // The value of a change that isn't the person's, nil for none. isNamed is whether the call says a value's name, and replaced
@@ -179,11 +179,16 @@ func (self *harnessOtherValue) text(name string, isOutside bool, offer func(valu
 	return text
 }
 
+// What else wasn't done, on the first line: the ones behind it are the ways on (harnessWayIn).
 func (self *harnessOtherValue) others() string {
-	if self.otherCount == 0 {
-		return ""
+	text := ""
+	if self.otherCount != 0 {
+		text = ". " + harnessCounted(self.otherCount, "other line of it was", "other lines of it were") + " to be changed with it, and that wasn't done either: do that by itself"
 	}
-	return ". " + harnessCounted(self.otherCount, "other line of it was", "other lines of it were") + " to be changed with it, and that wasn't done either: do that by itself"
+	if self.otherChangeCount != 0 {
+		text += ". " + harnessCounted(self.otherChangeCount, "other change was", "other changes were") + " to be saved with it, and that wasn't done either"
+	}
+	return text
 }
 
 // The texts that the prompt replaced, for the units that they say.
@@ -249,15 +254,13 @@ func (self *harnessAgent) otherSave(ctx context.Context, look *harnessQuietLook,
 		if other == nil {
 			continue
 		}
+		other.otherChangeCount = len(params.Changes) - 1
 		text := other.text(name, false, func(value *harnessNamedValue, number string) string {
 			if strings.Count(before, value.name) != 1 || !harnessIsOffered(value.name, number) {
 				return ""
 			}
 			return "sed -i " + harnessShellQuoted("/"+harnessSedPattern(value.name)+"/s/"+harnessSedPattern(value.text)+"/"+number+"/") + " " + harnessNoteWord(name)
 		}, settings)
-		if others := len(params.Changes) - 1; 0 < others {
-			text += "\n" + harnessCounted(others, "other change was", "other changes were") + " to be saved with it, and that wasn't done either"
-		}
 		seen.noteSaid(text)
 		return &ScriptRefusal{Kind: ScriptDenied, Path: change.Path, Text: scriptOddChange}
 	}

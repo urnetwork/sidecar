@@ -22,10 +22,10 @@ import (
 )
 
 // How a refusal begins the way that does what the call would have done, and so loses what it was held for.
-var harnessAllTheSame = regexp.MustCompile(`^To [^:,]* all the same[:,]`)
+var harnessAllTheSame = regexp.MustCompile(`^(?:To|If you mean) [^:,]* all the same[:,]`)
 
 // The way on that a change has which was refused for one of its lines, "" for a text of another kind: of the lines behind the
-// one that says so, the first that loses nothing (harness_odd_change.go, harness_edit_heading.go, harness_own_older_text.go).
+// one that says so, the first that loses nothing (harness_odd_change.go, harness_other_value.go, harness_edit_heading.go, harness_own_older_text.go).
 func harnessWayIn(text string) string {
 	lines := strings.Split(text, "\n")
 	at := slices.IndexFunc(lines, func(line string) bool {
@@ -45,7 +45,7 @@ func harnessAnotherWay(toolCall *HarnessPiToolCall, err error) string {
 	switch {
 	case errors.As(err, &known):
 		return known.way
-	case errors.Is(err, errHarnessOddChange):
+	case errors.Is(err, errHarnessOddChange), errors.Is(err, errHarnessOtherValue):
 		return harnessWayIn(err.Error())
 	case !errors.As(err, &unfit):
 		return ""

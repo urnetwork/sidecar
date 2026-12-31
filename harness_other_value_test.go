@@ -118,3 +118,33 @@ func TestAnEditOfAnotherValueIsNotMade(t *testing.T) {
 		t.Errorf("a file of others holds %q\n%s", held, said)
 	}
 }
+
+// SHL-23. The same call once more is answered with the call for the value that is as much, and never with the one for the line
+// that was held. Another number has no other way, and says all of it again.
+func TestAnotherValueHasItsOtherWay(t *testing.T) {
+	offer := func(value *harnessNamedValue, number string) string { return "sed " + value.name + " " + number }
+	isNamed := func(string) bool { return false }
+	unit := harnessOtherValueOf(testOtherPump, strings.Replace(testOtherPump, "bars: 2", "bars: 3", 1), "Keep the backups for 3 days now, not 2.", nil, isNamed)
+	number := harnessOtherValueOf("rope,Pier 63\n", "rope,Dock 9\n", "The boats moved from Pier 6 to Dock 9.", nil, isNamed)
+	number.otherChangeCount = 2
+	noCall := func(*harnessNamedValue, string) string { return "" }
+	for _, one := range []struct {
+		what, text, want string
+	}{
+		{"another unit", unit.text("/evs/shed/a.md", false, offer, DefaultHarnessNoteSettings()), "For 3 days there: sed keep_hours 72"},
+		{"another unit with the held line's call alone", unit.text("/evs/shed/a.md", false, func(value *harnessNamedValue, number string) string {
+			if value == unit.beside {
+				return ""
+			}
+			return offer(value, number)
+		}, DefaultHarnessNoteSettings()), ""},
+		{"another number", number.text("/evs/shed/a.md", false, noCall, DefaultHarnessNoteSettings()), ""},
+	} {
+		if got := harnessWayIn(one.text); got != one.want {
+			t.Errorf("%s: %q, want %q in\n%s", one.what, got, one.want, one.text)
+		}
+		if got := harnessAnotherWay(&HarnessPiToolCall{Name: "edit"}, refusalSaying(errHarnessOtherValue, one.text)); got != one.want {
+			t.Errorf("%s, by edit: %q", one.what, got)
+		}
+	}
+}
