@@ -774,8 +774,8 @@ presence   each profile refuses a wrong key, a replayed challenge or a counter r
 actions    an admin sidecar's agent calling any evs tool, or reading or subscribing to ur://evs, on the config
            repo, which evs_repos alone names, and ur acl push from a non-terminal caller, are refused, while
            team_members, team_agents, acl_grants and acl_check answer; on a secret repo holding a fixture ACME
-           account key, evs_repos omits it and evs_list, evs_history, evs_read, evs_write, evs_delete, from
-           M10 evs_drop_preview, refused on the config repo too, and ur://evs reads and subscriptions are
+           account key, evs_repos names it as locked alone (CO-232) and evs_list, evs_history, evs_read,
+           evs_write, evs_delete, from M10 evs_drop_preview, refused on the config repo too, and ur://evs reads and subscriptions are
            refused, CC4 finding no testHookSecret key in any of these
            results; every MCP evs tool and ur://evs read and subscription on the search index's files (.ur-index/
            on file-mode refs, the ur/index ref) is refused, evs_list naming them only when asked, as is every one
