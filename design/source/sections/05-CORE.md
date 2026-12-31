@@ -538,6 +538,8 @@ type SidecarStorageSettings struct { // Community's storage service and cache (o
 
 func DefaultSidecarSettings() *SidecarSettings
 func (self *Sidecar) Unlock(passphrase []byte) error // nil: the key store's wrap of U (5.9)
+func (self *Sidecar) UnlockAndWait(ctx context.Context, passphrase []byte) error // Unlock, answered once the state has left
+	// Locked, or with the reason it stays there: what an app calls, whose person sees the state next
 func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCredential) error
 func (self *Sidecar) Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error // runs the
 	// effect: nil once action.Outcome exists, *ApprovalPendingError while pending, any other error a refusal
