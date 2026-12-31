@@ -317,8 +317,10 @@ func TestDaemonBridgeApprovalAtVerifiedHead(t *testing.T) {
 					t.Error(err)
 				}
 			}()
-			if !proto.Equal(client.State().Pin(), deny) || !proto.Equal(follower.AclEngine().Pin(), allow) || follower.AclLocal() != oldLocal {
-				t.Fatal("the hold did not separate the verified deny from the installed allow")
+			// the device writes entries of its own once its bridge is up, so the installed state can be past allow
+			installed := follower.AclEngine().Pin().GetVersion()
+			if !proto.Equal(client.State().Pin(), deny) || installed < allow.GetVersion() || deny.GetVersion() <= installed || follower.AclLocal() != oldLocal {
+				t.Fatalf("the hold did not separate the verified deny %d from the installed allow %d: installed %d", deny.GetVersion(), allow.GetVersion(), installed)
 			}
 			spend(stale, automatic, sidecar.SpendRefusalEvidence)
 			spend(human, human.byPhone(t, phone, member, deny), "")
