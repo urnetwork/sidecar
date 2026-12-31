@@ -162,7 +162,8 @@ func scrubFlagEntryCount(flags map[scrubTeamFlag]bool, member Id) int {
 }
 
 // The line a person reads for one flag: which part of an entry holds a value that a member redacted, and who can erase
-// the entry, with the command that does. The member's id stays in the list's own data: it tells a person nothing.
+// the entry. Who can is told the command, and another person the entry's id, to name it to one who can. The member's id
+// stays in the list's own data: it tells a person nothing.
 func (self *RedactionTeamFlag) Text() string {
 	parts := []string{}
 	for _, field := range self.Fields {
@@ -174,12 +175,11 @@ func (self *RedactionTeamFlag) Text() string {
 	if 0 < len(parts) {
 		where = ", in its " + strings.Join(parts, ", ")
 	}
-	act := "An Owner or Admin of the Team can erase it"
+	act := fmt.Sprintf("An Owner or Admin of the Team can erase it: entry %s", self.EntryId)
 	if self.Erases {
-		act = "Erase it"
+		act = fmt.Sprintf("Erase it: ur record erase --log=%s --entry=%s", self.LogId, self.EntryId)
 	}
-	return fmt.Sprintf("An entry of the Team's record holds a value that a member redacted%s. %s: ur record erase --log=%s --entry=%s",
-		where, act, self.LogId, self.EntryId)
+	return fmt.Sprintf("An entry of the Team's record holds a value that a member redacted%s. %s", where, act)
 }
 
 // What one device of memberId's is to have been told: a notice's bytes (scrubFlagNoticeFor).

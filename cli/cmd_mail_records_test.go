@@ -152,7 +152,7 @@ func testUrMailRecordsConfirmation(t *testing.T, test testUrMailRecordsCase) {
 	if len(test.answers) > 0 && strings.Count(tty.written.String(), "Apply these 2 fixes?") != 1 {
 		t.Fatalf("prompt %q", tty.written.String())
 	}
-	if test.name == "read" && !strings.Contains(stdout.String(), "  sel._domainkey.acct.example. TXT  wrong  after\n    found now: before\n") {
+	if test.name == "read" && !strings.Contains(stdout.String(), "  sel._domainkey.acct.example. TXT  unexpected value  after\n    found now: before\n") {
 		t.Fatalf("missing record %q", stdout.String())
 	}
 }
