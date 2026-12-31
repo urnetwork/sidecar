@@ -492,6 +492,21 @@ func TestHelloAloneHasADeadline(t *testing.T) {
 	}
 }
 
+// An explicit empty object withdraws the configuration. A null frame ends the call without a reply.
+func TestNullEndsTheTunnelWithoutAcknowledgment(t *testing.T) {
+	system := newTestSystem()
+	before := slices.Clone(system.held)
+	caller := callTestHelper(t, newHelper(system))
+	caller.open()
+	caller.set(testSet())
+	caller.set(&tunhelper.Set{})
+	caller.send(nil)
+	if done, ok := <-caller.dones; ok || caller.wait() == nil {
+		t.Fatalf("null accepted with reply %+v", done)
+	}
+	requireNothingLeft(t, system, before)
+}
+
 func TestOutOfBoundsEndsTheTunnel(t *testing.T) {
 	for name, ask := range map[string]func(caller *testCaller){
 		"no hello":       func(caller *testCaller) { caller.send(testSet()) },

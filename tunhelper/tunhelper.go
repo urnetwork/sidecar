@@ -272,6 +272,10 @@ func Read(reader io.Reader, message any) error {
 
 // Reads a message's bytes, all of them.
 func Decode(body []byte, message any) error {
+	// Decoding null into a struct succeeds with an unchanged value. A zero Set removes everything.
+	if trimmed := bytes.TrimLeft(body, " \t\r\n"); len(trimmed) == 0 || trimmed[0] != '{' {
+		return errors.New("expected a message object")
+	}
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(message); err != nil {

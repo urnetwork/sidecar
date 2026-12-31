@@ -44,7 +44,7 @@ func TestMessageGoesThere(t *testing.T) {
 
 func TestReadRefusesWhatIsNoMessage(t *testing.T) {
 	for _, body := range []string{
-		``, `{`, `[]`, `7`, `{"protocol":"1"}`, `{"protocol":1,"path":"/etc"}`, `{"protocol":1}{}`, `{"protocol":1} x`,
+		``, `{`, `null`, " \tnull\n", `[]`, `7`, `{"protocol":"1"}`, `{"protocol":1,"path":"/etc"}`, `{"protocol":1}{}`, `{"protocol":1} x`,
 		`{"protocol":1.5}`, `{"protocol":99999999999999999999}`,
 	} {
 		if err := Read(testWire(body), &Hello{}); err == nil || err == io.EOF {
@@ -53,10 +53,21 @@ func TestReadRefusesWhatIsNoMessage(t *testing.T) {
 	}
 	for _, body := range []string{
 		`{"addresses":["100.72.3.7/16"]}`, `{"addresses":["plum"]}`, `{"routes":["100.72.0.0"]}`, `{"routes":[{}]}`,
-		`{"zones":"plum"}`, `{"interface":"en0"}`,
+		`null`, " \tnull\n", `{"zones":"plum"}`, `{"interface":"en0"}`,
 	} {
 		if err := Read(testWire(body), &Set{}); err == nil {
 			t.Errorf("%q read", body)
+		}
+	}
+}
+
+// Both the stream and packet pipe use the same object decoder.
+func TestSetRequiresAnObject(t *testing.T) {
+	for _, body := range []string{"null", " \tnull\n", "{}", " \n{}"} {
+		var wanted Set
+		err := Decode([]byte(body), &wanted)
+		if (err == nil) != bytes.Contains([]byte(body), []byte("{}")) || wanted.Check() != nil {
+			t.Errorf("body %q returned %v", body, err)
 		}
 	}
 }
