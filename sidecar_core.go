@@ -308,6 +308,9 @@ func (self *Sidecar) reconcile(instanceState SidecarInstanceState) {
 		defer self.stateLock.Unlock()
 		previous := self.instanceState
 		self.instanceState = instanceState
+		if instanceState != SidecarInstanceOpen {
+			self.keychainFailed = false
+		}
 		return previous
 	}()
 	switch instanceState {
@@ -669,6 +672,12 @@ func (self *Sidecar) idleLockedWithLock() bool {
 	return self.idleLocked && self.lifecycle.state == SidecarStateLocked && !self.instance.personLocked.Load()
 }
 
+// See SidecarStatus.Opening.
+func (self *Sidecar) openingWithLock() bool {
+	return self.lifecycle.state == SidecarStateLocked && self.instance != nil && self.done != nil &&
+		self.instance.state.Value() == SidecarInstanceOpen && !self.keychainFailed
+}
+
 // The state, its reason, the bound client generation, and §6.4's witnessed_at and open UNVERIFIED pins, for `ur
 // status` and §18.5's GetState.
 //
@@ -686,6 +695,7 @@ func (self *Sidecar) Status() SidecarStatus {
 			State:      self.lifecycle.state,
 			Reason:     self.lifecycle.reason,
 			IdleLocked: self.idleLockedWithLock(),
+			Opening:    self.openingWithLock(),
 			Generation: self.lifecycle.generation,
 		}
 		switch status.State {

@@ -502,6 +502,82 @@ func TestAUseDoesNotWaitForAKeychainThatFails(t *testing.T) {
 	}
 }
 
+// Holds the run loop where it has read the identity from an open keychain and has not left Locked yet.
+type testHeldIdentityComponent struct {
+	testActiveComponent
+	reached  chan struct{}
+	released chan struct{}
+}
+
+func (self *testHeldIdentityComponent) Identified() {
+	close(self.reached)
+	<-self.released
+}
+
+// Between the keychain's opening and the state it brings, Status says that Locked is for a moment: a phone that a push woke
+// just then gave up as on a locked one.
+func TestStatusSaysThatAnOpenKeychainIsBeingRead(t *testing.T) {
+	instance, enrollment := newTestEnrolledInstance(t)
+	held := &testHeldIdentityComponent{
+		testActiveComponent: testActiveComponent{name: "held-identity"}, reached: make(chan struct{}), released: make(chan struct{}),
+	}
+	sidecar := newTestRunningSidecar(t, instance, &enrollment.networkId, testSidecarSettings(newTestSidecarPlatform()), held)
+	release := sync.OnceFunc(func() { close(held.released) })
+	// before the close, which waits for the run loop
+	t.Cleanup(release)
+	select {
+	case <-held.reached:
+	case <-time.After(sidecarTestTimeout):
+		t.Fatal("the run loop never read the identity")
+	}
+	if status := sidecar.Status(); status.State != SidecarStateLocked || !status.Opening {
+		t.Errorf("while the keychain is read the status is %+v", status)
+	}
+	release()
+	if status := awaitSidecarStatus(t, sidecar, func(status SidecarStatus) bool { return status.State != SidecarStateLocked }); status.Opening {
+		t.Errorf("an open Sidecar is still opening: %+v", status)
+	}
+	instance.Lock()
+	if status := awaitSidecarStatus(t, sidecar, func(status SidecarStatus) bool { return status.State == SidecarStateLocked }); status.Opening {
+		t.Errorf("a locked Sidecar is opening: %+v", status)
+	}
+}
+
+// A network whose own keychain fails is locked for good, and says so by the event that tells of it: nothing comes after that
+// one, so what waited while the keychain was read would wait on.
+func TestStatusSaysNoLongerThatAFailedKeychainIsBeingRead(t *testing.T) {
+	instance, enrollment := newTestEnrolledInstance(t)
+	if err := enrollment.secrets.Put(sidecarConnectIdentityRecordName, []byte("synthetic damage, no connect identity record")); err != nil {
+		t.Fatal(err)
+	}
+	instance.Lock()
+	sidecar := newTestRunningSidecar(t, instance, &enrollment.networkId, testSidecarSettings(newTestSidecarPlatform()))
+	statuses := make(chan SidecarStatus, 1)
+	remove := sidecar.AddEventCallback(func(event SidecarEvent) {
+		if event.Kind == SidecarEventRefused {
+			select {
+			case statuses <- sidecar.Status():
+			default:
+			}
+		}
+	})
+	defer remove()
+	if status := sidecar.Status(); status.State != SidecarStateLocked || status.Opening {
+		t.Errorf("behind a locked key store the status is %+v", status)
+	}
+	if err := sidecar.Unlock(testPass); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case status := <-statuses:
+		if status.State != SidecarStateLocked || status.Opening {
+			t.Errorf("as its keychain failed the status is %+v", status)
+		}
+	case <-time.After(sidecarTestTimeout):
+		t.Fatal("nothing told of the failed keychain")
+	}
+}
+
 // With no network the wait ends by its ctx, and is not repeated for what is sent next.
 func TestTheWaitForTheClientEndsOffline(t *testing.T) {
 	sidecar, clock, _, platform := newIdleLockSidecar(t)

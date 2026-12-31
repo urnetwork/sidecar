@@ -303,6 +303,8 @@ type Sidecar struct {
 	connectionReturns *MonitorValue[uint64]
 	// The instance state the run loop last acted on, so Failed alarms once each time it is entered.
 	instanceState SidecarInstanceState
+	// The run loop read this network's keychain since the instance opened, and it failed (SidecarStatus.Opening).
+	keychainFailed bool
 	// The instance state whose reconcile the run loop has finished, empty while one runs. Behind the instance's own
 	// while the loop catches up with a lock or an unlock (awaitUnlockReconciled).
 	reconciledInstanceState *MonitorValue[SidecarInstanceState]
@@ -1183,6 +1185,10 @@ type SidecarStatus struct {
 	// State is Locked by the idle time alone, until it has left Locked (§5.9's auto-lock): the next use opens it, and
 	// what an app shows of it can stay.
 	IdleLocked bool
+	// State is still Locked, and the keychain is open: its identity is being read, and State leaves Locked next. An event
+	// says so when it has, and also where this network's own keychain fails, which leaves it Locked. False while the
+	// keychain is shut, so that what gives up on a locked device waits here instead.
+	Opening bool
 	// The bound client generation (§5.5): Offline and Online name the generation whose client is in that state, and
 	// every other state the one the keychain binds.
 	Generation int64
