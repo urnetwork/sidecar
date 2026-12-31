@@ -14574,7 +14574,7 @@ release   a path of its own, new-session, in the delivery manifest, one row a ha
 
 **Seen** (D-PAR-12). The busy dot (DESIGN-UI.md UI-28) shows Waiting only when every agent of the run waits; otherwise Working, with a count of what waits: "Working · 1 waiting on you". The run's card names each wait, what it holds and how long it has waited. A run's result names any wait over 2 minutes: "Waited 4 min for an approval".
 
-**Counted** (CO-289). A run that reports no plan shows what it did so far, in the same few numbers whatever its task is: `12 files read · 3 written · 1 open now · 41 tool calls · 1 approval waiting`. The Harness counts them itself, in a strong and in a weak harness alike, and no model reports any of them. A count of nothing is left out, and before the first call only the state shows. There is no "x of y", no filled bar and no guess of the time: these are no progress.
+**Counted** (CO-289). A run that reports no plan shows what it did so far, in the same few numbers whatever its task is: `12 files read · 3 written · 1 open now · 41 tool calls · 1 approval waiting`. The Harness counts them itself, in a strong and in a weak harness alike, and no model reports any of them, nor reads any: what a model is sent is the same to the byte with them and without. A count of nothing is left out, and before the first call only the state shows. There is no "x of y", no filled bar and no guess of the time: these are no progress.
 
 | Count | What is in it |
 |---|---|

@@ -5,6 +5,8 @@ package sidecar
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"regexp"
 	"testing"
 	"time"
 
@@ -15,21 +17,57 @@ import (
 // /evs/house. call answers with what the model reads, and counts with what the run's views then show.
 func RunCountsForTest(t *testing.T) (call func(tool string, args any) string, counts func() *AgentWorkCounts) {
 	t.Helper()
+	agent := newTestCountsAgent(t)
+	return agent.call, func() *AgentWorkCounts {
+		t.Helper()
+		activity, err := agent.world.harness.WorkActivity(agent.Id(), agent.Run().Id())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return activity.Counts
+	}
+}
+
+// A random id, a salt or a digest. Runs have others, whatever they do.
+var testCountsRandom = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32,}`)
+
+// The same run with its counts or without any, for the test that no model reads them. read answers with all that the run's
+// model was sent so far, a request a text: the messages and the tools, as they are but for the ids, each of which is named
+// by when it came first.
+func RunReadForTest(t *testing.T, isCounted bool) (call func(tool string, args any) string, read func() []string) {
+	t.Helper()
+	agent := newTestCountsAgent(t)
+	if !isCounted {
+		agent.Run().counts = nil
+	}
+	return agent.call, func() []string {
+		t.Helper()
+		texts, names := []string{}, map[string]string{}
+		for _, request := range agent.world.router.made() {
+			text, err := json.Marshal([]any{request.Messages, request.Tools})
+			if err != nil {
+				t.Fatal(err)
+			}
+			texts = append(texts, testCountsRandom.ReplaceAllStringFunc(string(text), func(id string) string {
+				if names[id] == "" {
+					names[id] = fmt.Sprintf("id %d", len(names)+1)
+				}
+				return names[id]
+			}))
+		}
+		return texts
+	}
+}
+
+func newTestCountsAgent(t *testing.T) *testCopiesAgent {
+	t.Helper()
 	world := newTestCopiesWorldOf(t, false, &HarnessArgs{})
 	house, own := world.network.repos[world.network.repoNamed(t, "house")], world.network.identity.SidecarId
 	house.put("note.md", "one lamp\n", own, &EvsPushProvenance{})
 	for _, name := range []string{"a", "b", "c", "d", "e"} {
 		house.put("many/"+name+".md", name+"\n", own, &EvsPushProvenance{})
 	}
-	agent := world.worker("first", append([]string{HarnessToolUrBash}, testCopiesTools...)...)
-	return agent.call, func() *AgentWorkCounts {
-		t.Helper()
-		activity, err := world.harness.WorkActivity(agent.Id(), agent.Run().Id())
-		if err != nil {
-			t.Fatal(err)
-		}
-		return activity.Counts
-	}
+	return world.worker("first", append([]string{HarnessToolUrBash}, testCopiesTools...)...)
 }
 
 func testCountsText(counts *AgentWorkCounts) string {

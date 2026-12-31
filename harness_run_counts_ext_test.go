@@ -4,6 +4,7 @@ package sidecar_test
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
@@ -33,6 +34,50 @@ func TestARunCountsWhatItDid(t *testing.T) {
 		answer := call(one.tool, one.args)
 		if text, _ := json.Marshal(counts()); string(text) != one.want {
 			t.Errorf("after %s %v the run counts %s, want %s. Its answer was:\n%s", one.tool, one.args, text, one.want, answer)
+		}
+	}
+}
+
+// SKL-23. The counts are for the person's eyes: what a run's model reads, from its first request on and in the answer of
+// every tool, is the same to the byte whether the run counts or not.
+func TestNoModelReadsTheCountsOfItsRun(t *testing.T) {
+	calls := []struct {
+		tool string
+		args any
+	}{
+		{tool: "read", args: map[string]string{"path": "/evs/house/note.md"}},
+		{tool: "write", args: map[string]string{"path": "/evs/house/new.md", "content": "one\n"}},
+		{tool: "edit", args: map[string]any{"path": "/evs/house/new.md", "edits": []map[string]string{{"oldText": "one", "newText": "two"}}}},
+		{tool: sidecar.HarnessToolUrBash, args: map[string]string{"command": "cat /evs/house/many/*.md; mv /evs/house/new.md /evs/house/two.md; echo three >> /evs/house/two.md"}},
+		{tool: sidecar.HarnessToolUrBash, args: map[string]string{"command": "grep -rn lamp /evs/house; sed -i 's/none/some/' /evs/house/note.md"}},
+		{tool: "ls", args: map[string]string{"path": "/evs/house"}},
+		{tool: "read", args: map[string]string{"path": "/evs/house/none.md"}},
+		{tool: "none", args: map[string]string{}},
+	}
+	run := func(isCounted bool) []string {
+		call, read := sidecar.RunReadForTest(t, isCounted)
+		for _, one := range calls {
+			call(one.tool, one.args)
+		}
+		return read()
+	}
+	counted, uncounted := run(true), run(false)
+	if len(counted) <= len(calls) {
+		t.Fatalf("%d requests of %d calls", len(counted), len(calls))
+	}
+	if slices.Equal(counted, uncounted) {
+		return
+	}
+	if len(counted) != len(uncounted) {
+		t.Fatalf("%d requests with the counts, and %d without them", len(counted), len(uncounted))
+	}
+	for i := range counted {
+		if counted[i] != uncounted[i] {
+			at := 0
+			for at < min(len(counted[i]), len(uncounted[i])) && counted[i][at] == uncounted[i][at] {
+				at += 1
+			}
+			t.Fatalf("request %d differs at byte %d:\nwith the counts    %.300q\nwithout them       %.300q", i+1, at, counted[i][max(0, at-80):], uncounted[i][max(0, at-80):])
 		}
 	}
 }
