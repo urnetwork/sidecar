@@ -148,7 +148,7 @@ func (self *harnessHalfBack) pair(older *harnessFileVersion, newer *harnessFileV
 		text += fmt.Sprintf(". %s, which went for it, stood there too, as line %d", quoted(wentAt), wentAt+1)
 	}
 	word, made := harnessNoteWord(self.name), self.base+1
-	self.memory.stands("half\x00"+self.name, false, harnessHalfStands(self.name, came, older.version, harnessTexts(then, missing), self.memory.atTurn()))
+	self.memory.stands("half\x00"+self.name, harnessHalfStands(self.name, came, older.version, harnessTexts(then, missing), self.memory.atTurn()))
 	return []string{text, fmt.Sprintf("to undo this and put back what version %d took out: ur evs undo %s --version %d, then ur evs undo %s --version %d", newer.version, word, made, word, newer.version)}
 }
 
@@ -186,11 +186,11 @@ func harnessTakenWith(older string, newer string, at int) []int {
 }
 
 // A look at whether the line still stands without the rest of its part.
-func harnessHalfStands(name string, came string, version uint64, missing []string, turn int) func(ctx context.Context, look *harnessOpenLook) string {
-	return func(ctx context.Context, look *harnessOpenLook) string {
+func harnessHalfStands(name string, came string, version uint64, missing []string, turn int) func(ctx context.Context, look *harnessOpenLook) *harnessEndFact {
+	return func(ctx context.Context, look *harnessOpenLook) *harnessEndFact {
 		read := look.read(ctx, name)
 		if read == nil || len(missing) == 0 {
-			return ""
+			return nil
 		}
 		lines := harnessUnmarkedLines(string(read.content))
 		at := slices.Index(lines, came)
@@ -201,9 +201,10 @@ func harnessHalfStands(name string, came string, version uint64, missing []strin
 			}
 		}
 		if at < 0 || count == 0 {
-			return ""
+			return nil
 		}
-		return fmt.Sprintf("turn %d: line %d of %s is from version %d, and %s of the part that it stood in there %s back", turn, at+1, name, version, harnessCounted(count, "line", "lines"), harnessIsOrAre(count))
+		return &harnessEndFact{isWeighed: true,
+			text: fmt.Sprintf("turn %d: line %d of %s is from version %d, and %s of the part that it stood in there %s back", turn, at+1, name, version, harnessCounted(count, "line", "lines"), harnessIsOrAre(count))}
 	}
 }
 

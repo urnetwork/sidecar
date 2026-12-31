@@ -585,7 +585,7 @@ func TestRunEndsWithWhatIsNotPushed(t *testing.T) {
 	made := world.router.made()
 	last := made[len(made)-1].Messages
 	want := "/evs/boat holds 1 changed file that isn't committed, and nobody else has them: git -C /evs/boat add -A, then git commit and git push there"
-	if said := last[len(last)-1].Text(); !strings.HasPrefix(said, "[sidecar] Before you end. Your person asked: \"Add the config.\"\n- "+want+"\nDo now ") || len(made) != 3 {
+	if said := last[len(last)-1].Text(); !strings.HasPrefix(said, "[sidecar] Not finished yet. Your person asked: \"Add the config.\"\n- "+want+"\nDo these now. ") || len(made) != 3 {
 		t.Errorf("%d calls, and the end says %q", len(made), said)
 	}
 	if checks := agent.HarnessAgent.(*harnessAgent).amplifier.checks; checks.status == "failed" || !strings.Contains(checks.detail, want) {

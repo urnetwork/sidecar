@@ -52,7 +52,7 @@ func TestAChangeThatBringsBackHalfOfAPartSaysSo(t *testing.T) {
 		made := world.router.made()
 		notes := testRunEndNotes(made[len(made)-1])
 		// the person may have wanted just that line: no order goes with it
-		if at := len(notes) != 0 && strings.Contains(notes[len(notes)-1], testEndWeighed+"\n- turn 1: line "); at != (one.want != "") || at && strings.Contains(notes[len(notes)-1], "Do now ") {
+		if at := len(notes) != 0 && strings.Contains(notes[len(notes)-1], "\nHow it stands now:\n- turn 1: line "); at != (one.want != "") || at && !strings.HasPrefix(notes[len(notes)-1], "[sidecar] Before you end. ") {
 			t.Errorf("%s: the end says %q", one.name, notes)
 		}
 	}

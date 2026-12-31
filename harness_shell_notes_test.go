@@ -409,6 +409,8 @@ func TestShellTellsWhatTheRunItselfDid(t *testing.T) {
 		near, files string
 	}{
 		{run: func(script *testNoteScript) { script.grep(world.repoId, "/evs/shed", "Oak", "a.md") }, near: `None of the 1 file searched holds "Oak" now. This run took it out of 1 file: /evs/shed/a.md`},
+		// it is there still, in letters that the search didn't have
+		{run: func(script *testNoteScript) { script.grep(world.repoId, "/evs/shed", "Chair", "a.md") }, near: "Nothing holds \"Chair\". The nearest of 1 file searched:\n  /evs/shed/a.md:1   \"an ash chair\"\nNot searched: /evs/shed (2 other files: sums.csv, done/b.md)"},
 		{run: func(script *testNoteScript) {
 			watch := script.script.Watch.Search(&HarnessScriptSearch{Patterns: []string{"b.*"}, Names: true, Places: []string{"/evs/shed/in"}})
 			watch.File("/evs/shed/in/")
@@ -426,6 +428,17 @@ func TestShellTellsWhatTheRunItselfDid(t *testing.T) {
 		if result.Near != one.near || result.Files != one.files {
 			t.Errorf("near\n%s\nfiles\n%s\nwant\n%s\n%s", result.Near, result.Files, one.near, one.files)
 		}
+	}
+}
+
+// A search of a place that is locked looked at nothing, and says that in place of what it didn't find.
+func TestASearchOfALockedPlaceSaysSo(t *testing.T) {
+	world := newTestNoteWorld(t)
+	bankId, _ := world.network.addRepo(protocol.RepoKind_REPO_KIND_SECRET)
+	world.network.names[bankId] = "bank"
+	_, result := world.answer(t, "a script", func(script *testNoteScript) { script.grep(world.repoId, "/evs/bank", "Oak") })
+	if want := "Nothing was searched: /evs/bank is locked, and only your person can open it"; !strings.HasPrefix(result.Near, want) {
+		t.Errorf("got %q", result.Near)
 	}
 }
 

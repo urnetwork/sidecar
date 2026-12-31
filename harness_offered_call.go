@@ -6,7 +6,7 @@
 //	take out  sed -i '/^- Oil the lamp$/d' FILE
 //	replace   sed -i '/^- Oil the lamp$/c\- Buy oil' FILE
 //	add       grep -qxF -e '- Buy oil' FILE || sed -i '/^- Oil the lamp$/a\- Buy oil' FILE
-//	swap      sed -i 's/Pier 6/Dock 9/g' FILE
+//	swap      sed -i 's/Pier 6/Dock 9/g' FILE...
 //
 // A line that stands in the file more than once has its number beside its words, where that still holds. What can't be said so
 // isn't offered: the answer says what is so, and leaves the call to the model.
@@ -125,9 +125,9 @@ func (self *harnessOfferedLine) add(isOver bool, added []string) string {
 	return "grep -qxF -e " + harnessShellQuoted(added[at]) + " " + harnessNoteWord(self.name) + " || " + self.sed(address+command+harnessSedLines(added))
 }
 
-// The call that puts one text in place of another wherever it stands in a file, "" where that would hit another word or number
-// too, and where the new text has the old one in it, since it would grow each time.
-func harnessOfferedSwap(name string, content string, old string, now string) string {
+// The call that puts one text in place of another wherever it stands in files, content being all that they hold: "" where that
+// would hit another word or number too, and where the new text has the old one in it, since it would grow each time.
+func harnessOfferedSwap(names []string, content string, old string, now string) string {
 	if strings.TrimSpace(old) == "" || now == "" || !harnessIsOffered(old, now) || strings.Contains(now, old) {
 		return ""
 	}
@@ -142,8 +142,11 @@ func harnessOfferedSwap(name string, content string, old string, now string) str
 		}
 		pattern = `\b` + pattern + `\b`
 	}
-	script := "s/" + pattern + "/" + strings.NewReplacer(`\`, `\\`, "/", `\/`, "&", `\&`).Replace(now) + "/g"
-	return "sed -i " + harnessShellQuoted(script) + " " + harnessNoteWord(name)
+	call := "sed -i " + harnessShellQuoted("s/"+pattern+"/"+strings.NewReplacer(`\`, `\\`, "/", `\/`, "&", `\&`).Replace(now)+"/g")
+	for _, name := range names {
+		call += " " + harnessNoteWord(name)
+	}
+	return call
 }
 
 // Whether a text stands somewhere in content as a part of a longer word.

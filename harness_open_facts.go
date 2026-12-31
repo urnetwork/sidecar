@@ -13,24 +13,32 @@
 //	order      what was surely done by accident, since that is worse than nothing done; then what is to be done; then a sed
 //	           that fitted nothing, which is told only where the file has something near to it, or where the prompt changed
 //	           nothing at all. One whose text it took out of another file at the same time left nothing open
-//	weighed    what the person may have meant just so, apart from the rest and with no call that undoes it: a longer number or
-//	           word that a replacement went into, half of a part that came back, a line that is there twice, a replaced text
-//	           that stands elsewhere and a search in vain that left places out. Their own words decide, which the model reads
-//	           and a program doesn't. Where those words name the place that was changed or searched, the others aren't told
-//	said       in words of the Harness's own, by turns, plain names, lines and versions. No line of a file and no word that
-//	           was searched for stands in one, since it is said outside the marks of what a stranger wrote
+//	call       each piece of work has the call that does it, where there is one: which way a file is to be changed is seldom
+//	           known, and a call that is offered may be run twice (harness_offered_call.go)
+//	weighed    what the person may have meant just so, apart from the work and with no call: a longer number or word that a
+//	           replacement went into, half of a part that came back, a line that is there twice, a replaced text that stands
+//	           where nothing shows that they meant that place too, and a search in vain that left places out. Their own words
+//	           decide, which the model reads and a program doesn't. Where those words name the place that was changed or
+//	           searched, the others aren't told
+//	waits      a repository that their words want and that isn't there is no work that failed but one that waits for them: one
+//	           line with all that is to go into it (harness_repository_waits.go)
+//	said       in words of the Harness's own, by turns, plain names, lines and versions. A line of a file stands in one only
+//	           where nothing from outside went into that file, and a word that was searched for never, since it is said
+//	           outside the marks of what a stranger wrote
 //
 // It is kept for the prompt at hand and is in no record.
 
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -54,14 +62,42 @@ type harnessOpenChange struct {
 	until    harnessOpenUntil
 	// Nothing in the file is near to what sed looked for.
 	isFar bool
+	// It was the person's no, a rule's or a right's that is missing, and no other way leads there.
+	isRefused bool
 }
 
-// Something that a call left in the files. now is what stands so still, "" for nothing.
+// Something that a call left in the files. now is what stands so still, nil for nothing.
 type harnessOpenStanding struct {
 	key string
-	// The call did it, and nobody meant it. Else the person's words say whether they did.
-	isAccident bool
-	now        func(ctx context.Context, look *harnessOpenLook) string
+	now func(ctx context.Context, look *harnessOpenLook) *harnessEndFact
+}
+
+// One thing that an end tells.
+type harnessEndFact struct {
+	text string
+	// The call that does it, which the text leads to, "" where none can be given.
+	call string
+	// The person may have meant it as it is. Else it is work that is still to be done.
+	isWeighed bool
+	// See harnessOpenChange.
+	isRefused bool
+	// Only the person can do it, and whether the last message says so by now.
+	isWaiting, isSaid bool
+}
+
+func (self *harnessEndFact) said() string {
+	if self.call == "" {
+		return self.text
+	}
+	return self.text + ": " + self.call
+}
+
+func harnessFactsSaid(facts []*harnessEndFact) []string {
+	said := []string{}
+	for _, fact := range facts {
+		said = append(said, fact.said())
+	}
+	return said
 }
 
 // What an end looks things up with.
@@ -74,14 +110,18 @@ type harnessOpenLook struct {
 
 // What is open, in the order in which it is told.
 type harnessOpenFacts struct {
-	// Done, not meant, and still so.
-	wrong []string
+	// Done, not meant, and still so, or left where the same change was to be made.
+	wrong []*harnessEndFact
 	// Not done.
-	failed []string
+	failed []*harnessEndFact
 	// A sed that fitted nothing in a file.
-	missed []string
+	missed []*harnessEndFact
 	// What may have been meant as it is.
-	weighed []string
+	weighed []*harnessEndFact
+	// What only the person can do.
+	waits []*harnessEndFact
+	// The lines that the prompt changed.
+	changed []string
 }
 
 // How many of each are kept.
@@ -105,7 +145,7 @@ func (self *harnessRunMemory) failed(change *harnessOpenChange) {
 }
 
 // Keeps what a call left in the files, in place of what had the same key.
-func (self *harnessRunMemory) stands(key string, isAccident bool, now func(ctx context.Context, look *harnessOpenLook) string) {
+func (self *harnessRunMemory) stands(key string, now func(ctx context.Context, look *harnessOpenLook) *harnessEndFact) {
 	if self == nil {
 		return
 	}
@@ -113,7 +153,7 @@ func (self *harnessRunMemory) stands(key string, isAccident bool, now func(ctx c
 	defer self.stateLock.Unlock()
 	self.standing = slices.DeleteFunc(self.standing, func(held *harnessOpenStanding) bool { return held.key == key })
 	if len(self.standing) < harnessOpenCount {
-		self.standing = append(self.standing, &harnessOpenStanding{key: key, isAccident: isAccident, now: now})
+		self.standing = append(self.standing, &harnessOpenStanding{key: key, now: now})
 	}
 }
 
@@ -140,7 +180,7 @@ func (self *harnessRunMemory) startPrompt() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.open, self.standing, self.isTried, self.isPlaceChanged, self.looked, self.written = nil, nil, false, false, nil, nil
-	self.replacedNames, self.vainPlaces = nil, nil
+	self.replaced, self.vainPlaces = nil, nil
 }
 
 // Closes what was open of a file that is another one now.
@@ -247,7 +287,7 @@ func (self *harnessShellNoter) failed(ctx context.Context) {
 		if how == "" {
 			how = "the script's >"
 		}
-		self.memory.failed(&harnessOpenChange{file: name, how: how, why: one.reason, until: until})
+		self.memory.failed(&harnessOpenChange{file: name, how: how, why: one.reason, until: until, isRefused: harnessRefusedPattern().MatchString(one.reason)})
 	}
 	for _, one := range self.seen.unchanged {
 		if isEvsPlaceText(one.name) && !self.hitElsewhere(one.patterns) {
@@ -257,6 +297,11 @@ func (self *harnessShellNoter) failed(ctx context.Context) {
 }
 
 const harnessOpenSed = "sed"
+
+// The reasons of a command that are no slip of the agent's.
+var harnessRefusedPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)\b(?:permission denied|not permitted|not allowed|read-only|refused|locked)\b`)
+})
 
 // The words between quotation marks in a reason.
 var harnessQuotedPattern = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`"([^"]*)"|'([^']*)'`) })
@@ -278,13 +323,15 @@ func (self *harnessAgent) openReason(why string) string {
 const harnessOpenReasonLength = 200
 
 // What the calls of the prompt left open by the files as they are now: what they did that nobody meant, the changes that
-// weren't made, those of one kind and one turn together, and what the person may have meant as it is.
-func (self *harnessAgent) openFacts(ctx context.Context) *harnessOpenFacts {
+// weren't made, those of one kind and one turn together, what the person may have meant as it is, and what waits for them.
+// answer is the last message so far.
+func (self *harnessAgent) openFacts(ctx context.Context, answer string) *harnessOpenFacts {
 	facts, memory := &harnessOpenFacts{}, self.runMemory(self.run.runId)
 	memory.stateLock.Lock()
 	changes, standing, written := slices.Clone(memory.open), slices.Clone(memory.standing), len(memory.written)
 	memory.stateLock.Unlock()
 	if len(changes) == 0 && len(standing) == 0 && written == 0 {
+		facts.waits = self.repositoriesUnsaidFacts(answer)
 		return facts
 	}
 	isInVain := memory.isInVain()
@@ -301,8 +348,14 @@ func (self *harnessAgent) openFacts(ctx context.Context) *harnessOpenFacts {
 		*harnessOpenChange
 		names []string
 	}
-	groups := []*group{}
+	groups, absent := []*group{}, []*harnessOpenChange{}
 	for _, change := range changes {
+		if harnessNoRepositoryOf(change.why) != "" {
+			if isThere, isKnown := look.isThere(ctx, change.file); !isKnown || !isThere || change.until == harnessOpenUntilGone {
+				absent = append(absent, change)
+			}
+			continue
+		}
 		if change.isFar && !isInVain {
 			// it had nothing of what was looked for, and others were changed
 			continue
@@ -330,7 +383,8 @@ func (self *harnessAgent) openFacts(ctx context.Context) *harnessOpenFacts {
 	for _, one := range groups {
 		names := harnessNoteNames(one.names, DefaultHarnessNoteSettings())
 		if one.how == harnessOpenSed {
-			facts.missed = append(facts.missed, fmt.Sprintf("turn %d: sed changed nothing in %s, and nothing was changed there since", one.turn, names))
+			facts.missed = append(facts.missed, &harnessEndFact{text: fmt.Sprintf("%s %s: your sed at turn %d fitted none of %s lines", names,
+				map[bool]string{true: "is as it was", false: "are as they were"}[len(one.names) == 1], one.turn, map[bool]string{true: "its", false: "their"}[len(one.names) == 1])})
 			continue
 		}
 		fact := fmt.Sprintf("turn %d: %s of %s failed", one.turn, one.how, names)
@@ -340,20 +394,106 @@ func (self *harnessAgent) openFacts(ctx context.Context) *harnessOpenFacts {
 		if one.until == harnessOpenUntilGone {
 			fact += map[bool]string{true: ". The file is where it was", false: ". The files are where they were"}[len(one.names) == 1]
 		}
-		facts.failed = append(facts.failed, fact)
+		facts.failed = append(facts.failed, &harnessEndFact{text: fact, isRefused: one.isRefused})
 	}
+	still := []*harnessEndFact{}
 	for _, one := range standing {
-		if fact := one.now(ctx, look); fact == "" {
-			continue
-		} else if one.isAccident {
-			facts.wrong = append(facts.wrong, fact)
-		} else {
+		switch fact := one.now(ctx, look); {
+		case fact == nil:
+		case fact.isWeighed:
 			facts.weighed = append(facts.weighed, fact)
+		case strings.HasPrefix(one.key, harnessStillKey):
+			still = append(still, fact)
+		default:
+			facts.wrong = append(facts.wrong, fact)
 		}
 	}
-	counted, twice := memory.flawsLeft(ctx, look, self.run.plainName)
-	facts.wrong, facts.weighed = append(facts.wrong, counted...), append(facts.weighed, twice...)
+	for _, fact := range memory.flawsLeft(ctx, look, self.run.plainName) {
+		if fact.isWeighed {
+			facts.weighed = append(facts.weighed, fact)
+		} else {
+			facts.wrong = append(facts.wrong, fact)
+		}
+	}
+	facts.wrong = append(facts.wrong, still...)
+	for _, fact := range self.absentRepositoryFacts(ctx, look, absent, answer) {
+		switch {
+		case fact.isWaiting:
+			facts.waits = append(facts.waits, fact)
+		case fact.isWeighed:
+			facts.weighed = append(facts.weighed, fact)
+		default:
+			facts.failed = append(facts.failed, fact)
+		}
+	}
+	facts.waits = append(facts.waits, self.repositoriesUnsaidFacts(answer)...)
+	facts.changed = memory.changedLines(ctx, look, self.run)
 	return facts
+}
+
+// How many of the lines that the prompt changed an end shows.
+const harnessEndChangedCount = 6
+
+// The lines of the person's files that the prompt changed, as they were and as they are now. Of a file that anything from
+// outside went into there is none.
+func (self *harnessRunMemory) changedLines(ctx context.Context, look *harnessOpenLook, run *HarnessRun) []string {
+	files, lines, more := []*harnessRemembered{}, []string{}, 0
+	self.stateLock.Lock()
+	for _, file := range self.files {
+		if self.written[file.name] && !file.isGone && !file.isMade && file.version != 0 && len(files) < harnessFlawFileCount {
+			held := *file
+			files = append(files, &held)
+		}
+	}
+	self.stateLock.Unlock()
+	slices.SortFunc(files, func(a *harnessRemembered, b *harnessRemembered) int { return strings.Compare(a.name, b.name) })
+	settings := DefaultHarnessNoteSettings()
+	for _, file := range files {
+		before, after := look.clean(ctx, cmp.Or(file.origin, file.name), file.version), look.clean(ctx, file.name, 0)
+		if before == nil || after == nil || !run.plainName(file.name) || run.checkedText(*before) != *before || run.checkedText(*after) != *after {
+			continue
+		}
+		compared := harnessCompare(*before, *after)
+		quoted := func(line []byte) string {
+			return strconv.Quote(harnessNoteLine(strings.TrimSpace(string(line)), 0, settings))
+		}
+		for _, pair := range compared.pairs {
+			if len(lines) == harnessEndChangedCount {
+				more += 1
+				continue
+			}
+			switch {
+			case pair.after == -1:
+				lines = append(lines, file.name+"  "+quoted(compared.beforeLines[pair.before])+" is gone")
+			case pair.before == -1:
+				lines = append(lines, fmt.Sprintf("%s:%d  %s is new", file.name, pair.after+1, quoted(compared.afterLines[pair.after])))
+			default:
+				lines = append(lines, fmt.Sprintf("%s:%d  %s is %s now", file.name, pair.after+1, quoted(compared.beforeLines[pair.before]), quoted(compared.afterLines[pair.after])))
+			}
+		}
+	}
+	if more != 0 {
+		lines = append(lines, "and "+harnessCounted(more, "more line", "more lines"))
+	}
+	return lines
+}
+
+// What a file held in a version, 0 for the last, nil where that isn't known or where anything from outside went into it: a
+// line of it may be shown.
+func (self *harnessOpenLook) clean(ctx context.Context, name string, version uint64) *string {
+	if self.look == nil {
+		return nil
+	}
+	place, err := self.places.Place("", name)
+	if err != nil || place.Path == "" || place.Ref != "" {
+		return nil
+	}
+	read := self.look.read(ctx, harnessShellPlace{repoId: place.RepoId, path: place.Path}, version)
+	if read == nil || !utf8.Valid(read.content) {
+		return nil
+	}
+	text := string(read.content)
+	return &text
 }
 
 // A file that the run changed, as it is now, nil for one that isn't there or isn't to be read here. Its text is compared and

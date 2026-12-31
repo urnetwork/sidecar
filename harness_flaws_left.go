@@ -20,8 +20,10 @@ import (
 const harnessFlawFileCount = 20
 
 // The flaws of the files of the network that the prompt wrote, in the order in which the run first changed them: headers that
-// are counted as rows, and lines that are there twice, which may have been meant. No line of a file is in them.
-func (self *harnessRunMemory) flawsLeft(ctx context.Context, look *harnessOpenLook, isPlain func(name string) bool) (counted []string, twice []string) {
+// are counted as rows; a line that took its neighbour's words in place of its own, which nobody means; and one that was added
+// a second time, which they may have meant. No line of a file is in them.
+func (self *harnessRunMemory) flawsLeft(ctx context.Context, look *harnessOpenLook, isPlain func(name string) bool) []*harnessEndFact {
+	facts := []*harnessEndFact{}
 	files, sources := []*harnessRemembered{}, self.tablesRead()
 	self.stateLock.Lock()
 	for _, file := range self.files {
@@ -38,15 +40,17 @@ func (self *harnessRunMemory) flawsLeft(ctx context.Context, look *harnessOpenLo
 		}
 		now := string(read.content)
 		if fact := harnessTableFlawLeft(&harnessChange{path: file.name, after: &now, sources: sources}, file); fact != "" {
-			counted = append(counted, fact)
+			facts = append(facts, &harnessEndFact{text: fact})
 		}
 		if file.before != nil && *file.before != now {
 			if first := harnessTwinLeft(file.name, *file.before, now); 0 <= first {
-				twice = append(twice, fmt.Sprintf("lines %d and %d of %s are the same now, and weren't before this run", first+1, first+2, file.name))
+				before, after := harnessTextLines(*file.before), harnessTextLines(now)
+				facts = append(facts, &harnessEndFact{isWeighed: len(before) != len(after),
+					text: fmt.Sprintf("lines %d and %d of %s are the same now, and weren't before this run", first+1, first+2, file.name)})
 			}
 		}
 	}
-	return counted, twice
+	return facts
 }
 
 // A line that is an item of a list or a row of a table, by itself.

@@ -1080,8 +1080,9 @@ func (self *harnessShellNoter) lookInside(ctx context.Context, search *harnessNe
 }
 
 // What this run itself did to what a search looks for, which is nearer than any file: it replaced the words, or moved the
-// file.
-func (self *harnessShellNoter) didItself(search *harnessNearSearch) string {
+// file. It took them out of a file only where they are gone from it. A search that looked at no file found out nothing, and
+// where that is since the place is locked, it is said.
+func (self *harnessShellNoter) didItself(ctx context.Context, search *harnessNearSearch) string {
 	settings := self.seen.settings
 	for _, pattern := range search.search.Patterns {
 		shown := strconv.Quote(harnessNoteLine(pattern, 0, settings.HarnessNoteSettings))
@@ -1095,7 +1096,25 @@ func (self *harnessShellNoter) didItself(search *harnessNearSearch) string {
 			}
 			continue
 		}
-		if names := self.memory.heldBefore(harnessPatternText(pattern, search.search)); len(names) != 0 {
+		if search.fileCount == 0 {
+			_, locked := self.look.repos(self.places)
+			for _, name := range locked {
+				if slices.ContainsFunc(search.search.Places, func(place string) bool { return harnessIsWithin(path.Clean(place), name) }) {
+					return "Nothing was searched: " + harnessShownName(name) + " is locked, and only your person can open it"
+				}
+			}
+			return ""
+		}
+		phrase := harnessPatternText(pattern, search.search)
+		names := slices.DeleteFunc(self.memory.heldBefore(phrase), func(name string) bool {
+			place := self.placeOf(name)
+			if place == nil {
+				return false
+			}
+			read := self.read(ctx, *place, 0)
+			return read != nil && strings.Contains(strings.ToLower(string(read.content)), harnessPhrase(phrase))
+		})
+		if len(names) != 0 {
 			return fmt.Sprintf("None of the %s searched holds %s now. This run took it out of %s: %s", harnessCounted(search.fileCount, "file", "files"), shown,
 				harnessCounted(len(names), "file", "files"), harnessNoteNames(names, settings.HarnessNoteSettings))
 		}
@@ -1112,7 +1131,7 @@ func (self *harnessShellNoter) near(ctx context.Context) string {
 		if search.search.Names && self.seen.hasFoundName {
 			continue
 		}
-		if text := self.didItself(search); text != "" {
+		if text := self.didItself(ctx, search); text != "" {
 			texts = append(texts, text)
 			continue
 		}

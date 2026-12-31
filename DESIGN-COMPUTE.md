@@ -15894,15 +15894,23 @@ strong    in a strong harness a run can't report done with a found thread unfile
 weak      in a weak harness the Harness files them itself, with no follow-up (Q-HARN-33)
 facts     at both strengths, and for an agent without `thread_file`, the one follow-up also says what is open by
           the record of the run's own calls and by the files as they are now (2026-12-30), under the person's own
-          words and at most five of them:
-            [sidecar] Before you end. Your person asked: "Move both lists to attic, and take the oars out of c.md."
-            - turn 5: mv of /evs/boat/a.md failed: there is no repository "attic". The file is where it was
-            - turn 7: sed changed nothing in /evs/boat/c.md, and nothing was changed there since
-            Do now what is still to be done of it, and put right what went wrong. Don't work round a refusal.
-            What can't be done goes in your last message, with the reason.
-          What was surely done by accident comes first, since it is worse than nothing done: another number of a
-          name that was replaced where it stood alone, with what it held and the call that puts it back, and a row
-          of names among a table's values. Then what is left to do, and last a sed that fitted nothing: only where
+          words and at most six of them:
+            [sidecar] Not finished yet. Your person asked: "Pier 6 is Dock 9 now, change that everywhere. And move
+            both lists to a new repository attic."
+            - "Pier 6" still stands in /evs/house/keys.md:3. The same change there: sed -i 's/Pier 6/Dock 9/g' /evs/house/keys.md
+            - the repository attic isn't made, so /evs/boat/a.md is where it was. Only your person makes one, and this
+              asks them for it: ur repo create attic
+            Run these now. Leave one out only where your person's own words do. Then write your whole answer to your
+            person, who sees only that and not this note.
+          It is one order, behind the work, and has the call that does each where there is one: "do them now" where
+          one has none, and "Don't work round a refusal" where a rule, a right or the person refused one. No sentence
+          of it lets the work go. A small model that read that it may all be meant, or that what can't be done goes
+          into its last message, wrote just that and ended (2026-12-30, 6 runs of 6). What was surely done by accident comes first, since it is worse than nothing done: another number of a
+          name that was replaced where it stood alone, with what it held and the call that puts it back, a row
+          of names among a table's values, and a line of a list that got its neighbour's words in place of its own.
+          Then a text that was replaced and still stands where the person's own words have it, whole, and leave no
+          such place out, which no amount and no day is. Then what is left to do, and last a sed that fitted
+          nothing: only where
           the file has something near to it or where nothing was changed at all, and never where it took its text
           out of another file
           A fact is a change that was refused, that a command of a script couldn't make or that fitted nothing,
@@ -15910,20 +15918,27 @@ facts     at both strengths, and for an agent without `thread_file`, the one fol
           last message that is empty; work that isn't pushed; and a file for the person that stands in the
           agent's own folder alone. Each is a fact and is one for any task: what a program can't know, such as
           whether the message names every file, is no fact here, and neither is a change the person said no to. It
-          names turns, plain names, versions and the few plain words of a replacement, never a line of a file.
+          names turns, plain names, versions and the few plain words of a replacement. Where the message comes
+          anyway, the lines that the run changed are in it, up to six, as they were and as they are, of files alone
+          that nothing from outside went into.
           With nothing open there is no message. An empty message in the middle of the work doesn't use it up:
           the end is then told what is new since.
           `EndFactsCount`, 1, turns it off at zero. The person reads "Nothing was changed in this run." where a
           change was tried and none stands
-weighed   what the person may have meant just so is no order and has no call that undoes it. It stands below the rest,
-          within the same five, or alone:
-            This may be just as it was meant. Hold it against your person's words:
+waits     what only the person can do is no work that failed. A repository that their words want, that isn't there and
+          that this agent has no way to ask for is one line behind the order, with all that was to go into it: "Say
+          there what waits for them: - the repository attic isn't made, so /evs/boat/a.md is where it was. They make it
+          with: ur repo create attic". One that was asked for and has no answer yet is another. A last message that
+          says so brings no look
+weighed   what the person may have meant just so has no call. It stands between the work and the order, within the
+          same six, or alone:
+            How it stands now:
             - the text that you replaced at turn 3 still stands in /evs/boat/log.md:14
-            Leave what fits them as it is, and see to what doesn't. Then give your whole answer, since only your last
-            message is read.
+            Change what doesn't fit their words.
           That is: any other longer number or word that a replacement went into; half of a part that came back; an
-          item of a list or a row of a table that is there twice since, where one of the two stood there before; a
-          replaced text that stands in other files; and a search in vain that left places out. Where the person's
+          item of a list or a row of a table that was added a second time; a replaced text that stands in other files
+          and not in the person's words; a file that was to go into a repository that nobody named; and a search in
+          vain that left places out. Where the person's
           words name the file or the folder that was changed, or the place that was searched, what is outside isn't
           told, and neither is an amount or a day that stands elsewhere: 500 ml is in many recipes. That a table has
           no header is said by the answer alone, since some are wanted without one

@@ -226,16 +226,18 @@ func (self *harnessQuietLook) stillStands(ctx context.Context, change *harnessCh
 	if change.before == nil || change.after == nil || !utf8.ValidString(*change.before) || !utf8.ValidString(*change.after) {
 		return ""
 	}
-	text := harnessReplacedText(*change.before, *change.after)
-	if !harnessIsPhrase(text) || check(text) != text {
+	text, now := harnessReplacedText(*change.before, *change.after)
+	if !harnessIsPhrase(text) || check(text) != text || harnessIsAmount(text) || harnessHasDay(text) {
 		return ""
 	}
+	names, now := memory.replacedIn(text, now, []string{change.path}, settings)
 	changed := map[int]bool{}
 	for _, pair := range harnessCompare(*change.before, *change.after).pairs {
 		changed[pair.after+1] = true
 	}
 	places := harnessPlacesOf(ctx, self.network, self.files.clock.Now())
 	look := &harnessStillLook{look: self, places: places, fileCount: settings.InsideCount, time: settings.InsideTime,
+		asked: self.guard.call.agent.personWords(), now: now, replacedNames: names,
 		saved: func(place harnessShellPlace) []byte {
 			if places.File(EvsPlace{RepoId: place.repoId, Path: place.path}) == change.path {
 				return []byte(*change.after)
@@ -243,7 +245,6 @@ func (self *harnessQuietLook) stillStands(ctx context.Context, change *harnessCh
 			return nil
 		}, isReplaced: func(name string, number int) bool { return name == change.path && changed[number] }}
 	look.search(ctx, text)
-	memory.replacedIn(text, []string{change.path}, settings)
 	return look.said(text, check, settings.HarnessNoteSettings)
 }
 

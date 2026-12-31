@@ -44,7 +44,9 @@ type harnessRunMemory struct {
 	// The files that the prompt wrote.
 	written map[string]bool
 	// The texts of several words that the prompt replaced, each with the files that it did so in (harness_replaced.go).
-	replacedNames map[string][]string
+	replaced map[string]*harnessReplacedIn
+	// The first repository that the person's words want and that wasn't there (harness_absent.go), "" for none.
+	awaited string
 	// Where the prompt has looked: each repository by its folder, and the person's mail, and the places where a search of it
 	// found nothing (harness_unsearched.go).
 	looked     map[string]bool

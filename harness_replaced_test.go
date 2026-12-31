@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"strings"
 	"testing"
@@ -79,7 +80,7 @@ func TestAReplacementSaysWhereItsTextStands(t *testing.T) {
   to put that line back: ur evs undo /evs/shed/list.csv --version 4 --line 2
 "Pier 6" still stands in 1 file that this command didn't change:
   /evs/attic/log/keys.md:2  "spare: Pier 6, locker 2"
-  not searched: /evs/bank (locked), 1 file that can't be shown here`
+Not searched: /evs/bank (locked: only your person can open it), 1 file that can't be shown here`
 	if !strings.HasPrefix(result.Changed, want+"\n") || !strings.Contains(first, "[sidecar] 1 of the 2 places held") || strings.Contains(first, "send all") {
 		t.Errorf("got\n%s\nwant\n%s\nin\n%s", result.Changed, want, first)
 	}
@@ -89,12 +90,12 @@ func TestAReplacementSaysWhereItsTextStands(t *testing.T) {
 		notes := testRunEndNotes(made[len(made)-1])
 		return notes[len(notes)-1]
 	}
-	if got := ends(); !strings.Contains(got, `- turn 1: /evs/shed/list.csv:2 held "Pier 63", another number than the "Pier 6" that you replaced, and says "Dock 93" now. Your person didn't name that one. To put it back: ur evs undo /evs/shed/list.csv --version 4 --line 2`+testEndOrder) ||
-		!strings.Contains(got, testEndWeighed+"\n- the text that you replaced at turn 1 still stands in /evs/attic/log/keys.md:2\n") {
+	if got := ends(); !strings.Contains(got, `- turn 1: /evs/shed/list.csv:2 held "Pier 63", another number than the "Pier 6" that you replaced, and says "Dock 93" now. To put it back: ur evs undo /evs/shed/list.csv --version 4 --line 2`+"\n") ||
+		!strings.Contains(got, "\nHow it stands now:\n- the text that you replaced at turn 1 still stands in /evs/attic/log/keys.md:2\n") {
 		t.Errorf("the end says\n%s", got)
 	}
 	world.answer(t, "the way back", runs[1])
-	if _, result := world.answer(t, "the other file", runs[2]); !strings.Contains(result.Changed, `"Pier 6" stands in none of the 4 files that you can read now. Not searched: /evs/bank (locked), 1 file that can't be shown here`) {
+	if _, result := world.answer(t, "the other file", runs[2]); !strings.Contains(result.Changed, `"Pier 6" stands in none of the 4 files that you can read now. Not searched: /evs/bank (locked: only your person can open it), 1 file that can't be shown here`) {
 		t.Errorf("once all are replaced: %s", result.Changed)
 	}
 }
@@ -107,7 +108,7 @@ func TestAnOddPlaceIsToldWithTheWayBack(t *testing.T) {
 	const plain = "turn 1: /evs/shed/a.md:1 held a longer number or word than the one that you replaced, and still stands as you left it"
 	const said = `turn 1: /evs/shed/a.md:1 held "Pier 63", another number than the "Pier 6" that you replaced, and says "Dock 93" now`
 	for _, one := range []struct{ asked, line, text, held, after, back, want string }{
-		{"Move Pier 6 to Dock 9.", "at Pier 63", "Pier 6", "Pier 63", "at Dock 93", back, said + ". Your person didn't name that one. To put it back: " + back},
+		{"Move Pier 6 to Dock 9.", "at Pier 63", "Pier 6", "Pier 63", "at Dock 93", back, said + ". To put it back: " + back},
 		{"", "v 1.25 of it", "v 1.2", "v 1.25", "v 2.05 of it", back,
 			`turn 1: /evs/shed/a.md:1 held "v 1.25", another number than the "v 1.2" that you replaced, and says "v 2.05" now. To put it back: ` + back},
 		{"Move Pier 6 to Dock 9.", "at Pier 63", "Pier 6", "Pier 63", "at Dock 93", "", said},
@@ -190,20 +191,36 @@ func TestAReplacedTextIsAskedOfWhereThePersonSaid(t *testing.T) {
 			t.Errorf("%q asks of %s: %v", one.asked, one.name, got)
 		}
 	}
-	for _, one := range []struct{ asked, want string }{
-		{"The boats lie at Dock 9 from this year on, correct 2026/fees.md.", ""},
-		{"The boats lie at Dock 9 now, change that wherever it stands.", "weighed:\n- the text that you replaced at turn 1 still stands in /evs/shed/2025/fees.md:1"},
+	// it is work with its call where they have the text itself
+	const swap = "sed -i 's/Pier 6/Dock 9/g' /evs/shed/2025/fees.md"
+	for _, one := range []struct{ asked, line, now, want string }{
+		{asked: "The boats lie at Dock 9 from this year on, correct 2026/fees.md."},
+		{asked: "The boats lie at Dock 9 now, change that wherever it stands.", want: "weighed:\n- the text that you replaced at turn 1 still stands in /evs/shed/2025/fees.md:1"},
+		{asked: "The boats moved from pier 6 to Dock 9, change that wherever it stands.", want: "- \"Pier 6\" still stands in /evs/shed/2025/fees.md:1. The same change there: " + swap},
+		{asked: "The boats moved from Pier 6 to Dock 9, correct 2026/fees.md."},
+		{asked: "Pier 63 is Dock 9 now, change that wherever it stands.", want: "weighed:\n- the text that you replaced at turn 1 still stands in /evs/shed/2025/fees.md:1"},
+		// the new one has the old one in it, so what stands there may be the new one
+		{asked: "The boats moved from Pier 6 to Pier 6 North, change that wherever it stands.", now: "Pier 6 North"},
+		// an amount stands in many files that have nothing to do with each other
+		{asked: "A boat has 30 litres now and not 25 litres, change that.", line: "Boats: 25 litres", now: "30 litres"},
 	} {
+		line, now := cmp.Or(one.line, "Boats: Pier 6"), cmp.Or(one.now, "Dock 9")
 		world := newTestNoteWorld(t)
 		for _, name := range []string{"2025/fees.md", "2026/fees.md"} {
-			world.repo.put(name, "Boats: Pier 6\n", world.network.identity.SidecarId, &EvsPushProvenance{})
+			world.repo.put(name, line+"\n", world.network.identity.SidecarId, &EvsPushProvenance{})
 		}
 		looks := testLastLooksAt(t, world, one.asked, []*harnessScriptedCall{harnessToolsCall(shellCall("s", "a script")), harnessTextCall("Done."), harnessTextCall("Done.")}, func(script *testNoteScript) {
-			script.script.Watch.Replaced("/evs/shed/2026/fees.md", 1, []byte("Boats: Pier 6"), 7, 13)
-			script.save(world.repoId, &ScriptChange{Path: "2026/fees.md", BaseVersion: 3, Content: []byte("Boats: Dock 9\n")})
+			script.script.Watch.Replaced("/evs/shed/2026/fees.md", 1, []byte(line), 7, len(line))
+			script.save(world.repoId, &ScriptChange{Path: "2026/fees.md", BaseVersion: 3, Content: []byte("Boats: " + now + "\n")})
 		})
 		if got := strings.Join(looks, "\n\n"); got != one.want {
 			t.Errorf("%q: the end says %q, want %q", one.asked, got, one.want)
+		}
+		// the answer to the change offers the same call, and nothing where that isn't work
+		made := world.router.made()
+		answer := testHarnessAskToolText(t, made[len(made)-1], "s")
+		if isOffered := strings.Contains(answer, "\n  to change it there too: "+swap+"\n"); isOffered != strings.HasSuffix(one.want, swap) || strings.Contains(answer, "still stands") != (one.line == "") {
+			t.Errorf("%q: the answer says %s", one.asked, answer)
 		}
 	}
 	for text, want := range map[string]bool{"500 ml": true, "12.5 kg": true, "30 minutes": true, "Pier 6": false, "3 old oars": false, "blue lamp": false, "14": false} {
@@ -214,7 +231,7 @@ func TestAReplacedTextIsAskedOfWhereThePersonSaid(t *testing.T) {
 }
 
 // What a look at a run's end says of the files as they are.
-func testOpenLook(t *testing.T, world *testNoteWorld, asked string, now func(ctx context.Context, look *harnessOpenLook) string) string {
+func testOpenLook(t *testing.T, world *testNoteWorld, asked string, now func(ctx context.Context, look *harnessOpenLook) *harnessEndFact) string {
 	t.Helper()
 	got := ""
 	world.answer(t, "a look", func(script *testNoteScript) {
@@ -222,23 +239,26 @@ func testOpenLook(t *testing.T, world *testNoteWorld, asked string, now func(ctx
 		ctx := harnessCallContext(t.Context(), agent.newLoopCall(agent.run, &HarnessPiToolCall{Name: "read"}))
 		call, _ := HarnessCallFromContext(ctx)
 		network := agent.harness.network
-		got = now(ctx, &harnessOpenLook{asked: asked, places: harnessPlacesOf(ctx, network, agent.harness.clock.Now()),
-			look: newHarnessQuietLook(network, agent.harness.clock, &harnessShellGuard{network: network, call: call})})
+		if fact := now(ctx, &harnessOpenLook{asked: asked, places: harnessPlacesOf(ctx, network, agent.harness.clock.Now()),
+			look: newHarnessQuietLook(network, agent.harness.clock, &harnessShellGuard{network: network, call: call})}); fact != nil {
+			got = fact.said()
+		}
 	})
 	return got
 }
 
 // What one change of a file replaced is known by what differs in its lines.
 func TestTheTextThatAChangeReplaced(t *testing.T) {
-	for _, one := range [][3]string{
-		{"Meet at Pier 6.\nBring rope\n", "Meet at Dock 93.\nBring rope\n", "Pier 6"},
-		{"a, Pier 6\nb\nc, Pier 6\n", "a, Dock\nb\nc, Dock\n", "Pier 6"},
-		{"at Pier 6\nin Oak street\n", "at Dock\nin Ash street\n", ""},
-		{"one\n", "one\ntwo\n", ""},
-		{"kr\u00f8ll\n", "kr\u00f8\u00f8ll\n", ""},
+	for _, one := range [][4]string{
+		{"Meet at Pier 6.\nBring rope\n", "Meet at Dock 93.\nBring rope\n", "Pier 6", "Dock 93"},
+		{"a, Pier 6\nb\nc, Pier 6\n", "a, Dock\nb\nc, Dock\n", "Pier 6", "Dock"},
+		{"a, Pier 6\nb\nc, Pier 6\n", "a, Dock\nb\nc, Quay\n", "Pier 6", ""},
+		{"at Pier 6\nin Oak street\n", "at Dock\nin Ash street\n", "", ""},
+		{"one\n", "one\ntwo\n", "", ""},
+		{"kr\u00f8ll\n", "kr\u00f8\u00f8ll\n", "", ""},
 	} {
-		if got := harnessReplacedText(one[0], one[1]); got != one[2] && !(one[2] == "" && !harnessIsPhrase(got)) {
-			t.Errorf("%q to %q: %q", one[0], one[1], got)
+		if got, now := harnessReplacedText(one[0], one[1]); got != one[2] && !(one[2] == "" && !harnessIsPhrase(got)) || one[2] != "" && now != one[3] {
+			t.Errorf("%q to %q: %q by %q", one[0], one[1], got, now)
 		}
 	}
 }

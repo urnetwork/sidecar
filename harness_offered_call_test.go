@@ -67,19 +67,19 @@ func TestAnOfferedCallChangesNothingTheSecondTime(t *testing.T) {
 		{what: "a line that is there", content: "- rope\n- net\n", number: 1, isNone: true, offer: func(line *harnessOfferedLine) string { return line.add(false, []string{"- net"}) }},
 
 		{what: "a name for another", content: "at Pier 6, Pier 63 and Pier 6.\n", want: "at Dock 9, Pier 63 and Dock 9.\n", offer: func(line *harnessOfferedLine) string {
-			return harnessOfferedSwap(name, line.content, "Pier 6", "Dock 9")
+			return harnessOfferedSwap([]string{name}, line.content, "Pier 6", "Dock 9")
 		}},
 		{what: "words beside longer ones", content: "old lamp, old lamps\n", want: "new light, old lamps\n", offer: func(line *harnessOfferedLine) string {
-			return harnessOfferedSwap(name, line.content, "old lamp", "new light")
+			return harnessOfferedSwap([]string{name}, line.content, "old lamp", "new light")
 		}},
 		{what: "a name with signs", content: "to 5/6 A.B*\n5/6 AxB\n", want: "to C&D/1\n5/6 AxB\n", offer: func(line *harnessOfferedLine) string {
-			return harnessOfferedSwap(name, line.content, "5/6 A.B*", "C&D/1")
+			return harnessOfferedSwap([]string{name}, line.content, "5/6 A.B*", "C&D/1")
 		}},
 		{what: "a name with the old one in it", content: "at Pier 6\n", isNone: true, offer: func(line *harnessOfferedLine) string {
-			return harnessOfferedSwap(name, line.content, "Pier 6", "Pier 6 A")
+			return harnessOfferedSwap([]string{name}, line.content, "Pier 6", "Pier 6 A")
 		}},
 		{what: "a number beside a longer word", content: "at Pier 6 and SoPier 6\n", isNone: true, offer: func(line *harnessOfferedLine) string {
-			return harnessOfferedSwap(name, line.content, "Pier 6", "Dock 9")
+			return harnessOfferedSwap([]string{name}, line.content, "Pier 6", "Dock 9")
 		}},
 	} {
 		if one.offer == nil {

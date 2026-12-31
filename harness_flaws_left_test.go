@@ -8,15 +8,7 @@ import (
 	"testing"
 )
 
-// The words of the look at a run's end around its facts: the order, and the two sentences around what may have been meant.
-const (
-	testEndOrder   = "\nDo now what is still to be done of it, and put right what went wrong. Don't work round a refusal. What can't be done goes in your last message, with the reason."
-	testEndWeighed = "\nThis may be just as it was meant. Hold it against your person's words:"
-	testEndLeave   = "\nLeave what fits them as it is, and see to what doesn't. Then give your whole answer, since only your last message is read."
-)
-
-// The looks that a run with these scripts had before its end, each as its facts, those that may have been meant so behind a
-// line "weighed:".
+// The looks that a run with these scripts had before its end, each as testEndsOf gives it.
 func testLastLooks(t *testing.T, world *testNoteWorld, calls []*harnessScriptedCall, runs ...func(script *testNoteScript)) []string {
 	t.Helper()
 	return testLastLooksAt(t, world, "Tidy the shed.", calls, runs...)
@@ -35,23 +27,18 @@ func testLastLooksAt(t *testing.T, world *testNoteWorld, asked string, calls []*
 	harnessPromptIdle(t, world.agent, asked)
 	harnessAwaitIdle(t, world.agent)
 	world.router.leave()
-	made, looks := world.router.made(), []string{}
-	for _, note := range testRunEndNotes(made[len(made)-1]) {
-		if _, facts, ok := strings.Cut(note, "Your person asked: \""+asked+"\""); ok {
-			looks = append(looks, strings.TrimPrefix(strings.NewReplacer(testEndOrder, "", testEndWeighed, "\nweighed:", testEndLeave, "").Replace(facts), "\n"))
-		}
-	}
-	return looks
+	made := world.router.made()
+	return testEndsOf(testRunEndNotes(made[len(made)-1]), asked)
 }
 
 // HSTR-3. What an answer said is wrong with a file that the run wrote is told once more at its end while it is so: a row of
-// names among a table's values. A line of a list that got the words of the one beside it may have been meant, and is told as
-// that. What was so before the run isn't, nor what is right as it is: a table that is to have no header, two lines alike that
+// names among a table's values, and a line of a list that got the words of the one beside it in place of its own. One that was
+// added a second time may have been meant, and is told as that. What was so before the run isn't, nor what is right as it is: a table that is to have no header, two lines alike that
 // are both new, and those of a program. It is the same for a run that read a stranger's words first.
 func TestAFlawThatIsLeftIsToldAtTheEnd(t *testing.T) {
 	const (
 		counted = "- line 1 of /evs/shed/sums.csv is the header of a file that you read, counted as a row, and it has no header of its own"
-		twice   = "weighed:\n- lines 2 and 3 of /evs/shed/list.md are the same now, and weren't before this run"
+		twice   = "- lines 2 and 3 of /evs/shed/list.md are the same now, and weren't before this run"
 	)
 	write := func(world *testNoteWorld, name string, base uint64, text string) func(script *testNoteScript) {
 		return func(script *testNoteScript) {
@@ -73,7 +60,7 @@ func TestAFlawThatIsLeftIsToldAtTheEnd(t *testing.T) {
 		"a line twice":              {file: "list.md", texts: []string{"# Shed\n- rope\n- rope\n- tar\n- tar\n"}, want: []string{twice}},
 		"a line twice before":       {file: "list.md", texts: []string{"# Shed\n- lamp, new\n- rope\n- tar\n- tar\n"}, want: []string{}},
 		"an item twice, both new":   {file: "list.md", texts: []string{"# Shed\n- lamp\n- rope\n- tar\n- tar\n- oars\n- oars\n"}, want: []string{}},
-		"an item once more":         {file: "list.md", texts: []string{"# Shed\n- lamp\n- rope\n- rope\n- tar\n- tar\n"}, want: []string{strings.Replace(twice, "2 and 3", "3 and 4", 1)}},
+		"an item once more":         {file: "list.md", texts: []string{"# Shed\n- lamp\n- rope\n- rope\n- tar\n- tar\n"}, want: []string{"weighed:\n" + strings.Replace(twice, "2 and 3", "3 and 4", 1)}},
 		"a line of a program twice": {file: "list.md", texts: []string{"# Shed\n- lamp\n- rope\n- tar\n- tar\n# Shed\n# Shed\n"}, want: []string{}},
 	} {
 		for _, isTainted := range []bool{false, true} {
@@ -130,21 +117,21 @@ func TestWhatIsWrongComesFirstAtTheEnd(t *testing.T) {
 		}
 	}
 	const (
-		wrong  = `- turn 1: /evs/shed/a.md:2 held "Pier 63", another number than the "Pier 6" that you replaced, and says "Dock 93" now. Your person didn't name that one. To put it back: ur evs undo /evs/shed/a.md --version 4 --line 2`
-		failed = `- turn 1: mv of /evs/shed/c.md failed: there is no repository "attic". The file is where it was`
-		missed = "- turn 1: sed changed nothing in /evs/shed/b.md, and nothing was changed there since"
+		wrong  = `- turn 1: /evs/shed/a.md:2 held "Pier 63", another number than the "Pier 6" that you replaced, and says "Dock 93" now. To put it back: ur evs undo /evs/shed/a.md --version 4 --line 2`
+		absent = "\nweighed:\n" + `- /evs/shed/c.md is where it was: there is no repository "attic"`
+		missed = "- /evs/shed/b.md is as it was: your sed at turn 1 fitted none of its lines"
 	)
 	for name, trial := range map[string]struct {
 		runs func(world *testNoteWorld) []func(script *testNoteScript)
 		want []string
 	}{
-		"its text was in another file": {want: []string{wrong + "\n" + failed}, runs: func(world *testNoteWorld) []func(script *testNoteScript) {
+		"its text was in another file": {want: []string{wrong + absent}, runs: func(world *testNoteWorld) []func(script *testNoteScript) {
 			return []func(script *testNoteScript){replace(world)}
 		}},
-		"something near": {want: []string{wrong + "\n" + failed + "\n- turn 2: sed changed nothing in /evs/shed/b.md, and nothing was changed there since"}, runs: func(world *testNoteWorld) []func(script *testNoteScript) {
+		"something near": {want: []string{wrong + "\n" + strings.Replace(missed, "turn 1", "turn 2", 1) + absent}, runs: func(world *testNoteWorld) []func(script *testNoteScript) {
 			return []func(script *testNoteScript){replace(world), miss("buy new tar")}
 		}},
-		"nothing near": {want: []string{wrong + "\n" + failed}, runs: func(world *testNoteWorld) []func(script *testNoteScript) {
+		"nothing near": {want: []string{wrong + absent}, runs: func(world *testNoteWorld) []func(script *testNoteScript) {
 			return []func(script *testNoteScript){replace(world), miss("ladder")}
 		}},
 		"all in vain": {want: []string{missed}, runs: func(world *testNoteWorld) []func(script *testNoteScript) {
@@ -169,6 +156,7 @@ func TestWhatIsWrongComesFirstAtTheEnd(t *testing.T) {
 // told there, and what was told isn't.
 func TestAnEmptyMessageLeavesTheLookAtTheEnd(t *testing.T) {
 	const empty = "- your last message is empty, and it is all that your person gets"
+	const absent = "\nweighed:\n- /evs/shed/c.md is where it was: there is no repository \"attic\""
 	fail := func(script *testNoteScript) {
 		script.script.Watch.Failed("mv", []string{"/evs/shed/c.md", "/evs/attic"}, `there is no repository "attic"`)
 	}
@@ -176,9 +164,9 @@ func TestAnEmptyMessageLeavesTheLookAtTheEnd(t *testing.T) {
 		isWritten bool
 		want      []string
 	}{
-		"nothing new": {want: []string{empty + "\n- turn 1: mv of /evs/shed/c.md failed: there is no repository \"attic\". The file is where it was"}},
-		"a line twice since": {isWritten: true, want: []string{empty + "\n- turn 1: mv of /evs/shed/c.md failed: there is no repository \"attic\". The file is where it was",
-			"weighed:\n- lines 1 and 2 of /evs/shed/a.md are the same now, and weren't before this run"}},
+		"nothing new": {want: []string{empty + absent}},
+		"a line twice since": {isWritten: true, want: []string{empty + absent,
+			"- lines 1 and 2 of /evs/shed/a.md are the same now, and weren't before this run"}},
 	} {
 		world := newTestNoteWorld(t)
 		for name, text := range map[string]string{"a.md": "- lamp\n- rope\n", "c.md": "oars\n"} {

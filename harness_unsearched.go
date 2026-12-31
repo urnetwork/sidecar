@@ -281,7 +281,7 @@ func (self *harnessRunMemory) searchedInVain(searched []string, places []string)
 		return
 	}
 	turn := self.atTurn()
-	self.stands("vain", false, func(ctx context.Context, look *harnessOpenLook) string {
+	self.stands("vain", func(ctx context.Context, look *harnessOpenLook) *harnessEndFact {
 		left := []string{}
 		isAsked := func(place string) bool {
 			if place == harnessLookedMail {
@@ -301,8 +301,9 @@ func (self *harnessRunMemory) searchedInVain(searched []string, places []string)
 			}
 		}
 		if len(left) == 0 {
-			return ""
+			return nil
 		}
-		return fmt.Sprintf("your search at turn %d found nothing, and this prompt never looked in %s", turn, strings.Join(left[max(0, len(left)-3):], ", "))
+		return &harnessEndFact{isWeighed: true,
+			text: fmt.Sprintf("your search at turn %d found nothing, and this prompt never looked in %s", turn, strings.Join(left[max(0, len(left)-3):], ", "))}
 	})
 }

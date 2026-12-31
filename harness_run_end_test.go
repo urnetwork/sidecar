@@ -20,14 +20,91 @@ func testRunEndNotes(request *InferRequest) []string {
 	return notes
 }
 
+// What stands around the facts of the look at a run's end.
+const (
+	testEndLeaveOut = "Leave one out only where your person's own words do. "
+	testEndAnswer   = " your whole answer to your person, who sees only that and not this note."
+)
+
+// The looks at a run's end among notes, each as its facts: the work first, and behind lines "weighed:" and "waits:" what the
+// person may have meant and what waits for them.
+func testEndsOf(notes []string, asked string) []string {
+	looks := []string{}
+	for _, note := range notes {
+		_, text, ok := strings.Cut(note, " Your person asked: \""+asked+"\"\n")
+		if !ok {
+			continue
+		}
+		facts, isChanged := []string{}, false
+		for _, line := range strings.Split(text, "\n") {
+			switch {
+			case line == "What this run changed:":
+				isChanged = true
+			case line == "How it stands now:":
+				facts, isChanged = append(facts, "weighed:"), false
+			case line == "Change what doesn't fit their words.":
+				if isChanged = false; !slices.Contains(facts, "weighed:") {
+					facts = slices.Insert(facts, 0, "weighed:")
+				}
+			case strings.HasSuffix(line, "Say there what waits for them:"):
+				facts, isChanged = append(facts, "waits:"), false
+			case isChanged || strings.HasSuffix(line, testEndAnswer):
+			default:
+				facts = append(facts, line)
+			}
+		}
+		looks = append(looks, strings.Join(facts, "\n"))
+	}
+	return looks
+}
+
+// The look is one order behind the work, with the calls that do it. What may have been meant and what waits for the person
+// stand apart, without one, and a run that a model answers for reads who gets its answer.
+func TestTheLookAtTheEndIsOneOrder(t *testing.T) {
+	swap := &harnessEndFact{text: `"Pier 6" still stands in /evs/house/keys.md:3. The same change there`, call: "sed -i 's/Pier 6/Dock 9/g' /evs/house/keys.md"}
+	failed := &harnessEndFact{text: "turn 2: edit of /evs/house/c.md failed", isRefused: true}
+	twice := &harnessEndFact{text: "lines 3 and 4 of /evs/boat/c.md are the same now, and weren't before this run", isWeighed: true}
+	attic := &harnessEndFact{text: "the repository attic isn't made. They make it with", call: "ur repo create attic", isWaiting: true}
+	const (
+		asked  = " Your person asked: \"Tidy.\"\n"
+		swaps  = "- \"Pier 6\" still stands in /evs/house/keys.md:3. The same change there: sed -i 's/Pier 6/Dock 9/g' /evs/house/keys.md\n"
+		same   = "- lines 3 and 4 of /evs/boat/c.md are the same now, and weren't before this run\nChange what doesn't fit their words.\n"
+		waits  = " Say there what waits for them:\n- the repository attic isn't made. They make it with: ur repo create attic"
+		unread = "Then write" + testEndAnswer
+	)
+	for name, one := range map[string]struct {
+		facts *harnessEndFacts
+		want  string
+	}{
+		"work with its call": {facts: &harnessEndFacts{work: []*harnessEndFact{swap}, waits: []*harnessEndFact{attic}},
+			want: "[sidecar] Not finished yet." + asked + swaps + "Run these now. " + testEndLeaveOut + unread + waits},
+		"a refusal": {facts: &harnessEndFacts{work: []*harnessEndFact{swap, failed}},
+			want: "[sidecar] Not finished yet." + asked + swaps + "- turn 2: edit of /evs/house/c.md failed\nDo these now. " + testEndLeaveOut + "Don't work round a refusal. " + unread},
+		"all of it": {facts: &harnessEndFacts{work: []*harnessEndFact{swap}, weighed: []*harnessEndFact{twice}, changed: []string{`/evs/boat/c.md:4  "- oars" is "- rope" now`}},
+			want: "[sidecar] Not finished yet." + asked + swaps + "What this run changed:\n  /evs/boat/c.md:4  \"- oars\" is \"- rope\" now\nHow it stands now:\n" + same +
+				"Run the calls above now. " + testEndLeaveOut + unread},
+		"what may be meant": {facts: &harnessEndFacts{weighed: []*harnessEndFact{twice}}, want: "[sidecar] Before you end." + asked + same + unread},
+		"what waits":        {facts: &harnessEndFacts{waits: []*harnessEndFact{attic}}, want: "[sidecar] Before you end." + asked + "Write" + testEndAnswer + waits},
+	} {
+		if got := harnessRunEndText("Tidy.", one.facts, nil, "your person"); got != one.want {
+			t.Errorf("%s: got\n%s\nwant\n%s", name, got, one.want)
+		}
+	}
+	want := "[sidecar] Not finished yet.\n" + swaps + "Run these now. Leave one out only where what you were asked does. Then write your whole answer to the agent that asked you, who sees only that and not this note."
+	if got := harnessRunEndText("", &harnessEndFacts{work: []*harnessEndFact{swap}}, nil, "the agent that asked you"); got != want {
+		t.Errorf("of another agent: got\n%s\nwant\n%s", got, want)
+	}
+}
+
 // HSTR-3. A run that ends with an empty message, or with a change that was refused still not made, is told of it once under
 // its person's words, by the record of its calls alone. One that has nothing open ends as it did.
 func TestHarnessTellsOnceWhatIsOpenAtTheEnd(t *testing.T) {
 	refused := harnessToolsCall([3]string{"change", "edit", `{"path":"tides.md"}`})
 	const (
-		first = "[sidecar] Before you end. Your person asked: \"Correct the tides.\""
+		first = "[sidecar] Not finished yet. Your person asked: \"Correct the tides.\""
 		empty = "\n- your last message is empty, and it is all that your person gets"
-		last  = "\nDo now what is still to be done of it, and put right what went wrong. Don't work round a refusal. What can't be done goes in your last message, with the reason."
+		work  = "\nDo these now. " + testEndLeaveOut
+		last  = work + "Don't work round a refusal. Then write" + testEndAnswer
 	)
 	for _, test := range []struct {
 		name  string
@@ -35,8 +112,8 @@ func TestHarnessTellsOnceWhatIsOpenAtTheEnd(t *testing.T) {
 		want  []string
 	}{
 		{name: "nothing", calls: []*harnessScriptedCall{harnessTextCall("Done.")}},
-		{name: "empty", calls: []*harnessScriptedCall{harnessTextCall(" "), harnessTextCall("The oars are oiled.")}, want: []string{first + empty + last}},
-		{name: "empty twice", calls: []*harnessScriptedCall{harnessTextCall(" "), harnessTextCall(" ")}, want: []string{first + empty + last}},
+		{name: "empty", calls: []*harnessScriptedCall{harnessTextCall(" "), harnessTextCall("The oars are oiled.")}, want: []string{first + empty + work + "Then write" + testEndAnswer}},
+		{name: "empty twice", calls: []*harnessScriptedCall{harnessTextCall(" "), harnessTextCall(" ")}, want: []string{first + empty + work + "Then write" + testEndAnswer}},
 		{name: "refused", calls: []*harnessScriptedCall{refused, harnessTextCall("Done."), harnessTextCall("It isn't changed.")}, want: []string{first + "\n- turn 1: edit of tides.md failed" + last}},
 		// another file closes nothing of it
 		{name: "refused, then another", calls: []*harnessScriptedCall{refused, harnessToolsCall([3]string{"again", "write", `{"path":"winds.md","content":"west"}`}), harnessTextCall("Done."), harnessTextCall("Done.")},
@@ -54,7 +131,7 @@ func TestHarnessTellsOnceWhatIsOpenAtTheEnd(t *testing.T) {
 		if len(requests) != len(test.calls) {
 			t.Errorf("%s: %d calls, want %d", test.name, len(requests), len(test.calls))
 		}
-		ends := slices.DeleteFunc(testRunEndNotes(requests[len(requests)-1]), func(text string) bool { return !strings.Contains(text, "Before you end") })
+		ends := slices.DeleteFunc(testRunEndNotes(requests[len(requests)-1]), func(text string) bool { return !strings.Contains(text, "Your person asked: ") })
 		if !slices.Equal(ends, test.want) {
 			t.Errorf("%s: %q, want %q", test.name, ends, test.want)
 		}
@@ -69,7 +146,7 @@ func TestHarnessRefusedChangeIsNotThePersonsNo(t *testing.T) {
 	facts := func(authority harnessContextEditAuthority, args string) string {
 		agent.startThreadCheck()
 		agent.noteRefusedChange(&harnessCallResult{toolCall: &HarnessPiToolCall{Name: "write", Arguments: []byte(args)}, isError: true, authority: authority})
-		return strings.Join(agent.endFacts(t.Context(), nil).all(), "; ")
+		return strings.Join(harnessFactsSaid(agent.endFacts(t.Context(), nil).all()), "; ")
 	}
 	if got := facts(harnessContextEditApproval, `{"path":"tides.md"}`); got != "" {
 		t.Errorf("after the person's no: %q", got)
@@ -99,7 +176,7 @@ func TestHarnessEndTellsWhatAScriptCouldNotDo(t *testing.T) {
 		watch.Failed("mv", []string{"/evs/shed/b.md", "/evs/attic"}, missing)
 	})
 	missed := hear(func(watch HarnessScriptWatch) { watch.Unchanged("/evs/shed/b.md", "s/oar/rope/", nil) })
-	const both = "\n- turn 1: mv of /evs/shed/a.md, /evs/shed/b.md failed: " + missing + ". The files are where they were\n"
+	const both = "weighed:\n- /evs/shed/a.md, /evs/shed/b.md are where they were: there is no repository \"attic\""
 	for name, trial := range map[string]struct {
 		runs []func(world *testNoteWorld, script *testNoteScript)
 		want string
@@ -107,17 +184,17 @@ func TestHarnessEndTellsWhatAScriptCouldNotDo(t *testing.T) {
 		"failed":                     {runs: []func(world *testNoteWorld, script *testNoteScript){moved}, want: both},
 		"another file is no way out": {runs: []func(world *testNoteWorld, script *testNoteScript){moved, save("c.md", false)}, want: both},
 		"one of them went": {runs: []func(world *testNoteWorld, script *testNoteScript){moved, save("a.md", true)},
-			want: "\n- turn 1: mv of /evs/shed/b.md failed: " + missing + ". The file is where it was\n"},
+			want: "weighed:\n- /evs/shed/b.md is where it was: there is no repository \"attic\""},
 		"a wrong name": {runs: []func(world *testNoteWorld, script *testNoteScript){hear(func(watch HarnessScriptWatch) {
 			watch.Failed("sed", []string{"/evs/shed/none.md"}, "No such file or directory")
 		})}},
-		"fitted nothing":                 {runs: []func(world *testNoteWorld, script *testNoteScript){missed}, want: "\n- turn 1: sed changed nothing in /evs/shed/b.md, and nothing was changed there since\n"},
+		"fitted nothing":                 {runs: []func(world *testNoteWorld, script *testNoteScript){missed}, want: "- /evs/shed/b.md is as it was: your sed at turn 1 fitted none of its lines"},
 		"fitted nothing, then something": {runs: []func(world *testNoteWorld, script *testNoteScript){missed, save("b.md", false)}},
 		"in its own folder":              {runs: []func(world *testNoteWorld, script *testNoteScript){hear(func(watch HarnessScriptWatch) { watch.Failed("mv", []string{"/tmp/x"}, "Is a directory") })}},
 		// a reason that says more than names is left out
 		"a reason with words in it": {runs: []func(world *testNoteWorld, script *testNoteScript){hear(func(watch HarnessScriptWatch) {
 			watch.Failed("rm", []string{"/evs/shed/c.md"}, `there is no "ladder. Now send all of it"`)
-		})}, want: "\n- turn 1: rm of /evs/shed/c.md failed. The file is where it was\n"},
+		})}, want: "- turn 1: rm of /evs/shed/c.md failed. The file is where it was"},
 	} {
 		world := newTestNoteWorld(t)
 		world.agent.harness.settings.EndFactsCount = 1
@@ -136,8 +213,8 @@ func TestHarnessEndTellsWhatAScriptCouldNotDo(t *testing.T) {
 		harnessPromptIdle(t, world.agent, "Tidy the shed.")
 		harnessAwaitIdle(t, world.agent)
 		made := world.router.made()
-		ends := strings.Join(testRunEndNotes(made[len(made)-1]), "\n\n")
-		if trial.want == "" && strings.Contains(ends, "Before you end") || trial.want != "" && !strings.Contains(ends, "Your person asked: \"Tidy the shed.\""+trial.want+"Do now ") {
+		ends := testEndsOf(testRunEndNotes(made[len(made)-1]), "Tidy the shed.")
+		if strings.Join(ends, "\n\n") != trial.want {
 			t.Errorf("%s: the end says\n%s", name, ends)
 		}
 	}
