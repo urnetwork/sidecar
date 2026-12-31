@@ -163,6 +163,8 @@ type testEnclave struct {
 	bootstrap atomic.Pointer[func(w http.ResponseWriter, r *http.Request) bool]
 	// served at the evidence path in place of the fake evidence while set: an attestation document
 	document atomic.Pointer[[]byte]
+	// answers each MCP request in the server's place where set, before the bridge starts
+	held http.HandlerFunc
 
 	mcpRequests   atomic.Int64
 	authorization atomic.Value
@@ -231,6 +233,10 @@ func newTestEnclave(t *testing.T, withEch bool) *testEnclave {
 	mux.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
 		enclave.mcpRequests.Add(1)
 		enclave.authorization.Store(r.Header.Get("Authorization"))
+		if enclave.held != nil {
+			enclave.held(w, r)
+			return
+		}
 		mcpHandler.ServeHTTP(w, r)
 	})
 	enclave.server = httptest.NewUnstartedServer(mux)
@@ -324,6 +330,40 @@ func TestBridgeChecksThenCarries(t *testing.T) {
 			t.Error("a ClientHello shows the network's name, or not the public name")
 		}
 	}
+}
+
+// A harness that leaves while a request of its is open, as a subscription stays open, leaves no bridge behind: the bridge
+// ends EndTimeout later, and the request with it.
+func TestBridgeEndsWithItsHarness(t *testing.T) {
+	enclave := newTestEnclave(t, true)
+	opened, ended := make(chan struct{}), make(chan struct{})
+	enclave.held = func(w http.ResponseWriter, r *http.Request) {
+		// read whole, so that the server sees the connection end
+		io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.(http.Flusher).Flush()
+		close(opened)
+		<-r.Context().Done()
+		close(ended)
+	}
+	bridge := enclave.bridge(false)
+	bridge.Settings = DefaultBridgeSettings()
+	bridge.Settings.EndTimeout = 50 * time.Millisecond
+	stdin, harness := io.Pipe()
+	finished := make(chan error, 1)
+	go func() { finished <- bridge.Run(context.Background(), stdin, io.Discard, io.Discard) }()
+	io.WriteString(harness, `{"jsonrpc":"2.0","id":1,"method":"subscriptions/listen","params":{}}`+"\n")
+	<-opened
+	harness.Close()
+	select {
+	case err := <-finished:
+		if err != nil {
+			t.Errorf("the bridge ended with %v", err)
+		}
+	case <-time.After(bridge.RequestTimeout / 2):
+		t.Fatal("the bridge still runs after its harness left")
+	}
+	<-ended
 }
 
 // Each bad enclave ends the bridge with its reason, and no MCP request reaches it.
