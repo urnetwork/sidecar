@@ -16,6 +16,7 @@ import (
 
 // A run whose network has the repository notes, one file in it, and the commands that a test gives.
 type testRun struct {
+	web      func(ctx context.Context, request *sidecar.WebRequest) (*sidecar.WebAnswer, error)
 	t        *testing.T
 	notesId  sidecar.Id
 	saved    []string
@@ -84,7 +85,7 @@ func (self *testRun) files(_ context.Context, method string, params any, result 
 func (self *testRun) run(text string) (*sidecar.HarnessScriptEnd, error) {
 	self.t.Helper()
 	script := &sidecar.HarnessScript{
-		Text: text, Files: self.files, CommandNames: []string{"mail", "find", "git", "rg", "skillhub"}, Temporary: self.last, Folders: self.made, Workspace: self.workspace,
+		Text: text, Files: self.files, CommandNames: []string{"mail", "find", "git", "rg", "skillhub", "fetch"}, Temporary: self.last, Folders: self.made, Workspace: self.workspace,
 		Now: func() time.Time { return time.UnixMilli(1800000000000) }, Timeout: 10 * time.Second, OutputByteCount: 2000,
 		Say: func(text string) { self.said = append(self.said, text) },
 		Command: func(ctx context.Context, words []string, stdin *string) (*sidecar.HarnessScriptAnswer, error) {
@@ -97,6 +98,9 @@ func (self *testRun) run(text string) (*sidecar.HarnessScriptEnd, error) {
 	}
 	if self.watch != nil {
 		script.Watch = self.watch
+	}
+	if self.web != nil {
+		script.Web, script.WebAgent, script.WebRedirectCount, script.WebSendByteCount = self.web, "curl/8.14.1 test", 2, 1024*1024
 	}
 	end, err := shell{}.RunScript(self.t.Context(), script)
 	if end != nil {

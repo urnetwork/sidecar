@@ -83,6 +83,7 @@ func (shell) RunScript(ctx context.Context, script *sidecar.HarnessScript) (*sid
 			}
 		}
 	}
+	commands["curl"] = scriptCurl(script, cancel)
 	var watch bash.Watch
 	if script.Watch != nil {
 		watch = scriptWatch{watch: script.Watch, say: script.Say}
