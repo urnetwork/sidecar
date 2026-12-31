@@ -706,6 +706,9 @@ func testPrefixes(texts ...string) []netip.Prefix {
 }
 
 func TestAnotherAccountIsNotHeard(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root is heard whoever the tunnel is for")
+	}
 	helper, kernel := newTestHelper(t, false)
 	helper.uid += 1
 	caller := callTestHelper(t, helper)

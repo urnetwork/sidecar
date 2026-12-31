@@ -349,6 +349,15 @@ func TestRealKernelTakesNoSettingsFromPackets(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// and a new interface hears of routes in an advertisement, which Linux leaves off and some networks' settings turn on
+	wants := []string{"2001:db8:77::/64", "198.51.100.7 by 192.0.2.66"}
+	err := os.WriteFile("/proc/sys/net/ipv6/conf/default/accept_ra_rt_info_max_plen", []byte("64"), 0o644)
+	switch {
+	case err == nil:
+		wants = append(wants, "2001:db8:88::/64")
+	case !errors.Is(err, os.ErrNotExist): // a kernel without CONFIG_IPV6_ROUTE_INFO hears of none
+		t.Fatal(err)
+	}
 	kernel := &linuxKernel{busPath: "/nonexistent", ipv6ConfPath: "/proc/sys/net/ipv6/conf"}
 	network := testNetwork(t, kernel)
 	state := func() string {
@@ -388,7 +397,7 @@ func TestRealKernelTakesNoSettingsFromPackets(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, after := hear(plain)
-	for _, want := range []string{"2001:db8:77::/64", "2001:db8:88::/64", "198.51.100.7 by 192.0.2.66"} {
+	for _, want := range wants {
 		if !strings.Contains(after, want) {
 			t.Fatalf("an interface with the kernel's own settings doesn't take %s: %s", want, after)
 		}
