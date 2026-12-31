@@ -91,7 +91,7 @@ func (self *urScript) copyOf(ctx context.Context, repoId sidecar.Id, isGit bool)
 		return "", scriptevs.ErrorOf(reply.Refusal)
 	}
 	if reply.Kept != "" {
-		self.evs.Say("git writes this repository now. What was kept of it here before is in " + reply.Kept)
+		self.evs.Say("git writes this repository now. What was kept of it here before is in " + bash.ShownName(reply.Kept))
 	}
 	var args []string
 	directory := reply.Directory

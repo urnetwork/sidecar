@@ -4610,6 +4610,27 @@
   }
  },
  {
+  "script": "rg -ob 'a?' utf8.txt; rg --count-matches '' utf8.txt; rg -r . 'x*' utf8.txt | od -c; rg -ob '\\B' utf8.txt; rg -obw '' utf8.txt",
+  "real": {
+   "stdout": "0:\n1:a\n3:\n4:\n5:\n6:\n7:a\n9:\n10:\n11:\n12:\n13:\n14:\n15:\n16:\n17\n0000000   .   c   .   a   .   f   . 303   . 251   .       .   n   .   a\n0000020   . 303   . 257   .   v   .   e   .       . 342   . 202   . 254\n0000040   .  \\n\n0000042\n1:\n2:\n3:\n7:\n8:\n10:\n11:\n13:\n16:\n13:\n16:\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "rg -ob '(?-u)\\b' utf8.txt; rg -ob '(?-u:\\B)' utf8.txt; rg -o '(?-u)\\b\\w+' utf8.txt; rg -ob '(?-u)\\<' utf8.txt; rg -ob '(?-u)\\b{end-half}ï' utf8.txt; rg -owb 'na' utf8.txt; echo $?; rg -c '(?-u)\\bve\\b' utf8.txt",
+  "real": {
+   "stdout": "0:\n3:\n6:\n8:\n10:\n12:\n1:\n2:\n4:\n5:\n7:\n9:\n11:\n13:\n14:\n15:\n16:\ncaf\nna\nve\n0:\n6:\n10:\n8:ï\n1\n1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "rg -onbwU '\\W' blank.txt; echo $?; rg -nwU '\\W' blank.txt; rg -onU '\\s+' blank.txt; echo $?; rg -nU '\\W1|' blank.txt; rg -onU '\\W1|' blank.txt; echo $?; rg -onwU '\\W+' docs/readme.md",
+  "real": {
+   "stdout": "0\n2:\n3:\n0\n1:x\n2:\n3:\n4:\n5:y\n6:\n7:z\n0\n1:#\n3:/\n3:.\n",
+   "status": 0
+  }
+ },
+ {
   "script": "rg -g '!!b.txt' one -l | sort",
   "real": {
    "stdout": "b.txt\ndocs/readme.md\n",

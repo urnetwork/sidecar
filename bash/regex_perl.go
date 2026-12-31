@@ -805,9 +805,9 @@ func (self *perlParser) escape() (*regexNode, error) {
 			case self.takes("{end}"):
 				edge = regexOpWordEnd
 			case self.takes("{start-half}"):
-				return &regexNode{operation: regexOpLook, negative: true, behind: true, least: 1, most: 1, nodes: []*regexNode{regexSetNode(self.letterSet('w'))}}, nil
+				edge = regexOpWordStartHalf
 			case self.takes("{end-half}"):
-				return &regexNode{operation: regexOpLook, negative: true, nodes: []*regexNode{regexSetNode(self.letterSet('w'))}}, nil
+				edge = regexOpWordEndHalf
 			case strings.HasPrefix(self.text[self.at:], "{"):
 				inner, _, closed := strings.Cut(self.text[self.at+1:], "}")
 				if closed && inner != "" && strings.IndexFunc(inner, func(c rune) bool { return c != '-' && !unicode.IsLetter(c) }) < 0 {
@@ -815,7 +815,7 @@ func (self *perlParser) escape() (*regexNode, error) {
 				}
 			}
 		}
-		return &regexNode{operation: edge}, nil
+		return &regexNode{operation: edge, bytes: self.rust && !self.inUnicode()}, nil
 	}
 	if set := self.letterSet(letter); set != nil && !(self.rust && strings.IndexByte("hHvV", letter) >= 0) {
 		self.at += 1

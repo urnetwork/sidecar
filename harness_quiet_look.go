@@ -241,7 +241,9 @@ func harnessEvsChangedText(ctx context.Context, look *harnessQuietLook, plan *ha
 	}
 	shown.sources = memory.tablesRead()
 	memory.changed([]*harnessChange{change})
-	text := harnessChangedText([]*harnessChange{&shown}, 0, settings.HarnessNoteSettings, look.guard.call.run.checkedText)
+	check := look.guard.call.run.checkedText
+	left := harnessLeftNumbersOf(look.guard.call.leftNumbers, check, settings.HarnessNoteSettings)
+	text := harnessChangedTextWith(left, []*harnessChange{&shown}, 0, settings.HarnessNoteSettings, check)
 	if stands := look.stillStands(ctx, change, memory, settings); stands != "" {
 		text += "\n" + stands
 	}
@@ -249,7 +251,7 @@ func harnessEvsChangedText(ctx context.Context, look *harnessQuietLook, plan *ha
 		back := &harnessHalfBack{look: look, place: place, name: change.path, base: plan.base, agentId: look.guard.call.AgentId(), memory: memory, settings: settings}
 		text = strings.Join(append([]string{text}, back.said(ctx, change.before, change.after)...), "\n")
 	}
-	text = edited.after(text, look.guard.call.run.checkedText)
+	text = edited.after(text, check)
 	if matcher, err := look.network.ResultMatcher(); err != nil || matcher([]byte(text)) {
 		// the file is written, whatever this would have said
 		return ""
