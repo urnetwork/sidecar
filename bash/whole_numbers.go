@@ -11,7 +11,7 @@ import (
 // a number at an end of its pattern for a whole one, wherever it reads a file and not a pipe: a place with one more digit beside it,
 // or with a point and a digit, stays as it is, and Left hears of it. A pattern that says itself what may stand there is taken
 // as it is written: one that ends in \b, [0-9], a group, a dot or a repeat, or that has a choice in it. So is every pattern in
-// a script file, a sed file, and what a script reads from its input, since those were written for the real sed.
+// a script file and a sed file, and what a script has bash read from its input, since those were written for the real sed.
 //
 // grep and rg show every line that fits, and InNumbers hears how many have the number only as part of a longer one.
 

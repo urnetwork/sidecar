@@ -68,6 +68,32 @@ func TestWholeNumbersInAnAgentsReplacements(t *testing.T) {
 	}
 }
 
+// SHL-23. What an agent types, or gives as an input's text, are its own words too.
+func TestWholeNumbersInWhatIsTyped(t *testing.T) {
+	leftCount, stdout := 0, &bytes.Buffer{}
+	args := &Args{Files: NewMemoryFiles(DefaultSettings(), time.Now), Dir: "/", Stdout: stdout, Stderr: stdout, IsFile: true, Left: func(*LeftNumber) { leftCount += 1 }}
+	const script = "mkdir -p /tmp; cd /tmp; printf 'oar 4\\noar 41\\n' > a; sed -i 's/oar 4/net 9/' a; cat a\n"
+	if _, err := Run(t.Context(), args, script); err != nil || stdout.String() != "net 9\noar 41\n" || leftCount != 1 {
+		t.Errorf("an input's text: %q, %v, left %d", stdout, err, leftCount)
+	}
+	session, err := NewSession(t.Context(), args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	for _, text := range []string{script, `echo "sed -i 's/oar 4/net 9/' a" > p` + "\n", "bash p; sed -n 2p a\n", "printf 'oar 41\\n' > a; . ./p; cat a\n"} {
+		if _, _, err := session.Run(t.Context(), text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if stdout.String() != "net 9\noar 41\nnet 91\nnet 91\n" || leftCount != 2 {
+		t.Errorf("typed: %q, left %d", stdout, leftCount)
+	}
+	if _, err := session.Close(t.Context()); err != nil {
+		t.Error(err)
+	}
+}
+
 // SHL-23. A search of an agent's shows every line that fits, and tells how many have its number only inside a longer one, with
 // the call that leaves those out.
 func TestSearchTellsOfNumbersInLongerOnes(t *testing.T) {

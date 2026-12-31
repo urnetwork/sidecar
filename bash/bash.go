@@ -70,8 +70,9 @@ type Args struct {
 	// Set for an agent's session alone: a command reads a file before it writes it, as in awk … f > f, and this hears what
 	// there is to say of that, a line at a time (read_first.go). Nil has bash's way, which empties the file first.
 	ReadsFirst func(text string)
-	// Set for an agent's session alone: its own commands replace whole numbers, and this hears each place that they left as
-	// it was (whole_numbers.go), valid until the call returns. Nil has the real commands. Safe for concurrent use.
+	// Set for an agent's own words alone, which a script file isn't: its commands replace whole numbers, and this hears each
+	// place that they left as it was (whole_numbers.go), valid until the call returns. Nil has the real commands. Safe for
+	// concurrent use.
 	Left func(left *LeftNumber)
 	// Hears of a search of such a session that found a number also inside longer ones, nil for nobody. Safe for concurrent use.
 	InNumbers func(lines *NumberLines)
@@ -118,7 +119,6 @@ func Run(ctx context.Context, args *Args, text string) (int, error) {
 	budget := newOutputBudget(settings.OutputByteCount, func() { stop(ErrOutputLimit) })
 	defer budget.end()
 	script, crash, status := newScript(shell, name, 0, !args.IsFile), &runCrash{stop: stop}, 0
-	script.fromCaller = !args.IsFile
 	crashCtx := context.WithValue(stopCtx, runCrashKey{}, crash)
 	err := Guard(crashCtx, func() (err error) {
 		status, err = script.run(yielding(crashCtx), &scriptArgs{

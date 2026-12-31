@@ -104,6 +104,47 @@ func TestUrShellKeepsWhatALineDoes(t *testing.T) {
 	}
 }
 
+// SHL-23, SHL-24. What is typed in a shell that an agent started has the rules for its commands, each told once and behind the
+// command that it is of. A script file that one runs has the real sed, and so has a person's shell.
+func TestUrShellHoldsAnAgentsCommands(t *testing.T) {
+	const made, plan = `printf 'oar 4\noar 41\n' > a`, "# Boat\n\n- Tar the hull\n- Mend the net\n"
+	const since = " here, since CODEX_THREAD_ID is set, so an agent started what this command runs in; if you typed it yourself, run it in a terminal you opened yourself\n/tmp $"
+	start := func(mark string) *testShell {
+		return startTestShell(t, 400, func(shell *testShell) {
+			shell.daemon.files["plan.md"] = plan
+			shell.cli.getenv = func(name string) string {
+				if name == mark {
+					return "1"
+				}
+				return ""
+			}
+		})
+	}
+	shell := start("CODEX_THREAD_ID")
+	for _, one := range [][2]string{
+		{made, "/tmp $"},
+		{"sed -i 's/oar 4/net 9/' a", "bash: 1 place was left as it was, since the number in \"oar 4\" is part of a longer one there:\n  /tmp/a:2  \"oar 41\"\n" +
+			"  if it was meant too, this makes \"net 91\" of it: sed -i 's/oar [4]/net 9/' /tmp/a\nbash: a number is replaced whole" + since},
+		{"cat a", "net 9\noar 41\n/tmp $"},
+		{"sort a > a", "bash: read /tmp/a before writing it\nbash: a command reads the file that it writes" + since},
+		{"cat a", "net 9\noar 41\n/tmp $"},
+		{made + `; echo "sed -i 's/oar 4/net 9/' a" > mend.sh; bash mend.sh; cat a`, "net 9\nnet 91\n/tmp $"},
+		{"sed -i 's/- Tar.*/- Mend the net/' /evs/notes/plan.md", `bash: /evs/notes/plan.md wasn't changed: line 3, "- Tar the hull", would say the same as line 4, "- Mend the net", which then stands there twice` +
+			"\nTo take line 3 out: sed -i '3d' /evs/notes/plan.md\nTo have the other one twice all the same: " + `sed -i '3c\- Mend the net' /evs/notes/plan.md` +
+			"\nsed: /evs/notes/plan.md: it wasn't changed\nbash: a change is looked at first" + since},
+		{"cat /evs/notes/plan.md", plan + "/tmp $"},
+		{"sed -i '3d' /evs/notes/plan.md; cat /evs/notes/plan.md", "# Boat\n\n- Mend the net\n/tmp $"},
+	} {
+		shell.runs(t, one[0], one[1])
+	}
+	shell.types("exit\r")
+	shell.leaves(t, 0)
+	shell = start("")
+	shell.runs(t, made+"; sed -i 's/oar 4/net 9/' a; cat a", "net 9\nnet 91\n/tmp $")
+	shell.types("exit\r")
+	shell.leaves(t, 0)
+}
+
 // A command that isn't whole goes on after another prompt, and comes back whole.
 func TestUrShellCommandGoesOn(t *testing.T) {
 	shell := startTestShell(t, 80, nil)

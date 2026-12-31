@@ -165,9 +165,9 @@ func InNumbers(say func(text string)) func(lines *bash.NumberLines) {
 	}
 }
 
-// Has the changes of a script that an agent wrote looked at before they are saved, and say told what is odd in them
-// (harness_odd_change.go).
-func (self *Evs) LookForOdd(script string, say func(text string)) {
+// Has the changes of what an agent wrote looked at before they are saved, and say told what is odd in them
+// (harness_odd_change.go). script answers the text that runs.
+func (self *Evs) LookForOdd(script func() string, say func(text string)) {
 	repoOf := func(ctx context.Context, repoId sidecar.Id) *urbash.Repo {
 		repos, _ := self.Repos(ctx)
 		for _, repo := range repos {
@@ -177,8 +177,7 @@ func (self *Evs) LookForOdd(script string, say func(text string)) {
 		}
 		return &urbash.Repo{Id: repoId.String()}
 	}
-	odd := &sidecar.ScriptOddLook{
-		Script: script,
+	odd := sidecar.ScriptOddLook{
 		Name: func(ctx context.Context, repoId sidecar.Id, change *sidecar.ScriptChange) string {
 			return path.Join("/evs", cmp.Or(strings.ReplaceAll(repoOf(ctx, repoId).Name, "/", "-"), repoId.String()), change.Path)
 		},
@@ -189,7 +188,9 @@ func (self *Evs) LookForOdd(script string, say func(text string)) {
 		},
 	}
 	self.Look = func(ctx context.Context, params *sidecar.ScriptSaveParams) *sidecar.ScriptRefusal {
-		refusal, text := odd.Of(ctx, params)
+		look := odd
+		look.Script = script()
+		refusal, text := look.Of(ctx, params)
 		if text != "" {
 			say(text)
 		}
