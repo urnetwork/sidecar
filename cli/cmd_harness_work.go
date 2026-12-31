@@ -26,6 +26,11 @@ type urHarnessWorkView struct {
 	activity                 *sidecar.AgentWorkActivity
 	retainedTerminalActivity bool
 	lastStatus               string
+	// What the run did so far, nil from an older daemon, and the counts as they were last printed.
+	counts     *sidecar.AgentWorkCounts
+	lastCounts string
+	// The console shows the counts at its foot all the time.
+	isFooted bool
 }
 
 // Opens a view over the agent and run selected by the authorized connection.
@@ -158,11 +163,74 @@ func (self *urHarnessWorkView) showStatus(notice func(string)) {
 			progress = &fallback.Progress
 		}
 	}
-	line := urHarnessWorkStatus(self.activity, progress)
-	if self.lastStatus != line {
-		notice(line)
-		self.lastStatus = line
+	line := urHarnessWorkStatus(self.activity, progress, self.latest != nil && progress == nil)
+	if self.lastStatus == line {
+		return
 	}
+	self.lastStatus = line
+	if progress == nil && !self.isFooted {
+		// a count alone prints no line: it changes with every call
+		if words := urHarnessCountsText(self.counts, false); words != "" {
+			line, self.lastCounts = line+" · "+words, words
+		}
+	}
+	notice(line)
+}
+
+// Takes what the run did so far, for the line of a run without a plan.
+func (self *urHarnessWorkView) setCounts(activity *sidecar.HarnessRunActivity) {
+	if activity != nil && activity.Activity != nil {
+		self.counts = activity.Activity.Counts
+	}
+}
+
+// Prints what the run did so far once its prompt has settled, where it has no plan to print and did more since the last line.
+func (self *urHarnessWorkView) showCounts(notice func(string)) {
+	if self.isFooted || self.latest != nil && self.latest.Work != nil {
+		return
+	}
+	if words := urHarnessCountsText(self.counts, false); words != "" && words != self.lastCounts {
+		notice("Work · " + words)
+		self.lastCounts = words
+	}
+}
+
+// What a run did so far in one line, "" for nothing yet: a count of nothing is left out. isPage adds how many approvals the
+// person gave and refused, which only the run's own page shows.
+func urHarnessCountsText(counts *sidecar.AgentWorkCounts, isPage bool) string {
+	if counts == nil || counts.V != sidecar.AgentWorkCountsVersion {
+		return ""
+	}
+	parts := []string{}
+	add := func(count int64, one, many string) {
+		switch {
+		case count == 1:
+			parts = append(parts, "1 "+one)
+		case 1 < count:
+			parts = append(parts, fmt.Sprintf("%d %s", count, many))
+		}
+	}
+	if files := counts.Files; files != nil {
+		add(files.Read, "file read", "files read")
+		// the first of them says that it counts files
+		if len(parts) == 0 {
+			add(files.Written, "file written", "files written")
+		} else {
+			add(files.Written, "written", "written")
+		}
+		if len(parts) == 0 {
+			add(files.Open, "file open now", "files open now")
+		} else {
+			add(files.Open, "open now", "open now")
+		}
+	}
+	add(counts.ToolCalls, "tool call", "tool calls")
+	add(counts.ApprovalsWaiting, "approval waiting", "approvals waiting")
+	if isPage {
+		add(counts.ApprovalsGiven, "approval given", "approvals given")
+		add(counts.ApprovalsRefused, "approval refused", "approvals refused")
+	}
+	return strings.Join(parts, " · ")
 }
 
 // The display words for the reported states, independent of color.
@@ -292,8 +360,8 @@ func urHarnessChecklist(previous, plan *sidecar.AgentWorkSnapshot) string {
 }
 
 // Renders the shared projection without deriving activity or an estimate from
-// the plan or from the progress bar.
-func urHarnessWorkStatus(activity *sidecar.AgentWorkActivity, progress *sidecar.AgentWorkProgress) string {
+// the plan or from the progress bar. isCleared is a run whose agent took its goal back.
+func urHarnessWorkStatus(activity *sidecar.AgentWorkActivity, progress *sidecar.AgentWorkProgress, isCleared bool) string {
 	parts := []string{"Work"}
 	if activity != nil {
 		word := ""
@@ -319,7 +387,10 @@ func urHarnessWorkStatus(activity *sidecar.AgentWorkActivity, progress *sidecar.
 		}
 	}
 	if progress == nil {
-		return strings.Join(append(parts, "No goal"), " · ")
+		if isCleared {
+			parts = append(parts, "Goal cleared")
+		}
+		return strings.Join(parts, " · ")
 	}
 	parts = append(parts, urHarnessWorkBar(progress))
 	if progress.Failed > 0 {

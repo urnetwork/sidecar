@@ -50,6 +50,8 @@ type evsState struct {
 	taken string
 	// Ends the script, once the person has to be asked or said no. ctx is that of the command that stops it.
 	stop func(ctx context.Context, err error)
+	// Hears that a file is open, and that it is closed again, nil for nobody.
+	heard func(place *Place, isOpen bool)
 
 	stateLock sync.Mutex
 	repos     []*Repo
@@ -714,7 +716,12 @@ func (self *EvsFiles) Open(ctx context.Context, name string, flag int) (bash.Fil
 	case !writes && kind == kindFolder:
 		return &readFile{err: pathError("read", name, bash.ErrIsDirectory)}, nil
 	case !writes:
-		return self.read(ctx, place, name)
+		file, err := self.read(ctx, place, name)
+		if err != nil {
+			return nil, err
+		}
+		file.closed = self.hold(place)
+		return file, nil
 	case kind == kindFolder && place.Path == "":
 		if place.Repo != nil && place.Repo.Locked {
 			return nil, pathError("open", name, fs.ErrPermission)
@@ -739,6 +746,7 @@ func (self *EvsFiles) Open(ctx context.Context, name string, flag int) (bash.Fil
 	}
 	file := &writtenFile{ctx: ctx, files: self, name: name, appends: flag&os.O_APPEND != 0, reads: flag&os.O_RDWR != 0}
 	if file.opened = self.joinOpened(place, flag); file.opened != nil {
+		file.left = self.hold(place)
 		return file, nil
 	}
 	changeCount := self.changeCountOf(place)
@@ -755,7 +763,7 @@ func (self *EvsFiles) Open(ctx context.Context, name string, flag int) (bash.Fil
 		// another command of the script opened or changed it meanwhile
 		return self.Open(ctx, name, flag)
 	}
-	file.opened = opened
+	file.opened, file.left = opened, self.hold(place)
 	return file, nil
 }
 
@@ -858,6 +866,8 @@ type readFile struct {
 	io.Reader
 	err  error
 	stop func()
+	// Says that it is closed, nil where nobody hears that.
+	closed func()
 
 	// Nil for a file that no script writes.
 	ctx    context.Context
@@ -918,11 +928,23 @@ func (self *readFile) Close() error {
 	if self.stop != nil {
 		self.stop()
 	}
+	if self.closed != nil {
+		self.closed()
+	}
 	return nil
 }
 
+// Says that a file is open until the answer is called.
+func (self *evsState) hold(place *Place) func() {
+	if self.heard == nil {
+		return nil
+	}
+	self.heard(place, true)
+	return sync.OnceFunc(func() { self.heard(place, false) })
+}
+
 // Opens a file to read as it comes, so that one of any size passes through.
-func (self *EvsFiles) read(ctx context.Context, place *Place, name string) (bash.File, error) {
+func (self *EvsFiles) read(ctx context.Context, place *Place, name string) (*readFile, error) {
 	made := &readFile{ctx: ctx, files: self, place: place, changeCount: self.changeCountOf(place)}
 	if self.opened(place) != nil {
 		return made, nil
@@ -1080,6 +1102,8 @@ type writtenFile struct {
 	// Where it reads and writes next.
 	offset int
 	closed bool
+	// Says that it is closed, nil where nobody hears that.
+	left func()
 }
 
 func (self *writtenFile) Read(buffer []byte) (int, error) {
@@ -1122,6 +1146,9 @@ func (self *writtenFile) Close() error {
 		return nil
 	}
 	self.closed = true
+	if self.left != nil {
+		defer self.left()
+	}
 	ctx, opened := self.ctx, self.opened
 	if context.Cause(ctx) == bash.ErrCommandEnded {
 		// what the command wrote until then stands

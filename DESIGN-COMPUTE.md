@@ -276,6 +276,7 @@ The owner's words, 2026-11-23, for CO-45 and CO-46 2026-11-24, for CO-47 to CO-4
 | CO-276 | Asked "Should an agent be able to ask you for it instead?", of a new repository, the owner chose "Agent asks, you approve (Recommended)" (2026-12-30). It changes [owner decision 1176](DESIGN.md#od-1176) for this one act: an agent may ask, and the person alone makes it | §16.3, §31.5, §61.7; DESIGN §11.11; SHL-21 |
 | CO-278 | "yes our tools need better input and error checking. what are the areas we can improve?" (2026-12-30), to "preventing the mistake in the first place, for example by not letting a replacement change number 41 when Bolt asked for number 4"; "perhaps in agent mode, whole word should be the default?" and "it makes sense that the `ur bash` session is marked as agent or not" (2026-12-30) | §31.5, §61.4; SHL-23 |
 | CO-280 | "shouldn't every change in agent mode provide a summary of what changed, including when nothing changed?" (2026-12-30) | §31.5, §61.7; SKL-22 |
+| CO-289 | "being too specific for the counts would lead to really complex designs to cover all use cases. if there is no plan perhaps we do something more generic like show files read/written/still open, tools called, approval counts"; "the app harness uis should show this status info also" (2026-12-30) | §34.12; DESIGN-UI Q-UI-89; SKL-23 |
 | CO-292 | "yes fix these" (2026-12-30), of three things that agents stumbled over: "There's no way to add a line", "A file gets emptied by accident" where one command reads and writes it, and "\"Permission denied\" is new" for a change in a Git repository | §31.5, §61.2, §61.3; SKL-25, SHL-14, SHL-24 |
 | CO-143 | “Enclaves are not gated. We have two providers at merge. Just reword to what we have.” For Cathedral, “As offered today”. For its mail indexer, “Allow it, with the disclosure”. “USD key at launch, gamma later (Recommended)”, “Pay per use first (Recommended)”, “Public terms for now” and “Accept them all (Recommended)” (27 November 2026, Q-OB-35 and Q-CATH-2 through Q-CATH-13). | DESIGN-COMPUTE §§2.6, 4.4, 4.7, 11 and 19, DESIGN-UI B10 and §30.12. |
 | CO-144 | First-release simplification review of 2 December 2026. The table below preserves each answer under its own QD number. | §§4–7, 10–12, 15–16, 18–20, 23–25 and 27–29, Appendix F and SCOPE-1 through SCOPE-15 |
@@ -14572,6 +14573,22 @@ release   a path of its own, new-session, in the delivery manifest, one row a ha
 ### 34.12 Seen, measured and taught
 
 **Seen** (D-PAR-12). The busy dot (DESIGN-UI.md UI-28) shows Waiting only when every agent of the run waits; otherwise Working, with a count of what waits: "Working · 1 waiting on you". The run's card names each wait, what it holds and how long it has waited. A run's result names any wait over 2 minutes: "Waited 4 min for an approval".
+
+**Counted** (CO-289). A run that reports no plan shows what it did so far, in the same few numbers whatever its task is: `12 files read · 3 written · 1 open now · 41 tool calls · 1 approval waiting`. The Harness counts them itself, in a strong and in a weak harness alike, and no model reports any of them, nor reads any: what a model is sent is the same to the byte with them and without. A count of nothing is left out, and before the first call only the state shows. There is no "x of y", no filled bar and no guess of the time: these are no progress.
+
+| Count | What is in it |
+|---|---|
+| files read | each file of the network, of the run's workspace or of a folder that the person gave, once however often it is read, by a read tool or by a script of `ur bash` |
+| files written | each such file that a call saved, once. One that was removed isn't in it, nor one that a script keeps in its own `/tmp` |
+| open now | each file of the network that a running script has open at this moment, as the shell itself says |
+| tool calls | each call that a turn announced, a refused one too. The commands of a script are parts of its one call |
+| approvals waiting | each approval that a call of the run waits for. On the run's own page also how many the person gave and refused; one that this device's check decided, that lapsed or was taken back is neither |
+
+- A sub-agent's counts are in those of every agent above it, a file that both read once.
+- Beside a shell that isn't sidecar's nobody knows the files. Once a container's `bash`, `ssh_exec` or another harness ran, the run has no counts of files, never a wrong zero; its calls and approvals still show.
+- They travel as numbers alone, with a version, in `AgentWorkActivity` and in the agent's status (§20.6): no name of a file, a tool or an approval. A tainted run's counts so need no stub. A reader that doesn't know the version, or an older writer, shows nothing in their place.
+- A view hears of them at most twice a second, as of the rest of a run's activity, a device that watches the run over a link as each of its turns settles (the meter of its `usage` event), and any other at the pace of the status. An agent's card has them from its entry in the list of agents, where no plan stands in its status; a list that a model reads leaves them out.
+- A run that is opened again goes on from the numbers of its last settled turn (§7.4's journal). Which files those were isn't kept, so one that is read once more after that counts once more.
 
 **Measured** (D-PAR-12, R-PAR-7). The meter (§7.4) gains three figures, each shown once it applies:
 
@@ -29875,6 +29892,7 @@ CO-39 asks that the design fully support the use cases. Each owner statement's u
 | CO-276 | an agent asks for a new repository and the person makes it by one press; e.g. Dana's agent runs `ur repo create attic`, goes on with the rest, and hears that `/evs/attic` is there once Dana pressed Create | §16.3, §61.7; SHL-21 | supported |
 | CO-278 | an agent's change is looked at before it is made; e.g. asked to put "Dock 9" for "Pier 6" everywhere, Dana's agent runs `sed -i 's/Pier 6/Dock 9/' *.md`, "Pier 63" stays, and the answer names it with the command that would take it too | §31.5, §61.4; SHL-23 | supported |
 | CO-280 | every call of an agent that can change something says what it changed, or first that it changed nothing; e.g. Dana's agent runs `find /evs/house -name '*.text' -exec sed -i s/off/on/ {} +` and reads "Nothing was changed: sed never ran", not an empty answer that looks like success | §31.5, §61.7; SKL-22 | supported in the Harness |
+| CO-289 | a run without a plan shows what it did so far, in plain numbers; e.g. Dana asks for a summary of the house's receipts, and the line above the run says "Working · 12 files read · 1 written · 9 tool calls" | §34.12; SKL-23 | supported in the Harness and at a terminal; in the apps once each shows the line |
 | CO-292 | an agent writes the file that its command reads; e.g. Dana's agent runs `sort rope.txt > rope.txt` and the lines are in order, where a shell would have emptied the file. It changes a Git repository that it only looked at before as it does any other. Told to note today's work on the boat, it adds `- 4 June: new rope` below `# Boat`, and the heading stays | §31.5, §61.2, §61.3; SKL-25, SHL-14, SHL-24 | supported |
 | CO-143 | Own cloud and Cathedral as offered, with command access disclosed | §11.3, §11.10, §30.12, DESIGN-UI B10, DEC-9 | supported |
 | CO-144 | First-release choices for compute, mail and support | One sign-in mail choice, per-run cache salts and on-demand approvals → signed-host support with a durable outbox and human triage → independent provider gates and operator top-ups (§§4.7, 6.6, 10, 16.6, 24, 27–29) | SCOPE-1 through SCOPE-15. §19.2 retains the service and provider gates |

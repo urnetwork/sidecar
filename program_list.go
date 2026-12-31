@@ -154,6 +154,8 @@ type ProgramListAgent struct {
 	WorkWaits *AgentStatusWaits
 	// What RunId's own check found when it last ended.
 	Check *AgentStatusCheck
+	// What the run did so far in plain numbers, nil from an older writer.
+	Counts *AgentWorkCounts
 }
 
 // One of this device's Harness agents, the ones Stop reaches.
@@ -404,6 +406,7 @@ type ProgramPageRun struct {
 	Busy     AgentState             `json:"busy,omitempty"`
 	NeedsYou int                    `json:"needs_you,omitempty"`
 	Oldest   *AgentStatusWait       `json:"oldest,omitempty"`
+	Counts   *AgentWorkCounts       `json:"counts,omitempty"`
 	Progress *ProgramStatusProgress `json:"progress,omitempty"`
 	// What the entry agent's run found when it checked its result, nil while it works or where no card says.
 	Check *AgentStatusCheck `json:"check,omitempty"`
@@ -643,6 +646,7 @@ type programLiveAgent struct {
 	work       *AgentWorkSnapshot
 	workWaits  *AgentStatusWaits
 	check      *AgentStatusCheck
+	counts     *AgentWorkCounts
 	measured   *AgentWorkMember
 	local      *ProgramLocalAgent
 	// An earlier run on this device of an agent whose card tells of a later one.
@@ -674,7 +678,7 @@ func (self *ProgramList) liveAgents(read *programListRead) []*programLiveAgent {
 			name: card.Name, agentId: card.AgentId, program: card.Program, parent: card.Parent, model: card.Model,
 			harness: card.Harness, state: card.State, runId: card.RunId, started: card.Started, retired: card.Retired,
 			running: self.statusRunning(card, read.now), place: self.placeOf(card.SidecarId, card.Host, card.Enclave),
-			activity: card.Activity, statusTime: card.StatusTime, work: card.Work, workWaits: card.WorkWaits, check: card.Check,
+			activity: card.Activity, statusTime: card.StatusTime, work: card.Work, workWaits: card.WorkWaits, check: card.Check, counts: card.Counts,
 		}
 		agents = append(agents, agent)
 		if card.AgentId != (Id{}) {
@@ -1462,6 +1466,7 @@ func programListAgentOf(agent *AgentRead) *ProgramListAgent {
 		row.State, row.StatusTime, row.RunId = status.State, status.Time, status.Status.RunId
 		row.Activity, row.Work = status.Status.Activity, status.Status.Work
 		row.WorkWaits, row.Check = status.Status.WorkWaits.copy(), status.Status.Check
+		row.Counts = status.Status.Counts.copy()
 	}
 	return row
 }

@@ -903,6 +903,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		agent.nameWorkspace()
 	}
 	agent.mentor.consults, agent.mentor.chargeNanoUsd = harnessRestoreConsults(originals)
+	run.counts.restore(agent.meter.counts)
 	if open.Planning != nil {
 		agent.planning = harnessPlanning{required: true, revision: open.Planning.Revision}
 	}
@@ -932,7 +933,9 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		}
 	}
 	if open.Parent != nil {
-		agent.parent, _ = self.agentOf(*open.Parent)
+		if agent.parent, _ = self.agentOf(*open.Parent); agent.parent != nil {
+			run.counts.parent = agent.parent.run.runCounts()
+		}
 		agent.rootId = *open.Parent
 		if open.Root != nil {
 			agent.rootId = *open.Root
