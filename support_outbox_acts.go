@@ -247,7 +247,7 @@ func (self *SupportClient) Resend(ctx context.Context, clientRef string) (*Suppo
 		approvalId := item.ApprovalId
 		if approvalId == nil {
 			if err := owner.current(ctx); err != nil {
-				return nil, err
+				return nil, supportStoredError(err)
 			}
 			approvalId, err = self.authorize(ctx, item)
 			if supportDeclined(err) {
@@ -255,7 +255,7 @@ func (self *SupportClient) Resend(ctx context.Context, clientRef string) (*Suppo
 				return result, nil
 			}
 			if err != nil {
-				return nil, err
+				return nil, supportStoredError(err)
 			}
 		}
 		if approvalId != nil {
@@ -271,7 +271,7 @@ func (self *SupportClient) Resend(ctx context.Context, clientRef string) (*Suppo
 		state.Waiting[item.ClientRef] = item.Agent
 		return nil
 	}); err != nil {
-		return nil, err
+		return nil, supportStoredError(err)
 	}
 	self.poke()
 	return result, nil

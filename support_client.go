@@ -62,22 +62,53 @@ import (
 // What a support surface answers with the release's switch off, or the client gone.
 var ErrSupportUnavailable = errors.New("support is not available in this release: reach support through the app's form")
 
-// ErrSupportUnavailable with why, for this device's log alone: its words stay that error's, which the apps and ur show.
+// What a support surface answers when another step, a read of the network's log say, held a lock of the support store's
+// scope through every try the settings give (ScopeAttemptCount): nothing was done, and the same call may go through a
+// moment later. It is an ErrSupportUnavailable in words of its own, since that error's say that no later try helps.
+var ErrSupportBusy error = supportBusyError{}
+
+type supportBusyError struct{}
+
+func (self supportBusyError) Error() string {
+	return "this device's settings couldn't be checked just now, so nothing was done: try again"
+}
+
+func (self supportBusyError) Unwrap() error {
+	return ErrSupportUnavailable
+}
+
+// ErrSupportUnavailable or ErrSupportBusy with why, for this device's log alone: its words stay that error's, which the
+// apps and ur show.
 type supportUnavailableError struct {
+	shown  error
 	reason string
 }
 
 func (self *supportUnavailableError) Error() string {
-	return ErrSupportUnavailable.Error()
+	return self.shown.Error()
 }
 
 func (self *supportUnavailableError) Unwrap() error {
-	return ErrSupportUnavailable
+	return self.shown
 }
 
 // Refuses as ErrSupportUnavailable for reason, a fixed text that names nothing of a message.
 func supportUnavailable(reason string) error {
-	return &supportUnavailableError{reason: reason}
+	return &supportUnavailableError{shown: ErrSupportUnavailable, reason: reason}
+}
+
+// Refuses as ErrSupportBusy, once the last try met a held lock too.
+func supportBusy() error {
+	return &supportUnavailableError{shown: ErrSupportBusy, reason: "another step held the support store throughout"}
+}
+
+// The error of a step whose message stands in the outbox already, where a pass goes on with it: a held lock leaves the
+// message's way unknown, since "try again" would send it twice.
+func supportStoredError(err error) error {
+	if errors.Is(err, ErrSupportBusy) {
+		return ErrSupportSendUncertain
+	}
+	return err
 }
 
 // What a log says of err, one that is ErrSupportUnavailable: its reason, else its own words.
@@ -89,9 +120,9 @@ func supportUnavailableReason(err error) string {
 	return err.Error()
 }
 
-// The approved message's step from waiting to on its way has no known outcome. It stands in the outbox, whose pass tries
-// the step again under the same approval, so it never goes twice.
-var ErrSupportSendUncertain = errors.New("support: it isn't known yet whether the approved message is on its way: look in the outbox before you send it again")
+// A message's step from waiting to on its way has no known outcome, its approval's use or a lock another step held. It
+// stands in the outbox, whose pass tries the step again, under the same approval where it has one, so it never goes twice.
+var ErrSupportSendUncertain = errors.New("support: it isn't known yet whether the message is on its way: look in the outbox before you send it again")
 
 // The scan that keeps secrets and what the person hides out of a message cannot run, on a redaction list that does not
 // read, say: nothing was sent, and no confirmation stands in for it.
@@ -908,7 +939,7 @@ func (self *SupportClient) send(ctx context.Context, args *SupportSendArgs) (*Su
 		return nil, self.refusedOr(args, err)
 	}
 	if err := owner.current(ctx); err != nil {
-		return nil, err
+		return nil, supportStoredError(err)
 	}
 	approvalId, err := self.authorize(ctx, item)
 	if supportDeclined(err) {
@@ -917,7 +948,7 @@ func (self *SupportClient) send(ctx context.Context, args *SupportSendArgs) (*Su
 		return result, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, supportStoredError(err)
 	}
 	if approvalId != nil {
 		result.Outcome = SupportOutcomeApprovalPending
