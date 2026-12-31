@@ -30,7 +30,7 @@ const (
 	// The protocol of this file. Every later helper and every later ur speak it too, so either end may be older.
 	Protocol = 1
 	// This helper's number, one more with each change to it, so that ur knows an older one.
-	Build = 2
+	Build = 3
 	// The tunnel's MTU, connect's.
 	Mtu = 1280
 

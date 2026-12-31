@@ -105,7 +105,11 @@ func (self *testTunHelperMac) do(ctx context.Context, argv []string, input []byt
 	case "chmod":
 		return os.Chmod(last, 0o755)
 	case "mv":
-		return os.Rename(argv[2], last)
+		if err := os.Rename(argv[2], last); err != nil {
+			return err
+		}
+		self.build = tunhelper.Build
+		return nil
 	case "rm":
 		for _, path := range argv[2:] {
 			os.Remove(path)
@@ -437,14 +441,31 @@ func TestTunHelperUsesOneCallerDecision(t *testing.T) {
 
 // A preview must retain the same caller policy even if subsequent probes would disagree.
 func TestTunHelperPreviewFreezesCallerPolicy(t *testing.T) {
-	cli, mac, said, _ := newTestTunHelperSetup(t, "", "y")
+	cli, mac, _, _ := newTestTunHelperSetup(t, "", "y")
+	var preview bytes.Buffer
+	cli.stdout = &preview
 	mac.urSigned = false
 	plan := &urInstallTunHelper{}
 	plan.find(t.Context(), cli)
+	if plan.place == nil {
+		t.Fatal("missing install plan")
+	}
 	plan.picked = true
 	mac.urSigned = true
 	plan.preview(t.Context(), cli)
-	if !strings.Contains(said(), urTunHelperAskOwnBuild) {
+	if !strings.Contains(preview.String(), urTunHelperAskOwnBuild) {
 		t.Fatal("missing policy warning")
+	}
+}
+
+// An old responding build must never be reported as an upgrade, even with a target account.
+func TestTunHelperChecksInstalledBuild(t *testing.T) {
+	for _, account := range []string{"", "other"} {
+		mac := newTestTunHelperMac(t)
+		mac.urTunHelperMac.build = func() (int, error) { return tunhelper.Build - 1, nil }
+		output, err := runTestTunHelper(t, false, true, docopt.Opts{"install": true, "--for": account}, "y")
+		if err == nil || !strings.Contains(err.Error(), "still running") || strings.Contains(output, "The helper is installed.") {
+			t.Fatalf("%q got %s %v", account, output, err)
+		}
 	}
 }

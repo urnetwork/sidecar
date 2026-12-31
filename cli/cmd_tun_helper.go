@@ -175,13 +175,29 @@ func installUrTunHelper(ctx context.Context, cli *urCli, place urTunHelperPlace,
 		cli.printf("Not installed. ur bridge reaches the network without a tunnel.\n")
 		return false, nil
 	}
-	if account == "" {
-		if _, err := place.Build(); err != nil {
-			return false, fmt.Errorf("the helper is in place and doesn't answer. %s", place.Silent(err))
+	if err := checkUrTunHelperInstall(ctx, place); err != nil {
+		if account != "" {
+			return false, fmt.Errorf("the files are in place for %s but the helper could not be verified. Run ur tun helper as that account. %w", account, err)
 		}
+		return false, err
 	}
 	cli.printf("The helper is installed. ur tun helper remove takes it away.%s\n", urTunHelperSays.installed)
 	return true, nil
+}
+
+// A stale service can answer even when installing a new program succeeded.
+func checkUrTunHelperInstall(ctx context.Context, place urTunHelperPlace) error {
+	if !place.Fits(ctx) {
+		return errors.New("the active tunnel helper configuration differs from this installation")
+	}
+	build, err := place.Build()
+	if err != nil {
+		return fmt.Errorf("the helper is in place and doesn't answer. %s", place.Silent(err))
+	}
+	if build < tunhelper.Build {
+		return fmt.Errorf("tunnel helper build %d is still running. This ur needs build %d or later", build, tunhelper.Build)
+	}
+	return nil
 }
 
 func removeUrTunHelper(ctx context.Context, cli *urCli, place urTunHelperPlace, yes bool, dryRun bool) error {

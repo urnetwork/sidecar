@@ -53,7 +53,9 @@ const (
 
 // The helper on this computer for one person.
 type urTunHelperLinux struct {
-	uid int
+	// Ask the running manager for the effective fragment, including runtime overrides.
+	unitProperties func(context.Context, string) ([]byte, error)
+	uid            int
 	// Runs argv with input as its standard input, sudo's question on the terminal.
 	run func(ctx context.Context, argv []string, input []byte) error
 	// Calls the helper for its number.
@@ -79,6 +81,9 @@ func newUrTunHelperLinux(account string) (urTunHelperPlace, error) {
 	}
 	return &urTunHelperLinux{
 		uid: uid,
+		unitProperties: func(ctx context.Context, name string) ([]byte, error) {
+			return exec.CommandContext(ctx, "systemctl", "show", "--all", "--property=FragmentPath,DropInPaths,NeedDaemonReload", name).Output()
+		},
 		run: func(ctx context.Context, argv []string, input []byte) error {
 			command := exec.CommandContext(ctx, argv[0], argv[1:]...)
 			command.Stdin, command.Stderr = bytes.NewReader(input), os.Stderr
@@ -117,14 +122,70 @@ func (self *urTunHelperLinux) program() string {
 	return filepath.Join(self.root, urTunHelperFolder, urTunHelperName)
 }
 
-// Whether a package brought the program and its units.
+// Any vendor component selects the package path. Incomplete packages must be repaired first.
 func (self *urTunHelperLinux) packaged() bool {
-	for _, path := range []string{filepath.Join(urTunHelperPackageFolder, urTunHelperName), filepath.Join(urTunHelperPackageUnitFolder, urTunHelperName+"@.socket")} {
-		if _, err := os.Lstat(filepath.Join(self.root, path)); err != nil {
-			return false
+	for _, path := range []string{filepath.Join(urTunHelperPackageFolder, urTunHelperName), filepath.Join(urTunHelperPackageUnitFolder, urTunHelperName+"@.service"), filepath.Join(urTunHelperPackageUnitFolder, urTunHelperName+"@.socket")} {
+		if _, err := os.Lstat(filepath.Join(self.root, path)); !errors.Is(err, os.ErrNotExist) {
+			return true
 		}
 	}
-	return true
+	return false
+}
+
+// Refuse unrecognized templates, overrides and drop-ins. No other account's units are migrated or removed.
+func (self *urTunHelperLinux) checkUnits(ctx context.Context, packaged bool) error {
+	folder, program := urTunHelperUnitFolder, self.program()
+	if packaged {
+		folder, program = urTunHelperPackageUnitFolder, filepath.Join(self.root, urTunHelperPackageFolder, urTunHelperName)
+	}
+	if err := self.rootsFoldersFor(filepath.Dir(program), filepath.Join(self.root, folder)); err != nil {
+		return err
+	}
+	if err := self.rootsAlone(program, 0); err != nil {
+		return err
+	}
+	if info, err := os.Stat(program); err != nil || info.Mode().Perm()&0o111 == 0 {
+		return fmt.Errorf("%s is not executable", program)
+	}
+	units, err := self.units(packaged)
+	if err != nil {
+		return err
+	}
+	for name, want := range units {
+		path := filepath.Join(self.root, folder, name)
+		if err := self.rootsAlone(path, 0); err != nil {
+			return err
+		}
+		if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, want) {
+			return fmt.Errorf("unexpected tunnel helper unit at %s", path)
+		}
+		instance := self.socket()
+		if strings.HasSuffix(name, ".service") {
+			instance = fmt.Sprintf("%s@0-%d.service", urTunHelperName, self.uid)
+		}
+		for _, dir := range []string{urTunHelperUnitFolder, "/run/systemd/system", "/usr/local/lib/systemd/system", urTunHelperPackageUnitFolder} {
+			for _, entry := range []string{name, instance, name + ".d", instance + ".d"} {
+				if entry == name && dir == folder {
+					continue
+				}
+				candidate := filepath.Join(self.root, dir, entry)
+				if _, err := os.Lstat(candidate); !errors.Is(err, os.ErrNotExist) {
+					return fmt.Errorf("conflicting systemd unit at %s", candidate)
+				}
+			}
+		}
+		if self.unitProperties != nil {
+			data, err := self.unitProperties(ctx, instance)
+			if err != nil {
+				return fmt.Errorf("cannot check %s: %w", instance, err)
+			}
+			lines := strings.Split(string(data), "\n")
+			if !slices.Contains(lines, "FragmentPath="+path) || !slices.Contains(lines, "DropInPaths=") || !slices.Contains(lines, "NeedDaemonReload=no") {
+				return fmt.Errorf("systemd does not use %s unchanged for %s", path, instance)
+			}
+		}
+	}
+	return nil
 }
 
 // What systemctl enable makes for a person's socket.
@@ -142,30 +203,24 @@ func (self *urTunHelperLinux) OwnBuild(ctx context.Context) bool {
 	return false
 }
 
-// The two templates by their names, for the program where ur puts it.
-func (self *urTunHelperLinux) units() (map[string][]byte, error) {
+// A package ships the embedded templates unchanged. A manual install uses /usr/local.
+func (self *urTunHelperLinux) units(packaged bool) (map[string][]byte, error) {
 	units := map[string][]byte{}
 	for _, kind := range []string{"@.service", "@.socket"} {
 		unit, err := urTunHelperUnits.ReadFile("ur-tun-helper/units/" + urTunHelperName + kind)
 		if err != nil {
 			return nil, err
 		}
-		units[urTunHelperName+kind] = bytes.ReplaceAll(unit, []byte("="+urTunHelperPackageFolder+"/"), []byte("="+urTunHelperFolder+"/"))
+		if !packaged {
+			unit = bytes.ReplaceAll(unit, []byte("="+urTunHelperPackageFolder+"/"), []byte("="+urTunHelperFolder+"/"))
+		}
+		units[urTunHelperName+kind] = unit
 	}
 	return units, nil
 }
 
 func (self *urTunHelperLinux) Fits(ctx context.Context) bool {
-	units, err := self.units()
-	if err != nil {
-		return false
-	}
-	for name, unit := range units {
-		if held, err := os.ReadFile(filepath.Join(self.root, urTunHelperUnitFolder, name)); !self.packaged() && (err != nil || !bytes.Equal(held, unit)) {
-			return false
-		}
-	}
-	return true
+	return self.checkUnits(ctx, self.packaged()) == nil
 }
 
 func (self *urTunHelperLinux) Administers() bool {
@@ -199,6 +254,9 @@ func (self *urTunHelperLinux) InstallSteps(ctx context.Context) ([]*urTunHelperS
 		{argv: []string{"systemctl", "restart", self.socket()}},
 	}
 	if self.packaged() {
+		if err := self.checkUnits(ctx, true); err != nil {
+			return nil, err
+		}
 		return on, nil
 	}
 	executable, err := self.executable()
@@ -209,7 +267,7 @@ func (self *urTunHelperLinux) InstallSteps(ctx context.Context) ([]*urTunHelperS
 	if err != nil {
 		return nil, fmt.Errorf("this ur came without its tunnel helper: %w", err)
 	}
-	units, err := self.units()
+	units, err := self.units(false)
 	if err != nil {
 		return nil, err
 	}
@@ -257,25 +315,18 @@ func (self *urTunHelperLinux) RemoveSteps(ctx context.Context) ([]*urTunHelperSt
 }
 
 func (self *urTunHelperLinux) RootsAlone() error {
-	if self.packaged() {
-		return nil
-	}
-	if err := self.rootsFolders(); err != nil {
-		return err
-	}
-	for _, path := range []string{self.program(), filepath.Join(self.root, urTunHelperUnitFolder, urTunHelperName+"@.service"),
-		filepath.Join(self.root, urTunHelperUnitFolder, urTunHelperName+"@.socket")} {
-		if err := self.rootsAlone(path, 0); err != nil {
-			return err
-		}
-	}
-	return nil
+	return self.checkUnits(context.Background(), self.packaged())
 }
 
 // Every folder on the way to the program and the units, links followed.
 func (self *urTunHelperLinux) rootsFolders() error {
-	for _, folder := range []string{urTunHelperFolder, urTunHelperUnitFolder} {
-		path, err := filepath.EvalSymlinks(filepath.Join(self.root, folder))
+	return self.rootsFoldersFor(filepath.Join(self.root, urTunHelperFolder), filepath.Join(self.root, urTunHelperUnitFolder))
+}
+
+// Include every directory containing the selected executable and units.
+func (self *urTunHelperLinux) rootsFoldersFor(folders ...string) error {
+	for _, folder := range folders {
+		path, err := filepath.EvalSymlinks(folder)
 		if err != nil {
 			return err
 		}
