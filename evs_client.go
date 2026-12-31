@@ -805,6 +805,16 @@ func (self *EvsClient) creatorCall(call *evsCall) *evsCall {
 	return call
 }
 
+// This sidecar's id now. Work that was begun before the device left its network may ask after it has no identity any more:
+// ErrSidecarNoIdentity then, which ends that work alone.
+func (self *EvsClient) ownSidecarId() (Id, error) {
+	identity := self.args.Identity()
+	if identity == nil {
+		return Id{}, ErrSidecarNoIdentity
+	}
+	return identity.SidecarId, nil
+}
+
 // This sidecar's row at its verified state, nil without one.
 func (self *EvsClient) selfRow() *bridge.SidecarRow {
 	if self.args.Config == nil || self.args.Identity == nil {

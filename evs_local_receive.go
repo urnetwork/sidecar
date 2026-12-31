@@ -132,9 +132,13 @@ func newEvsGitReceiver(mounts *EvsMounts, mount *EvsLocalRepo) *EvsGitReceiver {
 	return self
 }
 
-// This sidecar's clients, whose commits a push may carry as new: the host's Sidecar.ClientIds, else this client.
+// This sidecar's clients, whose commits a push may carry as new: the host's Sidecar.ClientIds, else this client, and none
+// once the device left its network.
 func (self *EvsGitReceiver) ownClient() func(clientId Id) bool {
-	clientIds := []Id{self.client.args.Identity().ClientId}
+	clientIds := []Id{}
+	if identity := self.client.args.Identity(); identity != nil {
+		clientIds = append(clientIds, identity.ClientId)
+	}
 	if lookup := self.mounts.ownClients(); lookup != nil {
 		if listed, err := lookup(); err == nil {
 			clientIds = listed
@@ -434,7 +438,10 @@ func (self *EvsGitReceiver) receive(ctx context.Context, session *EvsGitReceiveS
 			return ng("a ref only the daemon names")
 		}
 	}
-	sidecarId := self.client.args.Identity().SidecarId
+	sidecarId, err := self.client.ownSidecarId()
+	if err != nil {
+		return ng(err.Error())
+	}
 	owned := false
 	if ownerId, ok := EvsOwnedRefOwner(refName); ok {
 		if ownerId != sidecarId {
@@ -2088,7 +2095,10 @@ func (self *EvsGitReceiver) recoverRef(ctx context.Context, refId Id, source *ev
 // Queues each conflict branch of this sidecar's that settle made before a crash took its queue entry: one with no
 // journal, now or at the restart, whose refs restartRefIds are.
 func (self *EvsGitReceiver) queueLeftConflicts(ctx context.Context, restartRefIds map[Id]bool) error {
-	sidecarId := self.client.args.Identity().SidecarId
+	sidecarId, err := self.client.ownSidecarId()
+	if err != nil {
+		return err
+	}
 	refIds, err := self.engine.state.journalRefIds()
 	if err != nil {
 		return err

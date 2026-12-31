@@ -146,7 +146,10 @@ func (self *EvsClient) RepairPrefix(ctx context.Context, args *EvsPrefixRepairAr
 		return nil, err
 	}
 	repo := self.Repo(args.RepoId)
-	sidecarId := self.args.Identity().SidecarId
+	sidecarId, err := self.ownSidecarId()
+	if err != nil {
+		return nil, err
+	}
 	now := self.clock.Now()
 	spend, err := judge.repairSpend(args.RepoId, now)
 	if err != nil {
@@ -439,14 +442,18 @@ func (self *evsPrefixJudge) writeRepairSpend(repoId Id, spend *evsPrefixRepairSp
 
 // Whether this device may repair at all (DESIGN-DETAILS 16.2.8's who), which a person's own word then asks on any device
 // and the timer on a desktop or the daemon (EvsPrefixRulesArgs.Repair): its own admission is not ephemeral, as the
-// verified state's row for it says. A device with no state repairs nothing;
+// verified state's row for it says. A device with no state or no identity repairs nothing;
 // one whose state holds no row for it signs nothing evs would take, so its row is not asked for more.
 func (self *evsPrefixJudge) mayRepair() bool {
 	state, err := self.client.verifier.config()
 	if err != nil {
 		return false
 	}
-	row := state.SidecarRow(self.client.args.Identity().SidecarId)
+	sidecarId, err := self.client.ownSidecarId()
+	if err != nil {
+		return false
+	}
+	row := state.SidecarRow(sidecarId)
 	return row == nil || !row.GetEphemeral()
 }
 

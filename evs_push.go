@@ -884,7 +884,11 @@ func (self *EvsRepo) pinPushRef(ctx context.Context, refId Id, refName []byte) (
 				Generation: repoKey.Generation(), keys: result.keys, floors: map[string]uint64{},
 				slotKeyed: evsRepoSlotKeyed(repo), refName: refName, repoKind: repo.GetKind(),
 			}
-			if err := plan.setRef(head, refName, self.client.args.Identity().SidecarId, false); err != nil {
+			sidecarId, err := self.client.ownSidecarId()
+			if err != nil {
+				return nil, err
+			}
+			if err := plan.setRef(head, refName, sidecarId, false); err != nil {
 				return nil, err
 			}
 			return plan, nil

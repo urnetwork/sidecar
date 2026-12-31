@@ -316,7 +316,10 @@ func (self *EvsRepo) dropSigner(cancel bool) error {
 		return err
 	}
 	repo := state.Repo(self.repoId)
-	signerId := self.client.args.Identity().SidecarId
+	signerId, err := self.client.ownSidecarId()
+	if err != nil {
+		return err
+	}
 	switch {
 	case repo == nil:
 		return fmt.Errorf("%w: a repo the state does not hold", ErrEvsDropRefused)
@@ -484,7 +487,11 @@ func (self *EvsRepo) dropChangeless(ctx context.Context, refName []byte, spec *e
 				Generation: repoKey.Generation(), keys: result.keys, floors: map[string]uint64{},
 				slotKeyed: evsRepoSlotKeyed(repo), refName: refName, repoKind: repo.GetKind(),
 			}
-			if err := plan.setRef(head, refName, self.client.args.Identity().SidecarId, false); err != nil {
+			sidecarId, err := self.client.ownSidecarId()
+			if err != nil {
+				return nil, err
+			}
+			if err := plan.setRef(head, refName, sidecarId, false); err != nil {
 				return nil, err
 			}
 			plan.Flags, plan.scope, plan.drop = uint32(protocol.EvsPushFlag_EVS_PUSH_DROP), evsScopeAdmin, spec
