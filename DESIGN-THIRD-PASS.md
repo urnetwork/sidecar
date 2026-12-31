@@ -54,7 +54,33 @@ The other answers are the recommended ones.
 
 **Entry 6 is folded.** It is git on hosts outside URnetwork, with the person's own SSH key. The design is DESIGN-COMPUTE.md §57. It is built, in the core, `ur` and every app.
 
-**Numbers taken outside this file.** CO-192 is `ur`'s releases. Entry 9 takes §60, CO-214 to CO-227, CO-237, CO-247 (the local model's text), CO-249 to CO-253. Entry 10 takes §61, CO-228 to CO-236, CO-238 to CO-246, CO-248 (its commands against the real ones), CO-254 and CO-256 (`ifconfig`) and CO-257 (help for every command, plain `ur` as help alone, `ur harness` with a prompt, and a shell to type in). CO-258 is `ur tun`'s root helper. Taken on other branches, or given out and not written here yet: CO-255, CO-259 (Bot chooses a model), CO-260 (the engine's fork), CO-261 (one path in every form), CO-262 (hosted tools answer /openapi.yml), CO-263 (which local model does what), CO-264 (one form for paths, dates and ids), CO-265 (times in the network's zone), CO-266 (graphics chips on every platform), CO-267 (tools show what happened and what is near), CO-268 (the tools before the comparison of models), CO-269 (tables and files that look alike), CO-270 (`ur calc`), CO-271 (two bugs of the engine), CO-272 (neural chips, after launch), CO-273 (git in /evs/), CO-274 (the engine comes with ur, its fork public), CO-275 (the web engine is ours to build), CO-276 (an agent asks for a new repository) and CO-277 (a Go app opens a file by its path). The next free numbers are §62 and CO-278.
+**Entries 11 to 23 hold what the owner decided from 29 to 31 December 2026.** They are short: the owner's words, what they mean, and where each part stands. The full design of a part goes into DESIGN-COMPUTE.md with its code, so most of it isn't there yet. Three words say where the code is, as of 2026-12-31:
+
+- *on `sidecar`*: it is on this branch.
+- *on a branch*: it is written on a branch of its own, and not on `sidecar` yet. Where its tests haven't run, the entry says so.
+- *designed*: no code yet.
+
+Under "The owner's words", what stands in quotation marks is theirs letter for letter, slips of typing too, and […] marks what was left out. Where they answered a question, the entry says what was asked.
+
+**Numbers taken outside this file.** CO-192 is `ur`'s releases. Entry 9 takes §60, CO-214 to CO-227, CO-237, CO-247 (the local model's text), CO-249 to CO-253. Entry 10 takes §61, CO-228 to CO-236, CO-238 to CO-246, CO-248 (its commands against the real ones), CO-254 and CO-256 (`ifconfig`) and CO-257 (help for every command, plain `ur` as help alone, `ur harness` with a prompt, and a shell to type in). The owner's decisions from 29 to 31 December 2026 are in entries 11 to 23. Those entries take no section of their own. They go into the sections that are there, some as a new subsection.
+
+| Entry | Numbers |
+|---|---|
+| 11 | CO-255, CO-259, CO-260, CO-263, CO-266, CO-271, CO-272, CO-274, CO-282, CO-285 to CO-288, CO-290, CO-304 |
+| 12 | CO-275, CO-281, CO-283, CO-284 |
+| 13 | CO-294 |
+| 14 | CO-261, CO-264, CO-267, CO-269, CO-278, CO-280, CO-289, CO-302, CO-303 |
+| 15 | CO-268 |
+| 16 | CO-273, CO-276, CO-279, CO-292. CO-300 is given out, and is written when it is built |
+| 17 | CO-298, CO-299, CO-301 |
+| 18 | CO-296, CO-297 |
+| 19 | CO-270, CO-291 |
+| 20 | CO-277 |
+| 21 | CO-262 |
+| 22 | CO-265, CO-295 |
+| 23 | CO-258. CO-293 is given out, and is written when it is built on all three systems |
+
+The next free numbers are §62 and CO-305.
 
 **Where a number went.** §52.1 to §52.9 and §53.1 to §53.11 kept their numbers in DESIGN-COMPUTE.md, so a code comment that names this file and a section, such as "DESIGN-THIRD-PASS §53.4", means DESIGN-COMPUTE.md's section of that number. Two numbers moved: the orders of work (once 52.10 and 53.12) are done or are in the lists of what waits, and the wait first numbered K-141 is K-143, since DESIGN-MCP.md on the main branch had already taken K-141 and K-142. Two owner statements moved as well, since entry 3's were published first: CO-187 (long sessions) was CO-184, and CO-188 (the standing answer) was CO-185, so a commit from before 2026-12-23's merge may name them by the old number.
 
@@ -73,6 +99,19 @@ The other answers are the recommended ones.
 | 8 | [Private model tiers](#8-private-model-tiers) | CO-196 to CO-202 as it numbers them (CO-202 to CO-208 since the fold) | 2026-12-24 | DESIGN-COMPUTE.md: a new §59, and edits to §2.8, §4.3, §5.4, §6.4, §7.12, §11.7, §16.4, §21.6, §23.5 and §47.6; DESIGN-UI.md's T86 and the pills; INTEGRATION.md's PMT tests. For the implementer: [MODEL-TIERS-HANDOFF.md](MODEL-TIERS-HANDOFF.md) | folded |
 | 9 | [A private library of skills, and practice tasks that make skills better](#9-a-private-library-of-skills-and-practice-tasks-that-make-skills-better-co-214) | CO-214 to CO-227 | 2026-12-28 | DESIGN-COMPUTE.md: a new §60, and edits to §2.3, §18.1, §20.10, §41.19, §43.6, §43.9 and §54.6; DESIGN.md §11.12 and §16.5; DESIGN-UI.md; `build/all/run.sh`; the api | drafted, every question decided; part of the first release |
 | 10 | [`ur bash`: a shell of our own commands, over all of EVS](#10-ur-bash-a-shell-of-our-own-commands-over-all-of-evs-co-228) | CO-228 to CO-236, CO-238 to CO-245 | 2026-12-28 | DESIGN-COMPUTE.md: a new §61, and edits to R-CCTX-6, R-HARN-4, IC-36, §7.5, §15.1, §20.10, §32.4, §37.16 and §42.7; the core skill | drafted, every question decided; part of the first release |
+| 11 | [Local models, and our own build of their engine](#11-local-models-and-our-own-build-of-their-engine-co-255) | CO-255, CO-259, CO-260, CO-263, CO-266, CO-271, CO-272, CO-274, CO-282, CO-285 to CO-288, CO-290, CO-304 | 2026-12-29 to 31 | DESIGN-COMPUTE.md §6.5, §40 (Q-PICK-14) and §60.7a | decided; on branches |
+| 12 | [Local models on ur.io, by our own engine](#12-local-models-on-urio-by-our-own-engine-co-275) | CO-275, CO-281, CO-283, CO-284 | 2026-12-30 | DESIGN-COMPUTE.md §6.5, "In the browser"; INTEGRATION.md's SITE-2 and SCOPE-15 | decided, for after the first release; a trial is running |
+| 13 | [Several sessions at once on one local model](#13-several-sessions-at-once-on-one-local-model-co-294) | CO-294 | 2026-12-30 | DESIGN-COMPUTE.md §6.5 and Appendix K (K-11) | decided; its first two pieces on a branch |
+| 14 | [Tools that take the work, and show what they did](#14-tools-that-take-the-work-and-show-what-they-did-co-261) | CO-261, CO-264, CO-267, CO-269, CO-278, CO-280, CO-289, CO-302, CO-303 | 2026-12-29 to 31 | [TOOLSTYLE.md](TOOLSTYLE.md); DESIGN-COMPUTE.md §31.5, §32, §34.12, §61.2, §61.4 and §61.7; DESIGN-UI.md | decided; the rules on `sidecar`, most of the code on branches |
+| 15 | [The tools first, and a test for every failure](#15-the-tools-first-and-a-test-for-every-failure-co-268) | CO-268, CO-269, and the rule on root-cause tests, which has no number | 2026-12-30 | DESIGN-COMPUTE.md §31.4 and §60.7a; TOOLSTYLE.md rule 16; CODESTYLE.md in `connect` | decided; the work goes by it |
+| 16 | [Git and repositories in an agent's hands](#16-git-and-repositories-in-an-agents-hands-co-273) | CO-273, CO-276, CO-279, CO-292; CO-300, to be written when it is built | 2026-12-30 | DESIGN-COMPUTE.md §16.3, §31.5, §57.3, §61.2, §61.3 and §61.7; DESIGN.md §11.11, by design/source | decided; on branches |
+| 17 | [Commands that wait for the person, and runs that nobody watches](#17-commands-that-wait-for-the-person-and-runs-that-nobody-watches-co-301) | CO-298, CO-299, CO-301 | 2026-12-30 | DESIGN-COMPUTE.md §29.10, §33.5, §33.8, §33.16, §34.6, §61.5, §61.7 and Appendix K | decided; on branches, not tested yet |
+| 18 | [Mail that an agent sends](#18-mail-that-an-agent-sends-co-296) | CO-296, CO-297 | 2026-12-30 | DESIGN-COMPUTE.md §7.12, §23.4, §34.6, §61.4 and Appendix K; DESIGN.md §16.5, §16.6 and §16.8, by design/source | decided; on a branch |
+| 19 | [`ur calc` and `curl`](#19-ur-calc-and-curl-co-270) | CO-270, CO-291 | 2026-12-30 | DESIGN-COMPUTE.md §61.4 and a new §22.14 | decided; on branches |
+| 20 | [A Go app opens a file by its path](#20-a-go-app-opens-a-file-by-its-path-co-277) | CO-277 | 2026-12-30 | DESIGN-COMPUTE.md §31.5 and §58.5 | decided; on a branch |
+| 21 | [How agents and people use a tool that Bot put online](#21-how-agents-and-people-use-a-tool-that-bot-put-online-co-262) | CO-262 | 2026-12-29 | DESIGN-COMPUTE.md §25.4; DESIGN.md, by design/source | decided, part of the first release; the first parts are written |
+| 22 | [The network's language and time zone](#22-the-networks-language-and-time-zone-co-265) | CO-265, CO-295 | 2026-12-29 to 30 | DESIGN-COMPUTE.md §6.5, §31.5, §33.8, §41.9 and §61.4; DESIGN-UI.md A10 | decided; on branches |
+| 23 | [The tunnel's helper](#23-the-tunnels-helper-co-258) | CO-258 (owner decisions 1718 to 1722); CO-293, to be written when it is built on all three systems | 2026-12-29 | DESIGN.md §17.11.1; DESIGN-COMPUTE.md §38.7, §38.8 and §38.12 to §38.16; [TUN.md](TUN.md) | on `sidecar`, not reviewed yet |
 
 **The rest of the fold of entries 1 and 2.** The changes for long sessions (CO-187, 2026-12-22) had no entry here. The same fold wrote them into DESIGN-COMPUTE.md §7.6, §7.7, §24.5 and §24.6, with [the LONG tests](INTEGRATION.md#long-1).
 
@@ -1379,3 +1418,854 @@ All before the first release.
 ### Research
 
 - mvdan.cc/sh v3.15.0: its handlers were read and used in the trial of 2026-12-28. No papers were used.
+
+## 11. Local models, and our own build of their engine (CO-255)
+
+### The owner's words
+
+> CO-255: "let's start a session optimization run for the qwen models in parallel to the gemma models. I think we should plan to have an optimized session context per model" and "i also think perhaps qwen should be our default local model" (2026-12-29). CO-263 replaced the second sentence the same day.
+
+> CO-259, asked whether Bot should choose a private model by the kind of work by itself: "Yes, but ask before spending" (2026-12-29)
+
+> CO-260: "i think we should fork the engine and use our patch. every patch needs a deterministic root cause test that fails without and passes with, to isolate the root cause failure, following connect/CODESTYLE.md" (2026-12-29)
+
+> CO-263: "for english tasks, i tihnk the auto model selector should use bolt (requires confirmation). i think the default should be gemma. i think qwen is a good option for people to be able to manually select to try" (2026-12-29)
+
+> CO-266, on an engine of our own that uses the graphics chip on every platform: "yes please do this if it makes it faster" (2026-12-30)
+
+> CO-271, on LiteRT-LM's open issues #4641 and #5301: "go ahead and fix these on our fork with tests" (2026-12-30)
+
+> CO-272: "`Apple's Neural Engine:` i want to use this on apple, the power savings is very important. if there is something similar on android i want to use it also", and later that day: "for simplicity let's table the neural engine for now and revisit that after launch. we can have a faster version at launch" (2026-12-30)
+
+> CO-274: "the source should be a public fork, but i want to bundle litert-lm into sidecar. why can't it be bundled?" and "i want it bundled on all platforms" (2026-12-30)
+
+> CO-282: "sounds good to include the fixes that speed up our engine with the goal of parity with google's version" (2026-12-30)
+
+> CO-285, on five steps for speed: "this sounds good". CO-286, on four steps for memory: "sounds good". CO-287, on Google's open change #4356: "let's do it". CO-288, on the format of saved conversations: "sounds good. let's use the standard format" (2026-12-30)
+
+> CO-290: "the model preparation and packaging we do […] needs to be put into a program at factury/localmodel/main.go so that we can record all the steps and optimizations. the localmodel program should compile into a binary that we send to a remote host to run the optimizations. it should include all the table layout changes etc" (2026-12-30)
+
+> CO-304, on NVIDIA's second model that lets Bolt write faster: "we can ship it. move forward" (2026-12-31)
+
+**Status.** Decided. None of it is on `sidecar` yet. The table under "Where it stands" says what is written.
+
+### Summary
+
+**Which model does what.**
+
+| Model | Its part |
+|---|---|
+| Gemma 4: E2B on phones, E4B on computers | the default |
+| Bolt, NVIDIA's Nemotron 3.5 Bolt E4B | what a network in English is recommended on a laptop or a desktop. The person confirms the download. This stays off until Bolt, with the repaired tools, has done at least as well as Gemma |
+| Qwen3.5, 2B and 4B | for people who pick it by hand |
+
+- **Each model starts with a text and tools of its own** (CO-255), tuned on that model alone. A model without one starts with the text that every local model gets. What all of them are told is the same.
+- **Bot picks a private model by the kind of work** (CO-259). It chooses among the privacy labels that are on, says which model it took, and a pick of the person's own always wins. The first time a job needs a model that costs credits, it asks, and remembers the answer.
+
+**The engine is ours to build.** It is Google's LiteRT-LM v0.21.0 (Apache-2.0) with a few small patches, for three reasons: faults that matter to us are open there, we want the graphics chip on every platform, and Bolt and Qwen need things that the released engine doesn't have.
+
+- **One commit for each patch,** with a test that fails without it and passes with it (entry 15). A file in the fork, PATCHES.md, says for each what was wrong, which issue it belongs to, and when it can be dropped.
+- **The source is a public fork.** It is to be public before the first release that carries this engine. It isn't yet.
+- **The engine comes inside `ur`'s own download and inside each app** (CO-274). Only a model's weights are fetched later. It stays a file of its own beside `ur-engine`, apart from the person's keys, and is replaced together with `ur`. Each library is signed first, then its SHA-256 goes into the manifest, then `ur` is built.
+- **The graphics chip where it is faster, else the processor** (CO-266). `ur doctor` says which one runs the model, and why.
+- **Neural chips wait until after launch** (CO-272).
+
+**Speed and memory.** The goal is Google's own speed (CO-282), with the same answers. A patch for speed is proven by counting what it saves, and timed beside that. One that brings less than 3%, or slows another chip, isn't kept.
+
+- *Speed* (CO-285): work that follows the text that is there and not the context asked for; a long opening read once and saved; the kind of Apple chip told to the engine; Qwen's and Bolt's files built anew; cheaper rounds of guessing.
+- *Memory* (CO-286): text sent to the graphics chip in small batches; no work on the empty part of the context; large tables read from the disk; the second copy of the weights let go.
+- *Table rows asked for ahead* on Macs and iPhones (CO-287), kept only if our own measurement shows a gain.
+- *Saved conversations* use Google's checkpoint format, with our encryption around it (CO-288): a key for each conversation, locked by the device's key, and nothing of the text in the clear.
+- *Guessing ahead.* A small second model guesses the next words and the large one checks them all at once. Gemma's files bring theirs. Bolt's is NVIDIA's DFlash, under the OpenMDW-1.1 license, which goes beside the file with its origin (CO-304). It is on by default only if it is measured to be faster. Qwen's stays out until it is.
+
+**One program prepares the model files** (CO-290), `localmodel` in our factury repository. It is a single binary that is sent to a remote host. Each model is a list of steps, each with its inputs, their SHA-256 and the proof that it worked. Each optimization, changed table layouts among them, has an entry of its own: what it changes, why, what it was measured to give, and what it could break. Every run writes a record.
+
+### Where it stands (2026-12-31)
+
+| Part | State |
+|---|---|
+| A start of its own for each model | on a branch. The tuning and the comparison are not finished |
+| Bot picks the model | designed |
+| The engine inside `ur`, the manifest and `ur doctor` | on a branch |
+| The fork's first patches, #4641 and #5301 among them | written, each with its test. The check that takes every patch out and in again hasn't run over all of them |
+| Builds of the engine | for Macs with an Apple chip only, not signed. Windows, Linux, Intel Macs, iPhone and Android are to be built and measured |
+| Gemma's guessing ahead | on a branch and off, until the rule for long texts on E2B is in |
+| Bolt's files and its second model | being converted |
+| Speed and memory | in part written in the fork |
+| `localmodel` | on a branch of factury |
+| Bolt in English | on a branch, switched off (entry 22) |
+
+### Where it goes
+
+DESIGN-COMPUTE.md §6.5 (the engine, its files and the models), Q-INFER-2 and D-INFER-2, §60.7a (a start for each model), and for CO-259 Q-PICK-14 and R-INFER-3.
+
+**What changes there:**
+
+1. §6.5 has the engine downloaded at the first use of a local model. It comes with `ur` and with each app instead.
+2. §6.5 keeps guessing ahead off beside copies of a conversation, for #4641 and #5301. With our build it may be on.
+3. Q-INFER-2 has a second engine as the way out of a broken release. A patch in our fork is the first way now.
+4. Q-PICK-14 has a run without a pick use the person's default, or the free local model. Bot may choose another private one, by CO-259.
+5. The download of `ur` grows. Going by Google's libraries, compressed: 16 MB for macOS on Apple chips, 51 on Intel, 32 and 29 for Linux on x86-64 and arm64, 22 and 17 for Windows.
+
+### Tests
+
+| Test | It holds when |
+|---|---|
+| **Every patch** | its test fails on the engine without it, for the reason that the patch names, and passes with it |
+| **Each local model has its own start** | an agent on a model gets that model's text and tools, and one without its own gets the common ones |
+| **The same answers** | with guessing ahead and without it, for the same questions, each tool call is the same |
+| **The engine is the pinned one** | `ur-engine` loads no library whose SHA-256 isn't the manifest's |
+
+### Open
+
+- Whether Bolt does as well as Gemma, and so when it is recommended in English.
+- Which platforms are faster on the graphics chip. Only a Mac with an Apple chip has been measured.
+
+### Research
+
+- LiteRT-LM, its releases and its issues and changes #3165, #4356, #4641, #4983, #5046, #5202 and #5301: github.com/google-ai-edge/LiteRT-LM. No papers were used.
+
+## 12. Local models on ur.io, by our own engine (CO-275)
+
+### The owner's words
+
+> CO-275: "you will need to build the web engine. i just checked with the other developer and it is not done yet" (2026-12-30)
+
+> CO-281, asked whether ur.io uses Google's web version or ours: "i want to use our version on the web, since we are also adding support for qwen and bolt" (2026-12-30)
+
+> CO-283: "it sounds like we need web versions for all the models" (2026-12-30)
+
+> CO-284, asked whether the web should have one light model alone: "i want web versions of all the models, to use on non-desktop apps" (2026-12-30)
+
+**Status.** Decided, for a version after the first release. Nothing waits for it. A trial in real browsers comes first, and nothing is built into ur.io before it passes.
+
+### Summary
+
+- **A page runs our build of LiteRT-LM** (entry 11), compiled for the browser, with the same patches as `ur` and the apps. Google's ready-made web engine is what we measure ours against. It never ships, and nothing falls back to it by itself. Where ours can't be built, the owner is asked.
+- **Each model has two forms** (CO-284):
+
+| Form | Who uses it | What it is made for |
+|---|---|---|
+| web | ur.io on a computer, the phone apps and the tablet apps | little memory: the weights in parts of their own, tables as small as the quality allows |
+| desktop | the desktop apps and `ur` | quality |
+
+- Where the web form is as good, one file serves both. The models are Gemma 4 E2B and E4B, Qwen3.5 2B and 4B, and Bolt.
+- **A device is offered only what fits it,** by the memory that it has. A phone's browser still runs no local model (CO-48). The app does it there.
+- **The page's engine holds no key** and fetches nothing from other companies, as DESIGN-COMPUTE.md §6.5 has it.
+
+### What was tried
+
+On one Mac with an Apple M1 Max, in Chrome 159, on 2026-12-30:
+
+- Our build answers. With Gemma E2B it writes as fast as Google's build does with the same file: 61 tokens a second against 62, with a context of 8,192 tokens.
+- A long context costs too much memory with the file that the apps use: over 8 GiB at 32,768 tokens, where the trial allows 6.5. The memory fixes of entry 11 are for this. The limit stays as it was set.
+- The other browsers, Edge and Safari, have not been tried with our build.
+
+### Where it stands (2026-12-31)
+
+| Part | State |
+|---|---|
+| The trial, with its limits set beforehand | on a branch, `sidecartest/webenginetrial`. It is running |
+| Our build for the browser | works in Chrome. Not part of any release |
+| The web forms of the models | Gemma E2B's and Qwen 2B's load in Chrome. The others are being made |
+| ur.io's part: the page's Worker, the downloads and the model list | in part on a branch, not joined to the page |
+
+### Where it goes
+
+DESIGN-COMPUTE.md §6.5, "In the browser", with D-INFER-9 to D-INFER-12.
+
+**What changes there:**
+
+1. D-INFER-9 and "In the browser" name LiteRT-LM's web engine. It is our own build of it.
+2. "The apps' engine and GPU files keep one name, one file and one hash a model" becomes: each model has a web form and a desktop form, and they are one file where that costs no quality.
+
+### Tests
+
+| Test | It holds when |
+|---|---|
+| [SITE-2](INTEGRATION.md#site-2) | a private model answers in the browser |
+| [SCOPE-15](INTEGRATION.md#scope-15) | the page uses one engine, for the models and for the safety check. The second half can't hold as things are (Open, below) |
+| **The trial** | in Chrome, Edge and Safari, each model loads, repeats every digit of its numbers, calls tools rightly, stops when told to, and stays within its memory at each length of the context |
+
+### Open
+
+- **The safety check on ur.io.** Its small model has another format, which this engine can't run. As long as that is so, it is off on ur.io, and each act that a stranger's text could have led to asks the person.
+- **What happens if only Safari fails.** The recommendation is that Chrome and Edge go on, and that the page says why in Safari and offers the app.
+- **Which form of Bolt fits a browser.** Its desktop form is 7.2 GB, and a page has at most 4 GB of memory for the engine.
+
+### Research
+
+- LiteRT-LM's source at v0.21.0 and its published web package, `@litert-lm/core` 0.21.0. No papers were used.
+
+## 13. Several sessions at once on one local model (CO-294)
+
+### The owner's words
+
+> CO-294: "running multiple sessions at once is most interesting for us. for example if the weights are loaded, can we add some small memory to get more throughpout, or pipeline?" (2026-12-30)
+
+> On five steps to get there: "these sound good. when there is just one session, the speed should be comparable to what we have now" (2026-12-30)
+
+> "the engine design will have to support adding multiple prompts at once, and async getting their output, rather than a synchronous call. the async mode will allow the parallelism and pipelining internally" (2026-12-30)
+
+> Asked whether other agents should go on slowly while the person's answer is written, with about a fifth of the time: "accept recommendation" (2026-12-30)
+
+> "can we keep the session header in memory always to just reuse?" (2026-12-30)
+
+**Status.** Decided. The first two pieces are written in Go, on a branch. Not all of their tests have run yet.
+
+### Summary
+
+A local model's weights are large, and a conversation beside them is small. So one loaded model can serve several agents. Today it serves them one after another, and an agent that comes back from a tool has its whole conversation read again, because another agent's call closed it.
+
+**Five steps, each useful alone:**
+
+1. A conversation that waits is kept, and its next turn reads only what is new.
+2. Sessions take turns in small pieces: a piece of a prompt, or a word.
+3. Two sessions share the graphics chip: it works for one while the processor chooses the other's next word.
+4. Several sessions go through the model in one step, with Gemma first.
+5. The same for Qwen and Bolt.
+
+**Prompts go into a queue, and each answer comes on a stream of its own.** Handing in a prompt returns at once. Each answer can be stopped, has its own deadline and priority, and one place inside decides who is next. So the callers don't change from step to step. The same form serves `ur`, the apps' own engine and the page's Worker.
+
+**The rules:**
+
+- **One session alone stays as fast as it is now.** This is measured before and after each step: the speed, the time to the first word and the memory. More than about 3% slower means that the step isn't done.
+- **The person goes first.** While an answer to them is read or written, all other agents together have a fifth of the time. With nobody else at work the answer has all of it.
+- **Kept conversations are bounded:** at most 8 beside the running one, in at most an eighth of the device's memory. A phone keeps one, of at most 512 MiB. When memory is short, other agents' conversations go first and the person's last. One that went is read again from its saved messages.
+- **Networks never share.** What was read for one network is never handed to another, not even the same opening text.
+- **The start of a session,** its text and its tools, is read once and copied for each new conversation. That is done only where the engine keeps the copies of that model apart. LiteRT-LM v0.21.0 doesn't for a model with a running state such as Qwen3.5 (issue #3165), so there each conversation is read whole. Our fork mends it.
+
+### Where it stands (2026-12-31)
+
+| Part | State |
+|---|---|
+| The queue, and conversations that are kept | on a branch, for `ur` and the apps. Not all of the tests have run |
+| Turns in small pieces | written in the fork of entry 11, in part never run |
+| Two sessions on one chip | designed. It is tried only if the chip is idle for at least 15% of a step |
+| Several sessions in one step | designed |
+
+### Where it goes
+
+DESIGN-COMPUTE.md §6.5, "Sharing one model" and "The start of a session is read once", and Appendix K's K-11.
+
+**What changes there:**
+
+1. "One conversation per engine handle" goes. That rule was for issue #2807, which v0.21.0 no longer has.
+2. K-11: a waiting agent keeps its conversation. It still waits for its turn between whole calls until step 2 is in.
+
+### Tests
+
+| Test | It holds when |
+|---|---|
+| **No words of another** | conversations side by side, each with a secret word of its own, never say another's, on every model |
+| **Only what is new** | an agent that comes back from a tool has only the tool's result read |
+| **Networks apart** | nothing that was read for one network is used in another |
+| **One alone** | one session is within 3% of the speed, the first word's time and the memory that it had before |
+| **A stop is one session's** | stopping one answer leaves the others going |
+
+The tests of the Go code use a stand-in for the engine. The first and the fourth also run on the real models.
+
+### Open
+
+- Nothing for the owner. The figures of steps 3 to 5 are estimates until they are measured.
+
+### Research
+
+- LiteRT-LM's source at v0.21.0, its issues #2807 and #3165, and its changes #5314 to #5316, which run several sessions in one step for NVIDIA on Linux. No papers were used.
+
+## 14. Tools that take the work, and show what they did (CO-261)
+
+[TOOLSTYLE.md](TOOLSTYLE.md) holds the rules that came out of these decisions, 16 of them. It is what a tool is built and reviewed by. This entry has the words behind the rules and says what is built.
+
+### The owner's words
+
+> CO-261: "again following postels rule, our tools should be able to read ur://... or /evs/... or /... as the same path" (2026-12-29)
+
+> CO-264: "again, the final session and tool calling tests should be kept as end to end tests, which help us catch regressions in the tool chaining and session context. our evs path should be called an "evs path" and the docs should list all the forms it can take. We should standardize how dates are formatted, ids are formatted, etc. the /mail/<thread name> has a date and even that should format the date standard" (2026-12-29)
+
+> CO-267, on three proposals: show what just changed, never answer for the person, suggest the next step: "go ahead with all of these. the search offering nearby matches with stats on how much they match would be very useful given we likely have that data from the search pass" (2026-12-30)
+
+> CO-269: "understood but i want us to try to get as close to 100% as possible. i do think that the more we clean up the output and improve the tools, the better the model will get. […] if this is from a search output, perhaps we need to make sure we include the column headers in the search output" (2026-12-30)
+
+> CO-278, on preventing a mistake in place of explaining it: "yes our tools need better input and error checking. what are the areas we can improve?" On who counts as an agent: "this is fine. it makes sense that the `ur bash` session is marked as agent or not". "perhaps in agent mode, whole word should be the default?" (2026-12-30)
+
+> CO-280: "shouldn't every change in agent mode provide a summary of what changed, including when nothing changed?" (2026-12-30)
+
+> CO-289: "being too specific for the counts would lead to really complex designs to cover all use cases. if there is no plan perhaps we do something more generic like show files read/written/still open, tools called, approval counts" and "the app harness uis should show this status info also" (2026-12-30)
+
+> CO-302: "i agree tha tsuggestions should match the input style for paths, ids, dates, etc." (2026-12-31)
+
+> CO-303: "i think we should extract a style guide from the input and apply it to all output. that goes gainst postel's rule of a single canonical output, but i think it fits how the model works better" (2026-12-31)
+
+> On the style guide itself: "create sidecar/TOOLSTYLE.md as the tool style guide. The rule that the output should match the style of the input should be the first rule in it." and "add agent mode and edit summaries and suggestions to sidecar/TOOLSTYLE.md" (2026-12-31)
+
+**Status.** Decided. TOOLSTYLE.md is on `sidecar`. Most of the code that follows it is not.
+
+### Summary
+
+- **A path in any of its forms is one path.** `/evs/boat/log.md`, `evs/boat/log.md`, `/boat/log.md` and `ur://boat/log.md` name one file in every tool. It is called an evs path, and `ur help paths` is to list its forms. Rights, approvals and the record go by the file that it names, so no way of writing a path gets around a rule. Where a path could mean two files, a read takes it as it is written, and a change is refused with both named.
+- **The form of the answer is the caller's** (CO-303). CO-253 and CO-264 gave each thing one written form. That form is now for what the input doesn't show, and for what programs or other people read.
+- **An agent's change is summed up,** with the lines that went and came, also when nothing changed (CO-280). The summary goes by the files as they are afterwards.
+- **A change is looked at before it is made** (CO-278). In an agent's session, replacing `4` leaves `41` alone, and the answer names what was left with the command that takes it too. Whole words didn't become the default: counted over recorded sessions, that would have hidden lines that were wanted. Whole numbers did, for changes only.
+- **A search in vain says what is near** (CO-267): which files hold how many of the words, the nearest spelling, and an older version of a file that still has the text. It comes from the pass that ran, and never from a file that the caller may not read.
+- **A table's line comes with its columns** (CO-269), and files that look alike with what sets them apart, such as their number of rows and their first and last day.
+- **A run without a plan shows counts** (CO-289), in the apps and in the terminal: "12 files read · 3 written · 1 open now · 41 tool calls · 1 approval waiting". The Harness counts them. No model reports them or reads them.
+- **An agent's session is marked once, as it starts** (CO-278). A person who types gets the real commands' behavior.
+
+### Where it stands (2026-12-31)
+
+| Part | State |
+|---|---|
+| TOOLSTYLE.md; one reader and one writer for paths, ids and times (CO-252, CO-253) | on `sidecar` |
+| The final check knows a file by any form of its path | on `sidecar` |
+| Every form of an evs path in every tool | on a branch |
+| What changed, what is near, columns, files that look alike | on a branch |
+| The look before a change, whole numbers, a summary after every command that can change something | on a branch |
+| The counts | on a branch, for the Harness and the terminal. The apps' line is still to come |
+| The caller's style: suggestions first, then all other output | begun on a branch |
+| `ur help paths`; the mailbox's folders by day (`2026-12-19-lamps-for-saturday/`) | designed |
+
+### Where it goes
+
+DESIGN-COMPUTE.md §31.5 (all tools), §32 (searches), §61.4 and §61.7 (`ur bash`) and §34.12 (the counts); DESIGN-UI.md for the line with the counts.
+
+**What changes there:**
+
+1. §31.5, "One written form for each thing", becomes the form that is taken when the input shows none (CO-303).
+2. §31.5 writes times in UTC. They are in the network's time zone (entry 22).
+3. §61.2 names mail folders `20261219-…`. They are `2026-12-19-…`, and a message is `2026-12-19-09-00-ines-alder.eml`.
+4. §61.2 has `grep -r` ask the search index, and §61.4 has it read every file. The second is right, and it is what the code does.
+
+### Tests
+
+| Test | It holds when |
+|---|---|
+| **One path in every form** | each tool that takes a path reads, writes and refuses the same for all its forms. The list of tools is the tools' own, so a new one can't be left out |
+| **A tool shows what it did and what is near** | a change and a search in vain answer as above, and the real commands' own output stays the same to the byte |
+| **Every change is said, and that there was none** | a command that can change something and says nothing fails the test |
+| **An agent's change is looked at first** | nothing is half done, and a person's session has the real `sed` |
+| **A run without a plan shows what it did, in numbers** | the counts are right for a run, its sub-agents and a run that goes on later |
+| **Whole sessions** (CO-264) | recorded chains of calls are played again without a model at every build. The scenarios with a real local model run before a release |
+
+### Open
+
+- Amounts in other units, "30 minutes" for a search that asks for `0.5 h`: to be shown beside a result, never as one, and only if it helps on tasks that it wasn't made for.
+
+### Research
+
+- Recorded sessions of our own were counted. No papers were used.
+
+## 15. The tools first, and a test for every failure (CO-268)
+
+### The owner's words
+
+> CO-268: "i want our first goal to be to get bolt to 100% success on the tasks with general tool fixes, and then we can do the brnchmarks with gemma. using broken tools for the benchmarks is just a waste of time" (2026-12-30)
+
+> CO-269, on how to read a failure: "for each failure, i want you to do this step by step analysis of the inputs and outputs of each tool call to make sure we don't miss anything" (2026-12-30)
+
+> On all failures, without a number: "Add deterministic root cause failure tests for all failures so that we can prevent regressions, following connect/CODESTYLE.md" (2026-12-30)
+
+**Status.** Decided, and how the work is done since. Bolt doesn't pass all practice tasks yet, so the comparison of the models hasn't begun again.
+
+### Summary
+
+**The order.** A small local model shows the faults of our tools sooner than a large one, which works around them. So the tools are mended until Bolt passes the practice tasks of `bench/session` three times in a row. Then the models are compared.
+
+- **A mend is general.** It helps a kind of call for anybody's files. No code, text or answer knows a practice task, and a test looks for that. Tasks that the menders never see show whether it holds.
+- **Not by easier tasks,** longer limits, more tries, or a text that tells the model the trick.
+- **Every failed run is read call by call:** what went in, what came out, and what the answer should have said.
+
+**The rule for every failure of ours,** wherever it is found: a tool, the shell, git, the engine, the tunnel, an app or the site. CODESTYLE.md in the `connect` repository has the rule under "Bug fixes" and "Tests". In short:
+
+1. No mend is done without its test. The test fails before the mend and passes after it, and both are seen: the mend is taken out, and the test fails for the right reason.
+2. It tests the cause where the fault can be seen. For a tool that is the call as the model wrote it, by the real way in, and then the whole answer and the files as they are afterwards.
+3. Nothing in it is left to chance: no model, no network, no sleep, no clock but the test's own. An order of events is forced and not hoped for.
+4. Sibling commands and other systems are looked at for the same thought, and go into the same test.
+5. One sentence above the test says what went wrong for a person. The data is made up.
+6. A mended test needs no test of its own. A model's own mistake isn't a bug, but what our tool answers to it is tested.
+7. A finding on security that isn't mended yet stays out of public branches, its test too.
+
+### Where it stands (2026-12-31)
+
+| Part | State |
+|---|---|
+| The rule in short, for tools | on `sidecar`, TOOLSTYLE.md rule 16 |
+| The mends of what was found on `sidecar` itself, with their tests | in part on `sidecar`, the rest on a branch |
+| The practice tasks, the runner and the other mends with their tests | on branches |
+| A test for every failure found before the rule | being written. Some causes have none yet |
+
+### Where it goes
+
+DESIGN-COMPUTE.md §31.4 (the bench) and §60.7a, and INTEGRATION.md for the sessions with a real model (CO-247).
+
+### Tests
+
+| Test | It holds when |
+|---|---|
+| **No text of ours knows a practice task** | no name, number or sentence of one is in any text, code or answer that ships |
+| **The practice tasks are sound** | each can be solved by the tools alone, and its judge tells a right result from a wrong one |
+
+### Open
+
+- When the comparison of Gemma, Bolt and Qwen runs. It waits for the tools.
+
+## 16. Git and repositories in an agent's hands (CO-273)
+
+### The owner's words
+
+> CO-273: "each `/evs/<name>` should have a `/evs/<name>/.git/...` so that the `git` command works in the `/evs/<name>` dir", "i'm talking about our bundled git and run in `ur bash`" and "i mean if our git sees a .git/config with a ur:// repo, it can reolve that repo internally. that is the basic change to the git command". Later that day: "git should look in the parents all the way up to the root for .git" (2026-12-30)
+
+> CO-276, asked of a new repository whether an agent should be able to ask for it: "Agent asks, you approve (Recommended)" (2026-12-30)
+
+> CO-279, of agents that were told to push seldom: "i don't see why pushing frequency matters for us. we buffer everything in evs so this doesn't matter" (2026-12-30)
+
+> CO-292, on three things that agents stumbled over, a line that no tool could add, a file that was emptied by the command that reads it, and "Permission denied" for a change in a Git repository: "yes fix these" (2026-12-30)
+
+**Status.** Decided. git in a folder of `/evs` is on `sidecar` as CO-244 has it. What this entry adds is on branches.
+
+### Summary
+
+**git finds the repository by itself** (CO-273). In `/evs/plum` and in every folder below it, our git reads `.git/config`, sees the `ur://` address there, and asks EVS for that repository, by the caller's own rights each time. A config that an agent wrote, or that came with a clone, opens nothing that the caller may not read.
+
+**An agent's run has one working copy of a Git repository.** Its first change or first git there makes the copy, and from then on every tool of the run sees the same files. Nobody else sees them before `git push`. A run that would end with changes that nobody else has is told so once, with the command that is missing.
+
+**An agent may ask for a new repository** (CO-276). `ur repo create attic` shows the person a card with the name and what it is for. `mkdir /evs/attic` and `git init` do the same where the person's own words have that name or ask for a new repository. Any other name is refused at once, so a mistyped path makes nothing. The person alone makes it. The command waits for the answer (entry 17).
+
+**A push to an outside host is kept until the person answers** (CO-279):
+
+| Moment | What happens |
+|---|---|
+| the agent pushes | the commits are kept, encrypted, in the agent's own repository. The command ends well, and says that the host doesn't have them yet |
+| it pushes again | the card shows the newest state of that branch. There is one card and one notification for a branch |
+| yes | exactly what the card showed is sent, also when the run is over. If the host's branch moved meanwhile, nothing is sent |
+| no | nothing is sent, and the agent hears it |
+| no answer in 7 days | the push is listed under "Left open", where it can be asked again or dropped |
+
+**The three things of CO-292:**
+
+- `edit` can add a line after another one or at the end, without writing the file anew.
+- In an agent's session a command may write the file that it reads. `sort list.txt > list.txt` sorts it, where every Unix shell empties it. If the command fails, the file stays as it was. A person's own shell stays as bash is, and says why the file is empty.
+- A Git repository that an agent only looked at before can be changed as any other. The working copy is made at that moment.
+
+### Where it stands (2026-12-31)
+
+| Part | State |
+|---|---|
+| git in a folder of `/evs` (CO-244), and that a working copy with work of its own is never removed | on `sidecar` |
+| git by the folder's `.git/config`, and one working copy for all tools of a run | on a branch |
+| A new repository by request | on a branch |
+| The three things of CO-292 | on a branch |
+| Kept pushes | on a branch. No test has run |
+| The apps' part of the cards | to be built |
+
+### Where it goes
+
+DESIGN-COMPUTE.md §61.2, §61.3 and §61.7 (the folder, the working copy, new repositories), §57.3 with a new §57.3.1 (kept pushes), §16.3 and §31.5; design/source for DESIGN.md §11.11.
+
+**What changes there:**
+
+1. [Owner decision 1176](DESIGN.md#od-1176) refuses agents a new repository. For this one act an agent may ask now, and the person alone makes it.
+2. §57.3 has the push's call wait for the answer. It ends at once, and the push is kept. That what is approved is what is sent (R-GITH-6) stays.
+3. §61.2's working copy is one for each agent's run. It is the same one for the file tools, the shell and git.
+
+### Tests
+
+| Test | It holds when |
+|---|---|
+| **git in a folder** ([SHL-14](INTEGRATION.md#shl-14)) | a file changed, committed and pushed is on another device after the push and not before. git works from a folder below too |
+| **An agent asks for a repository** | nothing is made before the yes. One yes makes one, and a no makes none |
+| **A push is kept until its person answers** | what is sent is what the card showed, also after a restart |
+| **One card for a branch** | a second push changes the card, and tells the person nothing twice |
+| **A command that writes the file it reads** | the file has the result, or is as it was |
+| **An edit adds a line** | nothing else in the file changes |
+
+### Open
+
+- What `/evs/plum` is inside an enclave. Nothing of the working copy is built there.
+- **CO-300** is given out. It is written down here when it is built.
+
+## 17. Commands that wait for the person, and runs that nobody watches (CO-301)
+
+### The owner's words
+
+> CO-301: "th alternative to telling the model to wait is for the tool to just block until it has permission. yes would continue, no would exit with error, timeout would exit with error. would that be easier?" Asked how long, where nobody is there: "Up to 24 hours (Recommended)" (2026-12-30)
+
+> CO-298, asked whether agents should lose the tool for asking questions in runs that nobody is watching: "accept recommendation", which was yes (2026-12-30)
+
+> CO-299, asked whether a scheduled task should finish right away when only its push is waiting: "Finish right away (Recommended)" (2026-12-30)
+
+> CO-278, on questions that a model overlooks: "if bolt ignores these confirmation prompts, are there other places we do a confirmation prompt where we could have better rules instead?" (2026-12-30)
+
+**Status.** Decided. Written on branches. The tests of the waiting are waiting for their turn, and those of CO-298 and CO-299 haven't run.
+
+### Summary
+
+**A command that needs the person's yes stands still until it has it** (CO-301). Until now the call ended, and the model was told to go on with other work and wait for a message. Models then went on as if the thing had been done, or did it twice. Now the tool waits, and the model has nothing to plan:
+
+| Answer | Exit code | What follows |
+|---|---|---|
+| yes | 0 | it is done, and the script goes on with its next line |
+| no | 1 | one line says what wasn't done |
+| none within 24 hours | 124, as `timeout` has it | nothing is done, and the request is closed. A later yes does nothing |
+
+- **The run's time and turns stand still** meanwhile, and so do the limits of the script and of `timeout`. The graphics chip and the conversation's memory go to others. The run's line says "waits for you: …", and the card says until when it can be answered.
+- **Others go on:** the run's other agents, its background jobs, and what a script puts behind `&`.
+- **The same command again** waits on the same card. One yes does the act once. A no holds for the rest of the run.
+- **Where it can't go on waiting** in its place, the script ends with 1 and says what is done and what didn't run. That is so when the person writes to the agent, when sidecar restarts, when a phone closes the app, or when another maker's harness stops the command. The request stays open for the rest of its 24 hours. What the person writes is never taken for the yes. This point is the lead's answer, open to the owner's word.
+- **In a harness of another maker** the command waits too. It says at once, in one line, what is being asked, and that the model needn't ask again.
+- **A change held as a likely mistake** (entry 14) isn't a permission. It is told at once, since the model can put it right by itself.
+
+**In a run that nobody watches the agent can't ask** (CO-298). It doesn't have `ask_person`, and its opening note says that nobody is there. It does all that needs no answer, leaves what only the person can decide, and names that in its last message. Once the person opens the run and writes, the agent has the tool from that prompt on.
+
+- Runs of an app's agent, or of one that was opened at a terminal, keep the tool while the person is away. A question then decides nothing: the answer is that nobody is there, and it names none of the options as chosen.
+- What a file, a mail or a page asks to have deleted waits for the person (TOOLSTYLE.md, rule 15).
+
+**A scheduled run ends when only its push still waits** (CO-299). It reads "Done, push waiting for your yes". The push is kept for 7 days (entry 16). Any other act that needs the person holds the run for up to 24 hours, or for the schedule's own limit where that is shorter.
+
+### Where it goes
+
+DESIGN-COMPUTE.md §34.6 with D-PAR-2 (calls that wait), §29.10 (schedules), §33.5, §33.8 and §33.16 (questions), §61.5 and §61.7 (`ur bash`), and Appendix K.
+
+**What changes there:**
+
+1. D-PAR-2, "Parked, not waiting": a call that needs the person's yes waits where it was made. Parking stays for what can't wait there, and for what is parked from the start: a push to an outside host, a file that the person edits, a secret that they type, the review of a delivery, and later work with a time limit.
+2. §61.5 has a script end at the first act that needs the person. It goes on after the yes.
+3. Q-INTENT-1 (CO-66) has a run without anybody take the recommended answers and list them. It takes none (CO-298). Runs with somebody there are as before.
+4. CO-51 and CO-68 have a scheduled run wait for every act. A push to an outside host doesn't hold it any more (CO-299).
+
+### Tests
+
+| Test | It holds when |
+|---|---|
+| **Yes, no and time over** | each ends as in the table above, on a clock of the test's own |
+| **Three lines, one press** | a script that makes a repository, moves a file into it and edits it there is done after one yes |
+| **A restart while it waits** | the act is done once or not at all |
+| **The same command twice** | there is one card, and one act |
+| **Nobody to ask** | a run that nobody watches has no `ask_person`, and has it from the prompt on at which the person is there |
+| **No answer is no choice** | a question that nobody answered names no option as chosen, to the model, in the result and in the record |
+| **A scheduled run ends while its push waits** | the run is done, and a yes in the next 7 days sends the push |
+
+### Open
+
+- Nothing for the owner.
+
+## 18. Mail that an agent sends (CO-296)
+
+### The owner's words
+
+> CO-296: "yes" (2026-12-30). The question was: "should an agent you're chatting with be able to send a mail once you approve it? Today only agents that were started specifically for mail can; any other agent can only write the text, and you send it yourself. I recommend yes: you'd see a card with the recipient, subject and full text, and nothing goes out until you press Send. If you're not there, the mail stays unsent."
+
+> CO-297, asked whether Claude Code, Codex, Grok and Antigravity should need a press for every mail: "one mail approval per session" (2026-12-30). A press for every mail was the recommendation.
+
+**Status.** Decided. Written on a branch.
+
+### Summary
+
+| Who asks | When the person is asked |
+|---|---|
+| an agent of ours, on any model | for every mail |
+| a connected harness, such as Claude Code | for the first mail of a session. After that, mail to members of the network and to approved recipients goes without a press |
+| a connected harness, to somebody new | each time |
+| a connected harness, once its session has read a stranger's words | each time |
+
+**The card shows the whole mail:** the sender, To, Cc and Bcc apart, the subject, the full text, and each attachment by name and size. What is sent is what was shown, to the byte. A mail too long for the card isn't asked about; the text can go along as a file.
+
+- **Nothing goes out without the press.** Until then the mail is a draft of the person's. It stays there after "Not now", and where nobody answers. The agent says that it wasn't sent.
+- **One card at a time** for each agent.
+- **Where the first yes of a session covers its later mail,** the card says so before it is pressed, and "Send only this one" stands beside "Send". A session that is started again, or gone on with, asks again. The person can take the yes back on any of their devices.
+- **MCP and the shell are one way:** `mail_send` and `ur mail send` go by the same yes.
+- **Agents whose launch named `mail_send`,** which were started for mail, keep the rules that they have.
+
+### Where it stands (2026-12-31)
+
+| Part | State |
+|---|---|
+| Our own agents, connected harnesses, and `ur mail send` in a script | on a branch |
+| The card in the apps | to be built |
+
+### Where it goes
+
+DESIGN-COMPUTE.md §23.4, §7.12, §34.6 and §61.4, Appendix K (K-29, K-146), and design/source for DESIGN.md §16.5, §16.6 and §16.8.
+
+**What changes there:**
+
+1. [Owner decision 280](DESIGN.md#od-280) lets a harness's session mail members and approved recipients without a press while it has read nothing untrusted. The first mail of a session needs one now.
+2. [Owner decision 613](DESIGN.md#od-613) lets `mail_send` ask for several mails at once by `uses`. That goes. The session's yes has its place.
+3. §23.4 offers `mail_send` only to agents whose launch named it. Every local agent may ask.
+
+### Tests
+
+| Test | It holds when |
+|---|---|
+| **An agent asks to send a mail** | nothing goes out without a press, and what goes out is what the card showed. A draft that the person changed meanwhile isn't sent by the press |
+| **A connected harness asks once a session for its mail** | the first mail waits, the next to a member goes, one to somebody new asks, and so does every one after a stranger's words and in a new session |
+
+### Open
+
+- Nothing for the owner.
+
+## 19. `ur calc` and `curl` (CO-270)
+
+### The owner's words
+
+> CO-270: "also we should probably have a calculator tool `ur calc ...` that can compute math expressions, and if the operator is missing, give a listing of all the supported operators, e.g. `mean(...)` maybe mean is missing" (2026-12-30)
+
+> On a port of `bc` in its place: "oh wait i like your proposal better". Then: "having a calc that understands tabular input by default is really useful, and i like being able to refer to column names and ranges like excel", "`amount2:amount11` should work also" and "i like calc being a subset of excel with some additional ability. that is how we should message it" (2026-12-30)
+
+> CO-291, on `curl` in `ur bash`: "yes. support as much of curl as is reasonable" (2026-12-30), and "`ur curl` also works?" (2026-12-31)
+
+**Status.** Decided. Both are written on branches. `ur curl` is being added.
+
+### Summary
+
+**`ur calc` is a subset of Excel, and more.** Both halves are always said.
+
+- *As in Excel:* functions by Excel's names with Excel's answers, and cells and ranges by letter, `C2:C11`. What it takes gives the answer that Excel gives. Where Excel and a calculator would read a formula in two ways, such as `-2^2`, it is refused with both spellings.
+- *Beyond Excel:* a column by its header, `sum(price)`, and a range by it, `price2:price11`; `where`; a row for each group with `--by`; several files as one table; and CSV, TSV, Markdown tables, JSON lines and plain numbers, from files or a pipe.
+- *Exact:* numbers are decimals of any length, so 0.1 + 0.2 is 0.3.
+- *What isn't there is answered with what is:* an unknown function with the nearest one and the list of all, and a wrong column with the columns that there are.
+- *Beside the number* it says what bears on it: which row it took for the header, which cells it passed over, and how many rows and days each file has.
+- `bc` stays in `ur bash` as GNU's, to the byte.
+
+**`curl` is curl 8 for HTTP and HTTPS** (CO-291): its options, its output, its messages and its exit codes. `ur fetch` gives a page as text, and `curl` gives the bytes.
+
+| Who | A read (GET, HEAD) | A send (a body, a form, an upload, any other method) |
+|---|---|---|
+| a person at their terminal | at once | at once |
+| an agent of our Harness | by the rules of `web_fetch`, which it shares | one card, one yes, one request |
+| a connected harness, by `ur bash` | at once, with the session marked as having read from outside | refused, with what works in its place |
+
+- The card shows the method, the whole address, each header and the beginning of the body. What looks like a password or a token is said by its length and never shown or recorded. One yes sends exactly those bytes, once.
+- An agent reaches no address of this computer or of the network around it. A person's own `curl` does.
+- A proxy, a certificate of one's own, `-k` and other protocols are refused, each in one line.
+
+### Where it stands (2026-12-31)
+
+| Part | State |
+|---|---|
+| `ur calc` | on a branch. It lacks `.xlsx`, times, and lookups between tables, and says so |
+| `curl` in `ur bash` | on a branch |
+| A `curl` that waits for the yes in its place (entry 17) | on a branch, not tested |
+| `ur curl` | being added |
+
+### Where it goes
+
+DESIGN-COMPUTE.md §61.4 for both, and a new §22.14 for `curl`.
+
+**What changes there:** §61.4 has `curl` answer with the name of `ur fetch`. It runs.
+
+### Tests
+
+| Test | It holds when |
+|---|---|
+| **A calculator that never guesses** | the examples of Microsoft's pages for each function give Microsoft's answers, and what could be read in two ways is refused |
+| **`curl` as curl does it, and one card for what an agent sends** | the output is curl's to the byte, no request leaves without its rule, and one yes sends one request |
+
+### Open
+
+- Signing in by `curl` to a tool that Bot put online (entry 21) comes later.
+
+### Research
+
+- Microsoft's pages on Excel's functions; GNU bc 1.07; curl 8. No papers were used.
+
+## 20. A Go app opens a file by its path (CO-277)
+
+### The owner's words
+
+> CO-277: "the ur bridge in go apps should support a basic file read and file write using the evs path spec, e.g. open('/evs/blah/b', 'r') or open('ur://blah/b', 'r'). it should support all the standard evs path variants" (2026-12-30)
+
+**Status.** Decided. Written on a branch.
+
+### Summary
+
+`ur.Open` opens a file of EVS by its path, for reading or for writing. What it returns is an ordinary Go file, so `csv.NewReader`, `io.Copy` and `fmt.Fprintf` take it.
+
+```go
+in, err := ur.Open("/evs/family/visits.csv", "r")
+out, err := ur.Open("ur://family/count.txt", "w")
+```
+
+- **The modes** are those of `open` elsewhere: `r`, `w`, `a`, `x`, and each with `+`. No mode means `r`.
+- **The paths** are every form of an evs path (entry 14), read by the one reader that all tools share. A path without any of them, `notes/a.txt`, is a file of the app's own source folder. `ReadFile`, `WriteFile`, `Remove`, `ReadDir`, `OpenFolder` and `Watch` read a path in the same way.
+- **Writing is one push, at `Close`,** on the version that `Open` read. Where somebody wrote the file in between, `Close` returns `ur.ErrConflict`, and nothing of the app's is kept.
+- **The person is asked as before,** for the folder or the file, with its whole path on the card. The yes holds for that repository by its id.
+- **A repository that the app may not see isn't there.** It gets the same answer as for a name that nobody has, so it can't try names out.
+- A branch, the mailbox and `..` are refused.
+
+### Where it goes
+
+DESIGN-COMPUTE.md §58.5, as a new §58.5.2, and §31.5.
+
+**What changes there:**
+
+1. A path that begins with `/` meant the root of the app's own repository. It is an evs path now, as everywhere else. No released app had the old meaning.
+2. The bridge reached another repository only by its id. It takes its name too.
+
+### Tests
+
+| Test | It holds when |
+|---|---|
+| **Every form in every call** | each form of a path names the same file in each function that takes one |
+| **Only what it was given** ([WASM-4](INTEGRATION.md#wasm-4)) | a path in any form reaches nothing that the person didn't allow |
+| **Refusals are errors** ([WASM-9](INTEGRATION.md#wasm-9)) | a conflict, a refusal and a missing file are each their own Go error |
+| **A small real app** | one that reads one file and writes another by these paths builds and runs |
+
+### Open
+
+- Go's own `os.Open` knows only the files of the run itself, in memory. Whether it could take these paths is a question of its own (Q-WASM-16).
+
+## 21. How agents and people use a tool that Bot put online (CO-262)
+
+### The owner's words
+
+> CO-262: "how would an agent use the tool? i think we should just standardize a hosted tool having a /openapi.yml for agents to use" (2026-12-29)
+
+> "would the authentication wrapper that allows auth with urnetwork work for api calls also? how does standard auth with urnetwork help make agents calling tools more seamless?" and "there is a .well-known/ standard file thay says how a user can sign in with oauth . Perhaps we just require the user to sign in with urnetwork oauth, or pass along their urnetwork credentials?" (2026-12-29)
+
+> "i feel like our apps should make signing into another tool with urnetwork oauth using the current account seamless" (2026-12-29)
+
+> Asked what other people's agents may do with a shared tool from the start: "Read and change". Whether agents without `ur` get in with the first release: "In the first release". Whether the browser stays signed in on ur.io: "Yes, a ticked box" (2026-12-29 and 30)
+
+**Status.** Decided, for the first release. The first parts are written and not on `sidecar`. The rest is designed.
+
+### Summary
+
+**Each tool has two files.**
+
+| File | What it says |
+|---|---|
+| `/openapi.yml` | what the tool does and how to call it. Bot writes it with the tool. `/openapi.yaml` and `/openapi.json` answer with the same |
+| `/.well-known/oauth-protected-resource` | how to sign in, by the OAuth standard |
+
+**Everybody signs in with URnetwork, and the tool's own address gives a pass.** The pass opens that one tool and nothing else, and is checked on every request. A person's URnetwork credentials never go to a tool, since whoever runs it could keep them.
+
+- **An agent that has `ur` does nothing for it.** `ur` gets the pass and adds it, and the model never sees it.
+- **An agent without `ur`** has the tool as an MCP server, made from its `/openapi.yml`. The person adds the address once in Claude Code, Codex, Grok or Antigravity, and signs in once for each.
+- **People** open a tool, tap "Continue with the URnetwork app" and say yes once. After that, tools open by themselves in that browser. Tools of the person's own network never ask.
+
+**Other people's agents may read and change from the start.** Whoever shares the tool can turn that down to reading, or off, on the Publish card. Their own agents can always do both.
+
+- `GET` and `HEAD` read, and everything else changes. The tool's file can make a call stricter and never looser, since its maker could write anything there.
+- An agent never has more than its person has.
+- The tool's page lists each change: who made it, through which agent, and when. A change to a tool that keeps its data with us can be put back.
+
+### Where it stands (2026-12-31)
+
+| Part | State |
+|---|---|
+| The pass for agents | on a branch, not tested |
+| The yes for agents, the apps' sign-in, and how Bot writes `/openapi.yml` | designed |
+| The MCP address and the list of changes, which ship together | designed |
+
+### Where it goes
+
+DESIGN-COMPUTE.md §25.4 (services that an agent calls) and DESIGN.md's chapters on publishing and on sign-in, by design/source. The full design comes in with the code.
+
+**What changes there:** a tool that asks for a sign-in answers an agent with how to get in, and no longer with a page for people alone.
+
+### Tests
+
+| Test | It holds when |
+|---|---|
+| **One pass, one tool** | a pass opens the tool that gave it and no other address |
+| **No credential leaves** | nothing that a tool receives signs anybody in anywhere else |
+| **The method decides** | an agent that may only read can't change anything, whatever the tool's file says |
+| **Taken back at once** | a pass ends when the sharing stops, when a person is removed and when agents are turned off |
+| **Four harnesses** | Claude Code, Codex, Grok and Antigravity each use a tool by its MCP address |
+
+### Open
+
+- Nothing for the owner.
+
+### Research
+
+- OpenAPI 3.2.1; RFC 8631, 9110, 9512 and 9728; the Model Context Protocol of 2026-07-28. No papers were used.
+
+## 22. The network's language and time zone (CO-265)
+
+### The owner's words
+
+> CO-265: "mail folder names should use the date. also the time should always be in the network's time zone, not utc. people find utc very hard to understand" (2026-12-29)
+
+> CO-295: "also for model selection, we should have a way to set the language in the network along with the time zone. if the language is english, i propose we use bolt. otherwise i propose we use gemma" (2026-12-30)
+
+> On the page "Language and time" in the settings: "Yes, as shown (Recommended)" (2026-12-30)
+
+**Status.** Decided. Written on two branches, the time zone on one and the language on top of it.
+
+### Summary
+
+**A network has one time zone and one language,** for all its devices, agents and enclaves, and for a whole Team.
+
+| | Time zone | Language |
+|---|---|---|
+| Written as | the name that systems have for it, such as `America/Chicago` | its tag, such as `de` or `pt-BR` |
+| At a terminal | `ur timezone`, `ur timezone Europe/Berlin` | `ur language`, `ur language de` |
+| What goes by it | every time that a person or a model reads, `date` in `ur bash`, the names in the mailbox | which local model is recommended, and the language in which a ready-made program's agent answers its person |
+
+- **They set themselves.** The device that makes the network gives it its own. An older network gets those of the first device of an Owner or an Admin that finds them missing, and the app says so once. A device that is set to UTC gives neither, since it is most likely a server.
+- **They don't travel with the person.** Whoever may change the network's settings changes them, on the page "Language and time" or at a terminal.
+- **No server of ours learns them.** They are in the settings that the network's devices encrypt for each other.
+- **Where a network has none,** the device's own is used, and the answer says so.
+- **What is stored, signed and sent stays in UTC,** and so do the days by which quotas and money are counted. A calendar event keeps its own zone. The apps show times by the device's own clock, and the page says where that differs.
+- **A model is told the zone and not the language.** It answers in the language that it is asked in, and to be told of another could change that.
+
+**English recommends Bolt on laptops and desktops, and every other language Gemma** (CO-295). This is switched off until Bolt has done at least as well with the repaired tools (entry 11). A person's own pick always goes first. A changed language downloads nothing by itself.
+
+### Where it stands (2026-12-31)
+
+| Part | State |
+|---|---|
+| The time zone, in the core, `ur`, the Harness and `ur bash` | on a branch |
+| The language, `ur language`, and the recommendation, switched off | on a branch |
+| The mailbox's names, and about 25 places of the command line that still print UTC | to be done |
+| The page "Language and time" in the apps | designed, and agreed by the owner |
+
+### Where it goes
+
+DESIGN-COMPUTE.md §31.5 (both settings), §6.5 (the recommendation), §33.8 (the note that opens a prompt), §41.9 (ready-made programs) and §61.4 (`date`); DESIGN-UI.md A10.
+
+**What changes there:**
+
+1. CO-253 had every time in UTC. Times are in the network's zone, with its offset: `2026-12-29T09:12:00-06:00`.
+2. A time without a zone was refused. It is taken as the network's.
+3. §6.5's table of default models gets a row for English before the others.
+
+### Tests
+
+| Test | It holds when |
+|---|---|
+| **The network's time zone** | a session, a script and an enclave name the same hour for the same moment, whatever computer they run on |
+| **The network's language and its model** | English recommends Bolt once it is switched on, every other language Gemma, and nothing is downloaded by a change |
+| **One place writes a time** | no other code of ours formats a date or a time. Each exception is listed with its reason |
+
+### Open
+
+- Nothing for the owner.
+
+## 23. The tunnel's helper (CO-258)
+
+### The owner's words
+
+> CO-258: "ok let's go the helper direction. `ur setup` can just preinstall the helper also" and "windows also needs a tun" (2026-12-29)
+
+> Asked whether carrying all internet traffic needs a yes of its own: "No, one yes covers all". Asked whether the first release waits for the helper's review: "Yes, wait for the review", and "we will review in house" (2026-12-29). Of when: "we will do this post merge" (2026-12-30)
+
+**Status.** Decided, as owner decisions [1718](DESIGN.md#od-1718) to [1722](DESIGN.md#od-1722), and on `sidecar` for macOS, Linux and Windows. The review in house is still to come, and the first release waits for it.
+
+### Summary
+
+`ur tun` gives a computer a network interface that leads into its URnetwork network. Only an administrator may make one, and `ur` runs as the person. So a second, small program, `ur-tun-helper`, does those few things and nothing else. The person allows it once, with their password or in Windows' own window. `ur setup` offers it as the last row of its list, so that the question comes while they are setting up anyway.
+
+[TUN.md](TUN.md) is written for the person who reviews it. It has what the helper does, the rules that it is held to, what the code does of each today, and what comes before the review begins.
+
+### Where it is
+
+[DESIGN.md §17.11.1](DESIGN.md#17111-the-tunnel-helper), DESIGN-COMPUTE.md §38.7, §38.8 and §38.12 to §38.16, and the tests TUN-1 to TUN-13 in INTEGRATION.md.
+
+**What changes there:** Appendix F of DESIGN-COMPUTE.md calls CO-258 designed. It is built, and not reviewed.
+
+### Open
+
+- **CO-293** is given out. It is written down here when it is built on all three systems.
