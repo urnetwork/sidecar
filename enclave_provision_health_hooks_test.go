@@ -22,7 +22,8 @@ func TestEnclaveHealthLooksAgainWhereTheHelloEnded(t *testing.T) {
 	keys, _ := testEnclaveKeys(t)
 	otherKeys, _ := testEnclaveKeys(t)
 	server, err := NewEnclaveEvidenceServer(&EnclaveEvidenceServerArgs{
-		Bootstrap: bootstrap,
+		// a room answers its keys alone, with no quote
+		room: true, Bootstrap: bootstrap,
 		OfflineInput: func(Id) protocol.EnclaveOfflineInput {
 			return protocol.EnclaveOfflineInput_ENCLAVE_OFFLINE_INPUT_TAKEN
 		},

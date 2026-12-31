@@ -469,8 +469,10 @@ func newTestMemberMailSearch(t *testing.T, documents func(month MailYearMonth) [
 	world.repoId, world.refId = mailboxId, mainRefId
 	world.source = newTestSyncSource(t, world.head.ref, mailboxId, mainRefId)
 	world.restart(t)
-	world.head.push(t, evsTestId("writer"), pushed...)
-	world.round(t)
+	// a mailbox is searched by mail's own root alone (QD-2016)
+	indexed := &testEngineWorld{sync: world, scope: &testSearchScope{repos: []*SearchScopeRepo{{RepoId: mailboxId}}}}
+	testFollowMailRoot(t, indexed, false)
+	testPushMailRoot(t, indexed, pushed...)
 	pin := world.snapshot(t).Pin()
 	source.evs = newEvsTestClient(t, nil, newEvsTestStore(t)).client
 	source.evs.args.NetworkId = net.networkId
@@ -509,8 +511,8 @@ func (self *testMemberMailSearch) age() {
 // the table's age: an indexer nobody searches on reads its table no more, and refused every remote search of the mailbox a
 // refresh interval after each sync.
 func TestMemberSearchServesMailPastItsTablesAge(t *testing.T) {
-	mail := newTestMemberMailSearch(t, func(MailYearMonth) []*indexPendingDocument {
-		return []*indexPendingDocument{testEngineDocument(t, "doc", 1, 1, "notes/plan.md", "Plan\nthe rollout window")}
+	mail := newTestMemberMailSearch(t, func(month MailYearMonth) []*indexPendingDocument {
+		return []*indexPendingDocument{testMailSearchDocument(t, 1, month, 1, "Plan", "the rollout window")}
 	})
 	source := mail.source
 	// the mailbox as another device of the member's is served it, or as a search here lists it
@@ -596,7 +598,7 @@ func TestMemberSearchPagesMailPastItsTablesAge(t *testing.T) {
 	next := func(when string) {
 		t.Helper()
 		for {
-			page, _, done, err := stream.Next()
+			page, progress, done, err := stream.Next()
 			if err != nil {
 				t.Fatalf("the page %s: %v", when, err)
 			}
@@ -607,7 +609,7 @@ func TestMemberSearchPagesMailPastItsTablesAge(t *testing.T) {
 				return
 			}
 			if done {
-				t.Fatalf("no page %s", when)
+				t.Fatalf("no page %s: %+v", when, progress)
 			}
 		}
 	}

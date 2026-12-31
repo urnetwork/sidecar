@@ -289,7 +289,7 @@ func TestUrSearchFiltersVerifiedVaultStream(t *testing.T) {
 			if doc.docType == "run" {
 				// The lower 32 bits of a run card's version name the newest signed source in its stream.
 				version = uint64(uint32(version))
-				if hit.Fields["agent"] != doc.agent || hit.Fields["run_id"] != doc.runId {
+				if hit.Fields["agent"] != doc.agent || hit.Fields["run_id"] != sidecar.ToolIdTextOf(doc.runId) {
 					t.Fatalf("%s: run card did not carry its signed context: %+v", test.name, hit)
 				}
 			}
