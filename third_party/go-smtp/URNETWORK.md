@@ -5,7 +5,8 @@ v0.25.1` (module zip `h1:y6nzefT6PtFeMItFw97GX/ZCkVbh0rqSXG8b3ang8/w=`,
 fetched through proxy.golang.org and checked against Go's checksum database),
 except for the changes to `server.go`, `conn.go` and `parse.go` below, the
 added `urnetwork_serve_conn_test.go`, `urnetwork_bdat_reset_test.go`,
-`urnetwork_bare_postmaster_test.go` and this file, and the removed upstream
+`urnetwork_bdat_cut_test.go`, `urnetwork_bare_postmaster_test.go` and this
+file, and the removed upstream
 `.github/`, `.build.yml` and `.gitignore` (upstream's CI and repository
 settings). The upstream MIT license is kept in `LICENSE`. The module path
 stays `github.com/emersion/go-smtp`, so a module replaces it here (QD-193,
@@ -107,6 +108,27 @@ The change is about ten lines and stands alone: it touches neither
 `ServeConn` nor the BDAT change, so it can be offered upstream by itself,
 which is an outward action for the owner.
 
+## The fourth change: a connection that ends inside a BDAT chunk
+
+Upstream copies a chunk to the session's `Data` with `io.Copy` over
+`io.LimitReader`, which answers no error when the connection ends before the
+chunk does. A `tls.Conn` reads such an end as a plain `io.EOF` after a
+close_notify, and also where the peer's TCP ends between two records. At
+`BDAT <n> LAST` upstream then closes the pipe as at the chunk's own end, so
+`Data` takes a message cut short, even one of 0 bytes, for the whole one and
+answers 250 to nobody. The sender got no reply and sends again, so the person
+has the cut mail beside the whole one (TestE2eMailConcurrency met it on
+2026-12-31, as a prover host stopped in the middle of a send). DATA is not
+affected: its reader answers `io.ErrUnexpectedEOF` before the final dot.
+
+`conn.go` changes, marked `URNETWORK`: a chunk whose copy ended with bytes
+still to come resets the transaction, so `Data` reads `ErrDataReset`, as it
+does when the connection ends between two chunks. Nothing is answered, and the
+next command's read meets the connection's end.
+
+It is a few lines and stands alone, so it can be offered upstream by itself,
+which is an outward action for the owner.
+
 ## Tests
 
 `urnetwork_serve_conn_test.go`, run with `go test -run Urnetwork ./` in this
@@ -129,6 +151,11 @@ directory, over `net.Pipe` with no sleeps:
 then a new transaction sent as one BDAT LAST, which must answer its own 250,
 with `Reset` never running beside a `Data` and no two `Data` at once. Upstream's
 `conn.go` fails it every run.
+
+`urnetwork_bdat_cut_test.go`, the fourth change: over TLS, a client that closes
+before the last chunk's first byte, halfway through it, halfway after a whole
+chunk, or inside a chunk that is not the last; each `Data` must end with
+`ErrDataReset`. Upstream's `conn.go` fails the first three every run.
 
 `urnetwork_bare_postmaster_test.go`, the third change: `RCPT TO:<Postmaster>`,
 `<postmaster>` and `<POSTMASTER>` reach `Rcpt` as `postmaster`, and a full
@@ -155,10 +182,10 @@ A project outside that requires sidecar's or the sdk's published module links
 upstream instead, so a Go program built on either doesn't receive mail itself:
 its device ends each incoming session before it answers, no mail is taken, and
 the sending server tries again. A mail program that sends through it gets
-upstream's BDAT handling, without the second change above.
+upstream's BDAT handling, without the second and the fourth change above.
 
 `sidecar/check`'s hygiene rule fails a module whose replace is missing or
 points elsewhere, and a use of a name that only this fork has. Once upstream
-holds all three changes, delete this directory, the replaces and the interface
+holds all four changes, delete this directory, the replaces and the interface
 assertion in `mail_smtp_serve.go`. The sessions' mapping of a bare postmaster
 stays, since upstream's parser then hands them the bare form.
