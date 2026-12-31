@@ -13,7 +13,8 @@
 //	          person's words nor of the run, the second is said after the change and stops nothing. write and evs_write have the
 //	          whole file in their call, and are taken as they are
 //	as asked  a call that names the line in another way too: an edit whose oldText has the line beside it as well, sed's c or s
-//	          with the line's number, and a script that has the line beside it. The same call once more isn't one
+//	          with the line's number, and a script that has the line beside it, for the first both of them, one below the other.
+//	          The same call once more isn't one
 //	not one   a change of more than one line; for the second a line that the person's words name, one of this run, and a
 //	          replacement that is made in other files too; and any change of a program that they approved
 
@@ -304,10 +305,17 @@ func (self *ScriptOddLook) Of(ctx context.Context, params *ScriptSaveParams) (re
 	return nil, strings.Join(notes, "\n")
 }
 
-// Whether the script names the line in another way than by its words: by its number, or with the line beside it.
+// Whether the script names the line in another way than by its words: by its number, or with the line beside it. One that makes
+// the two the same has the other one's words in any case, so there it has to have both, one below the other.
 func (self *ScriptOddLook) isAsked(odd *harnessOddLine) bool {
-	return strings.Contains(self.Script, strings.TrimSpace(odd.beside)) ||
-		regexp.MustCompile(`(?:^|[^0-9.])`+strconv.Itoa(odd.number)+`\s*(?:c|s[^\w\s])`).MatchString(self.Script)
+	beside := strings.TrimSpace(odd.beside)
+	if odd.sameAs != 0 {
+		beside += "\n" + strings.TrimRightFunc(odd.beside, unicode.IsSpace)
+	}
+	// sed's number stands where a command of it begins, and not in words, as "3 cups" and "3cm"
+	number := strconv.Itoa(odd.number)
+	return strings.Contains(strings.ReplaceAll(self.Script, `\n`, "\n"), beside) ||
+		regexp.MustCompile(`(?:^|['";{\n]|\d,)\s*`+number+`(?:c|\s*c\\|\s*s[^\w\s])|\s`+number+`(?:c\\|s[^\w\s])`).MatchString(self.Script)
 }
 
 // Why a save of an agent's script isn't made, nil for one that is.

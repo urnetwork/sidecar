@@ -275,12 +275,17 @@ func TestUrBashLooksAtAnAgentsChangeFirst(t *testing.T) {
 		return code, daemon.files["plan.md"], errors.String()
 	}
 	const twice, another = "sed -i 's/- Tar.*/- Mend the net/' /evs/notes/plan.md", "sed -i 's/- Tar.*/- Buy rope/' /evs/notes/plan.md"
-	code, held, said := run(true, twice)
 	out, again := "sed -i '3d' /evs/notes/plan.md", `sed -i '3c\- Mend the net' /evs/notes/plan.md`
 	want := `bash: /evs/notes/plan.md wasn't changed: line 3, "- Tar the hull", would say the same as line 4, "- Mend the net", which then stands there twice` +
 		"\nTo take line 3 out: " + out + "\nTo have the other one twice all the same: " + again + "\n"
-	if code == 0 || held != plan || !strings.HasPrefix(said, want) || !strings.HasSuffix(said, sign) {
-		t.Errorf("the same line: exit %d, %q\n%s\nwant\n%s", code, held, said, want+sign)
+	const made = "sed 's/- Tar.*/- Mend the net/' /evs/notes/plan.md > /tmp/plan; "
+	for _, script := range []string{
+		twice, made + "mv /tmp/plan /evs/notes/plan.md", made + "cp /tmp/plan /evs/notes/plan.md", made + "cat /tmp/plan > /evs/notes/plan.md",
+		`awk '{sub(/- Tar.*/, "- Mend the net")} 1' /evs/notes/plan.md > /tmp/plan; tee /evs/notes/plan.md < /tmp/plan > /dev/null`,
+	} {
+		if code, held, said := run(true, script); code == 0 || held != plan || !strings.HasPrefix(said, want) || !strings.HasSuffix(said, sign) {
+			t.Errorf("%s: exit %d, %q\n%s\nwant\n%s", script, code, held, said, want+sign)
+		}
 	}
 	for _, one := range []struct {
 		script  string
