@@ -35,8 +35,9 @@ type harnessJob struct {
 	agent    *harnessAgent
 	call     *HarnessPiToolCall
 	// whom the agent worked for as the job began, for its result (harness_guest_budget.go)
-	work       *harnessWork
-	cancel     context.CancelFunc
+	work   *harnessWork
+	cancel context.CancelFunc
+	// the model sent it to the background, a read that stays with its turn for a moment first too
 	background bool
 	// a read that was sent to the background, and stays with its turn for a moment first
 	briefly    bool
@@ -222,7 +223,8 @@ func (self *harnessJob) begin(ctx context.Context) error {
 		self.queuedAt = self.agent.harness.clock.Now()
 	}
 	var preempt context.CancelFunc
-	if self.background || self.id != "" {
+	atOnce := self.background && !self.briefly
+	if atOnce || self.id != "" {
 		limit := self.agent.harness.jobLimit()
 		preempt = jobs.enqueueWithLock(self, limit)
 		jobs.fillWithLock(limit)
@@ -232,7 +234,7 @@ func (self *harnessJob) begin(ctx context.Context) error {
 		// is counted then.
 		self.startWithLock()
 	}
-	if !self.slot || self.background {
+	if !self.slot || atOnce {
 		self.why = "background"
 		if !self.slot {
 			self.why = "queued"
@@ -522,7 +524,7 @@ func (self *harnessAgent) runJobCall(ctx context.Context, call *HarnessPiToolCal
 	jobCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	early, _ := ctx.Value(harnessEarlyJobKey{}).(*harnessEarlyRead)
 	briefly := background && 0 < self.harness.settings.JobReadForegroundLimit && self.onlyReads(call.Name)
-	job := &harnessJob{early: early, agent: self, call: call, work: self.currentWork(), cancel: cancel, background: background && !briefly, briefly: briefly, ready: make(chan struct{}),
+	job := &harnessJob{early: early, agent: self, call: call, work: self.currentWork(), cancel: cancel, background: background, briefly: briefly, ready: make(chan struct{}),
 		done: make(chan struct{}), foreground: make(chan *harnessCallResult, 1)}
 	stopLife := context.AfterFunc(self.lifeCtx, cancel)
 	stopTurn := context.AfterFunc(ctx, func() {

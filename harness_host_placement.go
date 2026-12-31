@@ -54,7 +54,10 @@ type harnessHostWork struct {
 	waiting     bool
 	// A call its turn waits on: a turn of the model, or a tool of the
 	// daemon's own. A command and a background job are long.
-	quick       bool
+	quick bool
+	// The model sent it to the background, so it is a long job to every
+	// other call from its start, while its turn waits on it for a moment too.
+	long        bool
 	model       bool
 	localEngine bool
 	// Known to load its host's CPU before it was ever measured there.
@@ -279,7 +282,7 @@ func (self *HarnessHostPool) fitWithLock(host *harnessHost, work harnessHostWork
 	longJob, quickCount := false, 0
 	for lease := range host.active {
 		held := lease.request.work
-		if held.ownQueue() && now.Sub(lease.admitted) < settings.QuickInterval {
+		if held.ownQueue() && !held.long && now.Sub(lease.admitted) < settings.QuickInterval {
 			quickCount++
 		} else if !held.model && !lease.retained {
 			longJob = true
