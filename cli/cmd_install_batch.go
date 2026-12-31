@@ -142,7 +142,7 @@ func urInstallSelect(ctx context.Context, cli *urCli, options docopt.Opts, names
 		cli.printf("%s", list.notes)
 		return nil, nil
 	}
-	list.title = fmt.Sprintf("ur install found %d harnesses on this computer. Pick the ones to set up:", harnesses)
+	list.title = "ur install found " + urHarnessCountText(harnesses) + " on this computer. Pick the ones to set up:"
 	if harnesses == 0 && len(skills.choices) == 0 {
 		list.title = "No harness this release sets up was found. Pick what to set up:"
 	}

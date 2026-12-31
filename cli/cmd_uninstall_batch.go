@@ -119,7 +119,7 @@ func urUninstallSelect(ctx context.Context, cli *urCli, options docopt.Opts, hom
 		cli.printf("%snothing to uninstall for this instance\n", list.notes)
 		return nil, nil
 	}
-	list.title = fmt.Sprintf("ur is set up in %d harnesses. Pick the ones to take it out of:", len(rows))
+	list.title = "ur is set up in " + urHarnessCountText(len(rows)) + ". Pick the ones to take it out of:"
 	command := "uninstall"
 	if project != "" {
 		command += " --project"

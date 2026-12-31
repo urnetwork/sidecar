@@ -143,10 +143,14 @@ func attachUrHarness(ctx context.Context, cli *urCli, options docopt.Opts, asked
 	}
 	defer tty.Close()
 	if device == "" {
+		where := fmt.Sprintf("%+q", name)
+		if network != "" {
+			where += fmt.Sprintf(", network %+q", network)
+		}
 		if wanted == "" {
-			fmt.Fprintf(tty, "Attach to an existing session on enclave %+q, network %+q? [y/N] ", name, network)
+			fmt.Fprintf(tty, "Attach to an existing session on enclave %s? [y/N] ", where)
 		} else {
-			fmt.Fprintf(tty, "Attach to session %+q on enclave %+q, network %+q? [y/N] ", wanted, name, network)
+			fmt.Fprintf(tty, "Attach to session %+q on enclave %s? [y/N] ", wanted, where)
 		}
 		yes, err := tty.readLine()
 		if err != nil {
