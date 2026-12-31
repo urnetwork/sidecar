@@ -730,7 +730,7 @@ func (self *FetchClient) extract(response *fetchHopResponse, final *url.URL, sta
 	page, err := FetchExtract(response.body, response.header.Get("Content-Type"), finalUrl.String(), self.settings.Extract)
 	if err != nil {
 		if refusal := (*FetchExtractError)(nil); errors.As(err, &refusal) && refusal.Code == FetchExtractCodeUnsupportedContent {
-			return nil, fetchRefusal(FetchCodeUnsupportedContent, nil, "%s",
+			return nil, fetchRefusal(FetchCodeUnsupportedContent, nil, "%s is no page with text. In ur bash, curl -LO <url> gets the file",
 				fetchMediaTypeToken(refusal.ContentType, self.settings.FetchRefusalTypeMaxByteCount))
 		}
 		return nil, err

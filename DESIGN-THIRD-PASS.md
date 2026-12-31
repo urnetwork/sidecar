@@ -1233,7 +1233,8 @@ sync
 | bash's own | `cd`, `echo`, `printf`, `read`, `test`, `set`, functions, and the rest the interpreter has |
 | the core Unix commands (CO-234), written over the tree of 61.2 | the list below |
 | ours | every `ur <command>`, with or without `ur` in front (CO-236): `search`, `mail`, `share`, `git`, `go`, `rg` and the rest |
-| not here, and says where | `curl` names `fetch`, `scp` names `share add`, `gh` names `connections`, `ssh -L` names `bridge forward`. `python3`, `node`, `npm` and `docker` name `--enclave` |
+| from the web (CO-291) | `curl` (DESIGN-COMPUTE.md §22.14) |
+| not here, and says where | `wget` names `curl`, `scp` names `share add`, `gh` names `connections`, `ssh -L` names `bridge forward`. `python3`, `node`, `npm` and `docker` name `--enclave` |
 
 **The core Unix commands** are POSIX's and GNU coreutils' that work on files, text and streams, with what scripts expect beside them:
 

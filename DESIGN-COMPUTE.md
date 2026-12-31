@@ -268,6 +268,7 @@ The owner's words, 2026-11-23, for CO-45 and CO-46 2026-11-24, for CO-47 to CO-4
 | CO-252 | "we must follow internet enigeering culture and be flexible in what each tool can accept and precise in what they output" (2026-12-29) | §31.5, §60.7a; SKL-19 |
 | CO-253 | "all paths, ids, etc need to be standardized across the tools and output the same" (2026-12-29) | §31.5; SKL-20 |
 | CO-273 | "i mean if our git sees a .git/config with a ur:// repo, it can reolve that repo internally. that is the basic change to the git command" (2026-12-30), of "each `/evs/<name>` should have a `/evs/<name>/.git/...` so that the `git` command works in the `/evs/<name>` dir" | §61.2, §61.7; SHL-14 |
+| CO-291 | "yes. support as much of curl as is reasonable" (2026-12-30, on whether `ur bash` gets a simple `curl`) | §22.14, §61.4; SHL-23 |
 | CO-143 | “Enclaves are not gated. We have two providers at merge. Just reword to what we have.” For Cathedral, “As offered today”. For its mail indexer, “Allow it, with the disclosure”. “USD key at launch, gamma later (Recommended)”, “Pay per use first (Recommended)”, “Public terms for now” and “Accept them all (Recommended)” (27 November 2026, Q-OB-35 and Q-CATH-2 through Q-CATH-13). | DESIGN-COMPUTE §§2.6, 4.4, 4.7, 11 and 19, DESIGN-UI B10 and §30.12. |
 | CO-144 | First-release simplification review of 2 December 2026. The table below preserves each answer under its own QD number. | §§4–7, 10–12, 15–16, 18–20, 23–25 and 27–29, Appendix F and SCOPE-1 through SCOPE-15 |
 | CO-145 | “i think we should just lock in version 1 with what we have, and defer these until a future version” The version 1 scope of 2 December 2026 follows CA-181 and QD-1697. | §§6.5, 15 and 19 and Appendix H |
@@ -6831,6 +6832,7 @@ Appended to DESIGN §5.4's `SidecarActionKind` list, each through `Sidecar.Autho
 | 34 | `git_push` | one push to an outside git host (§57.3) | the repository, each ref's old and new commit, the commits, and the files that tell the host what to run | never; the person alone, for one use |
 | 35 | `assistant_use` | an assistant outside URnetwork that asks to use this computer's private tools (DESIGN-MCP.md §51.30) | its name, marked as its own claim, the site to which its sign-in returns, the parts it asked for, whether it also changes things, for how long, the computer, and the code of six digits | never; the person alone, on an approving device; no lasting unlock and no rule answers it |
 | 36 | `given_folder_change` | an agent replaces or deletes a file in a folder of the phone that the person gave, which its own run didn't make, whatever the run has read | the folder's name and place, the file's path, whether it is replaced or deleted, its size now and after, both SHA-256, and that Sidecar keeps no copy of the old one | never; the person alone |
+| 38 | `web_send` | an agent's `curl` sends something to a site, or reads one in a tainted run with a header or a cookie of its own (§22.14) | the method, the whole address, each header, the body's size and beginning, whether the run sent the same before, and that secret values are left out | never; the person alone, for one use |
 
 **Folders of a phone** ([owner decision 1593](DESIGN.md#od-1593)). A phone's app lives in a box: outside of it an agent reaches only what the person picked in the system's own folder picker, of the phone or of another app that offers its files (Apple's security-scoped bookmarks, Android's Storage Access Framework). The list of folders is sealed on that phone, and only the person's own act there changes it: no tool, command or other device. A folder comes in for reading; writing is a switch of its own. The tools are `folder_list`, `folder_read`, `folder_write` and `folder_delete`. What is read there is the person's own and was written by anybody: it marks the run private and as having read text from outside. Making a file and changing one that the same run made needs no approval; any other change is kind 36, each time. Guests' agents and scheduled programs have no such folders. A folder whose right the system took back, that is gone, or whose app doesn't answer says so on its row, and the agent hears the same.
 
@@ -8974,6 +8976,34 @@ The daemon on desktops; the sdk's sidecar in the apps, over the same connect cli
 ### 22.13 Phasing
 
 M13a, ahead of web search, which reuses its plumbing in M13b: the tool on the local and app legs and ur.io's (§7.5), outward kind 23, `ur fetch`; M14: the enclave leg. Later: PDF, a headless browser in enclaves, the extension's leg.
+
+### 22.14 `curl` in `ur bash`
+
+A script gets bytes, files and APIs with `curl` (CO-291), and an agent reads a page's text with `web_fetch`. It is curl 8 over HTTP and HTTPS: its options, what it prints, its messages and its exit statuses. Package `curl` has all of that and opens no connection. Whoever runs the script hands it a sender, which gets one request at a time, a redirect's too, and decides about each.
+
+**The way out is a fetch's** (22.4). The daemon sends the request through the egress that the policy's `fetch` object names, looks the name up there, takes public addresses alone, pins the connection and checks each redirect anew. The request goes as curl writes it, over HTTP/1.1 and a connection of its own, and the answer's bytes come back as the site sent them. No extractor reads them. Credentials and cookies stay with the host that they are for.
+
+**Who may do what:**
+
+| Who | Reads (GET, HEAD, OPTIONS without a body) | Sends (a body, a form, an upload, any other method) |
+|---|---|---|
+| a person's own terminal | at once | at once |
+| an agent of our Harness | by 22.5's rule, whole: listed addresses, robots.txt, the counts and the policy, which `web_fetch` and `curl` share. In a tainted run a header or a cookie of its own counts as a composed address does | kind 38, `web_send` (§16.3): one card, one yes, one request |
+| a harness with a shell of its own, through `ur bash` | at once, robots.txt asked and its run tainted first | refused, with what works: the person's own terminal, or a connection |
+
+- **The run is tainted before the script has a byte,** and what the script prints then stands between the marks.
+- **What the card says:** the method, the whole address, each header, and the body's size and beginning, a form by its parts. The value of a sign-in, a cookie or a field whose name says that it is secret is said by its length, with a word that it is more than a secret usually has past 2,048 characters, since other text could be put there. What §37's check finds is a marker. The card, the call and the record never hold it.
+- **One yes sends exactly the bytes that were asked about, once.** The tool holds them from the question on, and nothing is sent again by itself. The same request later is a new question, which says that it was sent before. A no stands for the same request.
+- **An address alone** that 22.5 doesn't list is asked about by kind 23, as `web_fetch` does it.
+- **The script ends where it asks** (§61.5). After the yes that one request goes, and its answer comes to the model as a message, between the marks and into no file.
+- **With nobody there** nothing is sent, and the answer says so.
+- **Refused, each in one line that says what works instead:** a Host header of another site, a `--request-target` that isn't a path, a `[REDACTED:...]` marker or a stand-in in the place of a value, one of the device's own keys, a proxy, a certificate of one's own, `-k`, and every protocol but HTTP and HTTPS.
+- **Bounds:** a body of 8 MiB and an answer of 8 MiB for what a person is asked about, 64 MiB in a file otherwise, 5 redirects for an agent and 50 for a person. `-m` and the script's own time end a request.
+- **The `User-Agent`** is curl's for a person. An agent's says `curl/8.14.1 ur-fetch/<version> (+https://ur.io/fetch)`, so that a site can refuse it by name as it can refuse a fetch.
+
+**This computer and its network** are closed to agents. A person's own `curl` reaches them, as in any shell: `localhost`, private addresses, and names without a dot or that end in `.local`. It connects from the terminal's own process, once the daemon has said that no harness is above it, and a public site's redirect never leads there. An agent has nothing to reach on this computer: a Go app in its run has no network (§58), and no command of the shell listens on a port.
+
+**Later:** signing in to a tool that Bot put online, as the person's agent (CO-262), belongs in the sender, which knows the host before the request goes.
 
 ## 23. Mail and calendar for agents
 
@@ -26821,7 +26851,8 @@ sync
 | bash's own | `cd`, `echo`, `printf`, `read`, `test`, `set`, functions, and the rest the interpreter has |
 | the core Unix commands (CO-234), written over the tree of 61.2 | the list below |
 | ours | every `ur <command>`, with or without `ur` in front (CO-236): `search`, `mail`, `share`, `git`, `go` and the rest |
-| not here, and says where | `curl` names `fetch`, `scp` names `share add`, `gh` names `connections`, `ssh -L` names `bridge forward`. `python3`, `node`, `npm` and `docker` name `--enclave` |
+| from the web (CO-291) | `curl`, as curl 8 does it over HTTP and HTTPS (§22.14). For a page's text there is `fetch` |
+| not here, and says where | `wget` names `curl`, `scp` names `share add`, `gh` names `connections`, `ssh -L` names `bridge forward`. `python3`, `node`, `npm` and `docker` name `--enclave` |
 
 **The core Unix commands** are POSIX's and GNU coreutils' that work on files, text and streams, with what scripts expect beside them:
 
@@ -29534,6 +29565,7 @@ CO-39 asks that the design fully support the use cases. Each owner statement's u
 | CO-252 | every tool takes what has one meaning and answers exactly; e.g. an agent names Dana's repository as `plum`, `/evs/plum`, its id or its address, each works in every tool, and the address that one tool answers is one that the next takes | §31.5; SKL-19 | supported |
 | CO-253 | one written form for each thing; e.g. a file that `find` answers with, `/evs/house/appliances/washer-receipt.md`, is written the same by `evs_list`, `evs_read`, `rg`, `ur bash` and the command line, and each of them takes it | §31.5; SKL-20 | supported |
 | CO-273 | git finds a repository by its folder's own `.git/config`; e.g. Dana's agent runs `cd /evs/plum/src && sed -i s/off/on/ lamp.txt && git commit -am "Lamp on" && git push`, and none of it is anywhere else before the push | §61.2, §61.7; SHL-14 | supported |
+| CO-291 | `ur bash` has a `curl`; e.g. Dana runs `ur bash 'curl -sL https://data.example/tides.csv > /evs/plum/tides.csv'`, and her agent's `curl -d @order.json https://shop.example/orders` shows her one card before anything leaves | §22.14, §61.4; SHL-23 | supported |
 | CO-143 | Own cloud and Cathedral as offered, with command access disclosed | §11.3, §11.10, §30.12, DESIGN-UI B10, DEC-9 | supported |
 | CO-144 | First-release choices for compute, mail and support | One sign-in mail choice, per-run cache salts and on-demand approvals → signed-host support with a durable outbox and human triage → independent provider gates and operator top-ups (§§4.7, 6.6, 10, 16.6, 24, 27–29) | SCOPE-1 through SCOPE-15. §19.2 retains the service and provider gates |
 | CO-145 | Version 1 scope at 2 December 2026 | Preserve membership and defer the twelve named tracks under §19 and Appendix H. Apply later specific decisions. | NOTICE-1, QD-1697 |
@@ -29941,7 +29973,7 @@ Every wait in this design that holds an agent's or a person's work, a call, an a
 | K-65 | A search's personal-data match, in a run the person attends | §21.6 | the call, parked | the run's other work | 24 hours | refused, as a message | person | changed: D-PAR-2 |
 | K-66 | A search's answer | §21.5 | the call | the run's other work | 30 s | `timeout`, charged if the payment settled (§21.8) | provider | — |
 | K-67 | A search the gateway answers `429` | §21.9 | the call | the run's other work | its `Retry-After` | retried through the same exit, never another | provider | — |
-| K-68 | A page's fetch | §22.4 | the call | the run's other work | 20 s in all | the page cut, `truncated` set | provider | — |
+| K-68 | A page's fetch, and a request of a script's `curl` | §22.4, §22.14 | the call | the run's other work | 20 s in all; 5 min for a request that the person allowed | the page cut, `truncated` set; `curl` says that the site didn't answer in time | provider | — |
 | K-69 | A calendar provider's answer | §23.7 | the call | the run's other work | 20 s a request | `timeout`; a write's receipt stays sending | provider | — |
 | K-70 | A calendar write whose answer was lost, settled by a read | §23.9 | that event's writes | other events | 20 s after the receipt | settled by a read where the provider allows one, else uncertain | provider | — |
 | K-71 | An uncertain calendar write: the person's Applied or Not applied | §23.9 | writes to that event, answering `reconcile_required` | other events | none: the person's answer | — | person | — |

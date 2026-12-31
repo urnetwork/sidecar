@@ -24230,6 +24230,7 @@ enum SidecarActionKind {                    // §5.4's order, new kinds appendin
   SIDECAR_ACTION_KIND_ASSISTANT_USE = 35;     // an outside assistant's use of the person's private tools
   SIDECAR_ACTION_KIND_GIVEN_FOLDER_CHANGE = 36;  // an agent replaces or deletes a file it didn't make, in a folder the
                                               // person gave it
+  SIDECAR_ACTION_KIND_WEB_SEND = 38;          // one request that an agent sends to a site with curl (DESIGN-COMPUTE.md §22.14)
 }
 enum SidecarRisk { SIDECAR_RISK_UNSPECIFIED = 0; SIDECAR_RISK_NORMAL = 1; SIDECAR_RISK_HIGH = 2; }
 enum ApprovalVerdict { APPROVAL_VERDICT_UNSPECIFIED = 0; APPROVAL_VERDICT_APPROVE = 1; APPROVAL_VERDICT_DENY = 2; }

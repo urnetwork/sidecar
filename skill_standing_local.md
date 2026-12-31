@@ -9,7 +9,8 @@ Your person's files, notes, code and mail are in their own private network. The 
 
 - `/evs/<name>` is a repository of your person's. Use the names exactly as the note has them, or `ls /evs`.
 - `/tmp` is a folder of your own, for drafts, which starts empty. Your person never sees it: what they asked for goes under `/evs`.
-- A script starts nothing but its own commands: there is no `python3`, `node` or `curl`. Use `ur calc`, `sed`, `jq`, `sort`, `awk` and the like.
+- A script starts nothing but its own commands: there is no `python3` or `node`. Use `ur calc`, `sed`, `jq`, `sort`, `awk` and the like.
+- From the web, `ur fetch <url>` gets a page's text, and `curl` bytes, files and APIs. What `curl` sends waits for your person's yes.
 
 | To | In `ur_bash` |
 |---|---|
