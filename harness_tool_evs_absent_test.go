@@ -74,14 +74,14 @@ func TestEvsToolsAnswerWithWhatThereIs(t *testing.T) {
 	}
 }
 
-// A name that holds a secret is no more told in a refusal than in a result.
+// A name that holds a secret is no more told in a refusal than in a result, and that something isn't is.
 func TestEvsRefusalsNameNoSecret(t *testing.T) {
 	network := newTestHarnessNamedNetwork("club")
 	world := newHarnessDesignTestWorld(t, network.harnessTestNetwork, nil, nil)
 	world.harness.network = network
 	network.secret = "plum-tree-47"
 	network.repos[network.repoNamed(t, "club")].put("key-plum-tree-47.txt", "x\n", network.identity.SidecarId, nil)
-	if _, err := world.call(t, HarnessToolEvsRead, `{"path":"/evs/club/key.txt"}`); err != errHarnessEvsAbsent {
+	if _, err := world.call(t, HarnessToolEvsRead, `{"path":"/evs/club/key.txt"}`); !errors.Is(err, errHarnessEvsAbsent) || err.Error() != errHarnessEvsAbsent.Error()+" ("+secretTextUntold+")" {
 		t.Errorf("a file beside one named by a secret answered %v", err)
 	}
 }
