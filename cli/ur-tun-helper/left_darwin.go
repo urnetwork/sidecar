@@ -46,17 +46,32 @@ func (self *helper) removeLeft(left *os.File) {
 	left.Close()
 }
 
-// Writes the routes among routes that leave by another interface. A reader takes the first list alone, so a write cut
-// short between its two steps still reads.
-func (self *tunnel) rememberLeft(routes []route) {
-	outside := slices.DeleteFunc(slices.Clone(routes), func(route route) bool { return route.Index == self.index })
-	list, err := json.Marshal(outside)
+// Publish a complete, locked replacement before releasing the old inode.
+func (self *helper) storeLeft(left **os.File, path string, routes []route) error {
+	file, err := os.CreateTemp(self.runDirectory, ".tun-routes-*")
 	if err != nil {
-		return
+		return err
 	}
-	list = append(list, '\n')
-	self.left.WriteAt(list, 0)
-	self.left.Truncate(int64(len(list)))
+	defer os.Remove(file.Name())
+	if err = unix.Flock(int(file.Fd()), unix.LOCK_EX); err == nil {
+		err = json.NewEncoder(file).Encode(routes)
+	}
+	if err == nil {
+		err = os.Rename(file.Name(), path)
+	}
+	if err != nil {
+		file.Close()
+		return err
+	}
+	(*left).Close()
+	*left = file
+	return nil
+}
+
+// Only physical routes outlive the tunnel.
+func (self *tunnel) rememberLeft(routes []route) error {
+	outside := slices.DeleteFunc(slices.Clone(routes), func(r route) bool { return r.Index == self.index })
+	return self.helper.storeLeft(&self.left, self.helper.leftPath(self.helper.owner()), outside)
 }
 
 // Takes off what runs of this person's that died left.
@@ -73,14 +88,38 @@ func (self *helper) clearLeft() {
 			left.Close()
 			continue
 		}
-		routes := []route{}
-		if json.NewDecoder(left).Decode(&routes) == nil {
-			for _, route := range routes {
-				self.kernel.route(route, false)
+		var routes []route
+		info, statErr := left.Stat()
+		if statErr != nil || info.Size() != 0 && json.NewDecoder(left).Decode(&routes) != nil {
+			left.Close()
+			continue
+		}
+		held, err := self.kernel.table()
+		if err != nil && len(routes) > 0 {
+			left.Close()
+			continue
+		}
+		var pending []route
+		for _, r := range routes {
+			if !r.To.IsSingleIP() || !slices.ContainsFunc(held, func(h heldRoute) bool { return h.is(r) && h.flags&unix.RTF_STATIC != 0 }) {
+				continue
+			}
+			if err := self.kernel.route(r, false); err != nil && !errors.Is(err, unix.ESRCH) {
+				pending = append(pending, r)
 			}
 		}
-		self.removeLeft(left)
+		if len(pending) == 0 {
+			os.Remove(path)
+		} else {
+			self.storeLeft(&left, path, pending)
+		}
+		left.Close()
 	}
+	directory, err := self.lockNames()
+	if err != nil {
+		return
+	}
+	defer directory.Close()
 	self.removeNames(func(zone string, owner string) bool {
 		_, err := os.Lstat(self.leftPath(owner))
 		return strings.HasPrefix(owner, fmt.Sprintf("%d.", self.uid)) && os.IsNotExist(err)
@@ -105,6 +144,14 @@ func nameOwner(path string) string {
 	return owner
 }
 
+// The directory inode coordinates launchd processes during lookup, publication and removal.
+func (self *helper) lockNames() (*os.File, error) {
+	if err := os.MkdirAll(self.namesDirectory, 0o755); err != nil {
+		return nil, err
+	}
+	return os.OpenFile(self.namesDirectory, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_EXLOCK, 0)
+}
+
 // Removes the files of names, all of them ours, that gone picks by their zone and owner.
 func (self *helper) removeNames(gone func(zone string, owner string) bool) {
 	entries, _ := os.ReadDir(self.namesDirectory)
@@ -124,6 +171,11 @@ func (self *helper) removeNames(gone func(zone string, owner string) bool) {
 // file for a zone stays.
 func (self *tunnel) setNames(zones []string, resolver netip.Addr) bool {
 	helper, owner := self.helper, self.helper.owner()
+	directory, err := helper.lockNames()
+	if err != nil {
+		return false
+	}
+	defer directory.Close()
 	if !slices.Equal(zones, self.zones) || resolver != self.resolver {
 		helper.removeNames(func(zone string, nameOwner string) bool {
 			return nameOwner == owner && !slices.Contains(zones, zone)
@@ -134,7 +186,12 @@ func (self *tunnel) setNames(zones []string, resolver netip.Addr) bool {
 	all := true
 	for _, zone := range zones {
 		path := filepath.Join(helper.namesDirectory, zone)
-		if held, err := os.Lstat(path); err == nil {
+		held, err := os.Lstat(path)
+		if err != nil && !os.IsNotExist(err) {
+			all = false
+			continue
+		}
+		if err == nil {
 			if !held.Mode().IsRegular() || nameOwner(path) != owner {
 				all = false
 				continue
@@ -143,15 +200,28 @@ func (self *tunnel) setNames(zones []string, resolver netip.Addr) bool {
 				continue
 			}
 		}
-		// whole or not at all: a file beside it, renamed over it
+		// Only a verified owner may replace a file. A new claim must fail if a file appeared meanwhile.
 		staged := filepath.Join(helper.namesDirectory, "."+leftPrefix+owner)
 		os.Remove(staged)
-		if os.MkdirAll(helper.namesDirectory, 0o755) != nil || writeNew(staged, content) != nil || os.Rename(staged, path) != nil {
-			os.Remove(staged)
+		if err := writeNew(staged, content); err != nil {
+			all = false
+			continue
+		}
+		err = publishName(staged, path, held != nil)
+		os.Remove(staged)
+		if err != nil {
 			all = false
 		}
 	}
 	return all
+}
+
+// A newly staged claim cannot overwrite a competing publication, even outside the helper lock.
+func publishName(staged, path string, replace bool) error {
+	if replace {
+		return os.Rename(staged, path)
+	}
+	return os.Link(staged, path)
 }
 
 // Writes a file that was not there. It follows no link, should somebody else be able to write to the folder.

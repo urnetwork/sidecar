@@ -89,9 +89,15 @@ const urTunHelperPlist = `<?xml version="1.0" encoding="UTF-8"?>
 </plist>
 `
 
+// Only positive evidence of a local build permits the broader caller policy.
+var errUrTunHelperLocalBuild = errors.New("local build of ur")
+
 // The helper on this Mac for one person.
 type urTunHelperMac struct {
-	uid int
+	// Populated on a plan-specific copy so a later installation verifies its own executable.
+	verifiedPath string
+	localBuild   bool
+	uid          int
 	// Runs argv with input as its standard input, sudo's question on the terminal.
 	run func(ctx context.Context, argv []string, input []byte) error
 	// Calls the helper for its number.
@@ -118,6 +124,29 @@ func newUrTunHelperMac(account string) (urTunHelperPlace, error) {
 	return &urTunHelperMac{
 		uid: uid,
 		run: func(ctx context.Context, argv []string, input []byte) error {
+			if argv[0] == "codesign" {
+				const tool = "/usr/bin/codesign"
+				err := exec.CommandContext(ctx, tool, argv[1:]...).Run()
+				var exit *exec.ExitError
+				if !errors.As(err, &exit) || exit.ExitCode() <= 0 || argv[len(argv)-2] != urTunHelperRequirement("network.ur.cli") {
+					return err
+				}
+				// Distinguish unsigned and valid ad-hoc builds from a damaged release or an unavailable verifier.
+				path := argv[len(argv)-1]
+				display := exec.CommandContext(ctx, tool, "--display", "--verbose=2", path)
+				display.Env = append(os.Environ(), "LC_ALL=C")
+				output, displayErr := display.CombinedOutput()
+				if displayErr == nil && slices.Contains(strings.Split(string(output), "\n"), "Signature=adhoc") {
+					if verifyErr := exec.CommandContext(ctx, tool, "--verify", "--strict", path).Run(); verifyErr != nil {
+						return verifyErr
+					}
+					return errUrTunHelperLocalBuild
+				}
+				if errors.As(displayErr, &exit) && exit.ExitCode() == 1 && strings.TrimSpace(string(output)) == path+": code object is not signed at all" {
+					return errUrTunHelperLocalBuild
+				}
+				return err
+			}
 			command := exec.CommandContext(ctx, argv[0], argv[1:]...)
 			command.Stdin = bytes.NewReader(input)
 			if argv[0] == "sudo" {
@@ -166,11 +195,27 @@ func (self *urTunHelperMac) Installed() bool {
 	return err == nil
 }
 
-// Whether URnetwork didn't sign this ur.
-func (self *urTunHelperMac) OwnBuild(ctx context.Context) bool {
+// A failure to determine identity aborts the plan before any privileged operation.
+func (self *urTunHelperMac) prepareInstall(ctx context.Context) (urTunHelperPlace, error) {
+	if self.verifiedPath != "" {
+		return self, nil
+	}
 	executable, err := self.executable()
-	return err != nil || self.run(ctx, []string{"codesign", "--verify", "--strict", "-R", urTunHelperRequirement("network.ur.cli"), executable}, nil) != nil
+	if err != nil {
+		return nil, err
+	}
+	err = self.run(ctx, []string{"codesign", "--verify", "--strict", "-R", urTunHelperRequirement("network.ur.cli"), executable}, nil)
+	if err != nil && !errors.Is(err, errUrTunHelperLocalBuild) {
+		return nil, fmt.Errorf("could not verify the identity of ur: %w", err)
+	}
+	plan := *self
+	plan.verifiedPath = executable
+	plan.localBuild = err != nil
+	return &plan, nil
 }
+
+// The approval warning follows the same decision as staged verification and the plist.
+func (self *urTunHelperMac) OwnBuild(context.Context) bool { return self.localBuild }
 
 // The plist that this ur writes.
 func (self *urTunHelperMac) unitText(ctx context.Context) []byte {
@@ -182,8 +227,12 @@ func (self *urTunHelperMac) unitText(ctx context.Context) []byte {
 }
 
 func (self *urTunHelperMac) Fits(ctx context.Context) bool {
+	plan, err := self.prepareInstall(ctx)
+	if err != nil {
+		return false
+	}
 	held, err := os.ReadFile(self.unit())
-	return err == nil && bytes.Equal(held, self.unitText(ctx))
+	return err == nil && bytes.Equal(held, plan.(*urTunHelperMac).unitText(ctx))
 }
 
 func (self *urTunHelperMac) Administers() bool {
@@ -207,11 +256,12 @@ func (self *urTunHelperMac) Run(ctx context.Context, sudo []string, step *urTunH
 
 // The steps that put the helper in place, or this ur's in an older one's.
 func (self *urTunHelperMac) InstallSteps(ctx context.Context) ([]*urTunHelperStep, error) {
-	executable, err := self.executable()
+	plan, err := self.prepareInstall(ctx)
 	if err != nil {
 		return nil, err
 	}
-	program, err := os.ReadFile(filepath.Join(filepath.Dir(executable), urTunHelperName))
+	self = plan.(*urTunHelperMac)
+	program, err := os.ReadFile(filepath.Join(filepath.Dir(self.verifiedPath), urTunHelperName))
 	if err != nil {
 		return nil, fmt.Errorf("this ur came without its tunnel helper: %w", err)
 	}

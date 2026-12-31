@@ -41,17 +41,22 @@ type route struct {
 type heldRoute struct {
 	route
 	// Its own metric and its interface's: Windows takes the least among equally long ones.
-	metric uint32
+	metric  uint32
+	foreign bool
 	// Whether its interface has a network now.
 	connected bool
 }
 
 // An open tunnel and what is on.
 type tunnel struct {
-	helper  *helper
-	number  int
-	adapter adapter
-	luid    uint64
+	helper    *helper
+	number    int
+	adapter   adapter
+	luid      uint64
+	release   func()
+	confirmed bool
+	repairing bool
+	ipv6Ready bool
 
 	addresses []netip.Addr
 	// the last of them comes off first
@@ -75,6 +80,10 @@ func (self *helper) openTunnel() (*tunnel, error) {
 	if number < 0 {
 		return nil, errors.New("too many tunnels")
 	}
+	if err := self.recoverRoutes(number); err != nil {
+		self.free(number)
+		return nil, err
+	}
 	adapter, err := self.system.open(number)
 	if err != nil {
 		self.free(number)
@@ -92,26 +101,79 @@ func (self *helper) free(number int) {
 // Takes off what a run of this person's that died left. It runs before any tunnel is open.
 func (self *helper) clearLeft() {
 	for number := range tunnelMaxCount {
-		routes := self.system.remembered(number)
-		for _, route := range routes {
-			self.system.route(route, false)
-		}
-		if 0 < len(routes) {
-			self.system.remember(number, nil)
-		}
+		self.recoverRoutes(number)
 		self.system.names(number, nil, netip.Addr{})
+	}
+}
+
+// Check both the exact route and its creation attributes before removal. Preserve failures across restarts.
+func (self *helper) recoverRoutes(number int) error {
+	routes, err := self.system.remembered(number)
+	if err != nil || len(routes) == 0 {
+		return err
+	}
+	held, err := self.system.table()
+	if err != nil {
+		return err
+	}
+	var pending []route
+	for _, r := range routes {
+		if !r.To.IsSingleIP() || !slices.ContainsFunc(held, func(h heldRoute) bool { return h.route == r && !h.foreign }) {
+			continue
+		}
+		if err := self.system.route(r, false); err != nil && !errors.Is(err, errGone) {
+			pending = append(pending, r)
+		}
+	}
+	if err := self.system.remember(number, pending); err != nil {
+		return err
+	}
+	if len(pending) != 0 {
+		return errors.New("a previous tunnel still has routes")
+	}
+	return nil
+}
+
+// Keep the host-wide claim until every half is gone or the adapter closes.
+func (self *tunnel) releaseDefault() {
+	if self.release != nil {
+		self.release()
+		self.release = nil
 	}
 }
 
 // Makes the tunnel what wanted says, as far as the system and other programs let it.
 func (self *tunnel) set(wanted *tunhelper.Set) *tunhelper.Done {
 	done := &tunhelper.Done{}
+	ready, err := self.adapter.ipv6()
+	if err != nil {
+		done.FailedCount++
+		done.Refuse(tunhelper.ChangeLink, true, err)
+		if wanted.DefaultTraffic {
+			done.DefaultTraffic = tunhelper.DefaultRefused
+		}
+		self.repairing = self.confirmed || self.repairing
+		self.confirmed = false
+		return done
+	}
+	self.ipv6Ready = ready
+	if wanted.DefaultTraffic && self.release == nil {
+		self.release, err = self.helper.system.claimDefault()
+		if err != nil {
+			done.DefaultTraffic = tunhelper.DefaultHalfInUse
+		}
+	}
+	defer func() {
+		if !slices.ContainsFunc(self.routes, func(r route) bool { return r.Luid == self.luid && r.To.Bits() == 1 }) {
+			self.releaseDefault()
+		}
+	}()
 	held, err := self.helper.system.table()
 	if err != nil {
 		// without the table nothing can be compared: what is on stays, and ur asks again
 		done.FailedCount += 1
 		done.Refuse(tunhelper.ChangeTable, false, err)
-		if self.carries() {
+		if self.confirmed {
 			done.DefaultTraffic = tunhelper.DefaultOn
 		} else if wanted.DefaultTraffic {
 			done.DefaultTraffic = tunhelper.DefaultRefused
@@ -127,18 +189,15 @@ func (self *tunnel) set(wanted *tunhelper.Set) *tunhelper.Done {
 		}
 		routes = append(routes, route{To: to, Luid: self.luid})
 	}
-	if wanted.DefaultTraffic {
+	if wanted.DefaultTraffic && self.release != nil {
 		self.setDefault(routes, held, wanted, done)
 	} else {
 		done.LeftCount += self.setRoutes(routes, held, done)
 	}
+	self.repairing = (self.confirmed || self.repairing) && done.DefaultTraffic == tunhelper.DefaultRefused
+	self.confirmed = done.DefaultTraffic == tunhelper.DefaultOn
 	done.Names = self.setNames(wanted.Zones, wanted.Resolver)
 	return done
-}
-
-// Whether the computer's default traffic goes into the tunnel now.
-func (self *tunnel) carries() bool {
-	return slices.Contains(self.routes, route{To: halves4[0], Luid: self.luid})
 }
 
 // Puts routes on, and with them everything else of the computer's traffic, or none of that and why.
@@ -151,22 +210,26 @@ func (self *tunnel) setDefault(routes []route, held []heldRoute, wanted *tunhelp
 	switch {
 	// a tunnel that carries goes on without one: a computer between two networks has none for a while, and its traffic
 	// would leave beside the tunnel as soon as the next network is there
-	case default4.Luid == 0 && !self.carries():
+	case default4.Luid == 0 && !self.confirmed && !self.repairing:
 		done.DefaultTraffic = tunhelper.DefaultNoDefaultRoute
 	case slices.ContainsFunc(held, self.partOfOthersDefault):
 		done.DefaultTraffic = tunhelper.DefaultHalfInUse
 	default:
+		if !self.ipv6Ready && default6.Luid == 0 {
+			halves = halves[:len(halves4)]
+		}
 		// the ways round the tunnel go on before the halves, so nothing meets a half that should not
 		tried := &tunhelper.Done{}
 		tried.LeftCount = self.setRoutes(slices.Concat(routes, self.waysRound(held, wanted, default4, default6), halves), held, tried)
-		// IPv4's halves and IPv6's, or nothing: the traffic of a family that stays out would leave beside the tunnel. A
-		// computer with no IPv6 of its own may refuse IPv6's, and loses nothing by it
-		off := slices.DeleteFunc(halves, func(half route) bool { return slices.Contains(self.routes, half) })
-		if !slices.ContainsFunc(off, func(half route) bool { return half.To.Addr().Is4() || default6.Luid != 0 }) {
+		missing := slices.ContainsFunc(halves, func(r route) bool { return !slices.Contains(self.routes, r) })
+		if !missing || self.confirmed || self.repairing {
 			done.LeftCount += tried.LeftCount
-			done.FailedCount += tried.FailedCount - len(off)
+			done.FailedCount += tried.FailedCount
 			done.Refused = append(done.Refused, tried.Refused...)
 			done.DefaultTraffic = tunhelper.DefaultOn
+			if missing {
+				done.DefaultTraffic = tunhelper.DefaultRefused
+			}
 			return
 		}
 		done.DefaultTraffic = tunhelper.DefaultRefused
@@ -252,33 +315,65 @@ func (self *tunnel) setRoutes(wanted []route, held []heldRoute, done *tunhelper.
 		done.Refuse(what, route.To.Addr().Is6(), err)
 	}
 	// first the note, so a crash in the middle leaves nothing that isn't in it
-	self.remember(slices.Concat(self.routes, wanted))
+	recordErr := self.remember(slices.Concat(self.routes, wanted))
 	leftCount, on := 0, []route{}
-	for _, held := range slices.Backward(self.routes) {
-		if !slices.Contains(wanted, held) {
-			err := self.helper.system.route(held, false)
+	// A physical route may have been replaced since the last request. The original
+	// snapshot can also predate a partial install being rolled back in this call.
+	var current []heldRoute
+	var readErr error
+	checked := false
+	for _, r := range slices.Backward(self.routes) {
+		if !slices.Contains(wanted, r) {
+			if r.Luid != self.luid {
+				if !checked {
+					current, readErr = self.helper.system.table()
+					checked = true
+				}
+				if readErr == nil && !slices.ContainsFunc(current, func(h heldRoute) bool { return h.route == r && !h.foreign }) {
+					continue
+				}
+			}
+			var err error
+			if r.Luid != self.luid && readErr != nil {
+				err = readErr
+			} else {
+				err = self.helper.system.route(r, false)
+			}
 			if err == nil || errors.Is(err, errGone) {
 				continue
 			}
-			refuse(held, err)
+			refuse(r, err)
 		}
-		on = append(on, held)
+		on = append(on, r)
 	}
-	for _, route := range wanted {
-		ours := slices.Contains(on, route)
-		if ours && slices.ContainsFunc(held, func(other heldRoute) bool { return other.route == route }) {
+	for _, r := range wanted {
+		at := slices.Index(on, r)
+		matches := func(h heldRoute) bool { return h.route == r && !h.foreign }
+		if at >= 0 && slices.ContainsFunc(held, matches) {
 			continue
 		}
-		err := self.helper.system.route(route, true)
-		switch {
-		case ours && (err == nil || errors.Is(err, errThere)):
-		case err == nil, errors.Is(err, errThere) && route.Luid == self.luid:
-			on = append(on, route)
-		case errors.Is(err, errThere):
-			// another program put the very same way on since the table was read
-			leftCount += 1
-		default:
-			refuse(route, err)
+		err := recordErr
+		if r.Luid == self.luid || err == nil {
+			err = self.helper.system.route(r, true)
+		}
+		if errors.Is(err, errThere) && (at >= 0 || r.Luid == self.luid) {
+			if current, readErr := self.helper.system.table(); readErr == nil && slices.ContainsFunc(current, matches) {
+				err = nil
+			}
+		}
+		if err == nil {
+			if at < 0 {
+				on = append(on, r)
+			}
+			continue
+		}
+		if at >= 0 {
+			on = slices.Delete(on, at, at+1)
+		}
+		if errors.Is(err, errThere) && r.Luid != self.luid {
+			leftCount++
+		} else {
+			refuse(r, err)
 		}
 	}
 	// in wanted's order, whenever each went on, so that a half always comes off before the ways round it
@@ -288,14 +383,17 @@ func (self *tunnel) setRoutes(wanted []route, held []heldRoute, done *tunhelper.
 			self.routes = append(self.routes, route)
 		}
 	}
-	self.remember(self.routes)
+	if err := self.remember(self.routes); err != nil {
+		done.FailedCount++
+		done.Refuse(tunhelper.ChangeTable, false, err)
+	}
 	return leftCount
 }
 
 // Notes the routes among routes that leave by another interface.
-func (self *tunnel) remember(routes []route) {
+func (self *tunnel) remember(routes []route) error {
 	outside := slices.DeleteFunc(slices.Clone(routes), func(route route) bool { return route.Luid == self.luid })
-	self.helper.system.remember(self.number, outside)
+	return self.helper.system.remember(self.number, outside)
 }
 
 // Puts exactly wanted on the tunnel, but an address that lies where another interface reaches, which would take that
@@ -348,5 +446,6 @@ func (self *tunnel) close() {
 	self.setNames(nil, netip.Addr{})
 	self.setAddresses(nil, nil, &tunhelper.Done{})
 	self.adapter.close()
+	self.releaseDefault()
 	self.helper.free(self.number)
 }

@@ -6,6 +6,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"os"
@@ -307,5 +308,45 @@ func TestRealWindowsInstallsNoOtherFile(t *testing.T) {
 		t.Error("it would install a file that isn't the one that runs")
 	} else {
 		t.Log(err)
+	}
+}
+
+// Both native entry points return usable handles. Each key is unique to this test run.
+func TestVolatileRegistryHandles(t *testing.T) {
+	realTestSystem(t)
+	for _, transacted := range []bool{false, true} {
+		func() {
+			id, err := windows.GenerateGUID()
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := fmt.Sprintf("SOFTWARE\\ur-tun-test-%s", id.String())
+			defer registry.DeleteKey(registry.LOCAL_MACHINE, path)
+			var transaction uintptr
+			if transacted {
+				var createErr error
+				transaction, _, createErr = createTransaction.Call(0, 0, 0, 0, 0, 0, 0)
+				if transaction == uintptr(windows.InvalidHandle) {
+					t.Fatal(createErr)
+				}
+				defer windows.CloseHandle(windows.Handle(transaction))
+			}
+			key, err := openVolatileKey(path, transaction)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer key.Close()
+			if err := key.SetStringValue("test", "ready"); err != nil {
+				t.Fatal(err)
+			}
+			if value, _, err := key.GetStringValue("test"); err != nil || value != "ready" {
+				t.Fatalf("%q %v", value, err)
+			}
+			if transacted {
+				if ok, _, err := commit.Call(transaction); ok == 0 {
+					t.Fatal(err)
+				}
+			}
+		}()
 	}
 }
