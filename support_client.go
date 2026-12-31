@@ -68,12 +68,15 @@ var ErrSupportUnavailable = errors.New("support is not available in this release
 // own, since that error's say that no later try helps.
 var ErrSupportBusy error = supportBusyError{}
 
+// The type of ErrSupportBusy, which is an ErrSupportUnavailable too.
 type supportBusyError struct{}
 
+// Says that the same call can go through later.
 func (self supportBusyError) Error() string {
 	return "this device's settings couldn't be checked just now, so nothing was done: try again"
 }
 
+// So that a caller which knows no busy support takes it for an unavailable one.
 func (self supportBusyError) Unwrap() error {
 	return ErrSupportUnavailable
 }
@@ -85,10 +88,12 @@ type supportUnavailableError struct {
 	reason string
 }
 
+// The words that the apps and ur show, never the reason.
 func (self *supportUnavailableError) Error() string {
 	return self.shown.Error()
 }
 
+// The error whose words are shown.
 func (self *supportUnavailableError) Unwrap() error {
 	return self.shown
 }

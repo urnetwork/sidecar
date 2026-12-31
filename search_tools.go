@@ -879,7 +879,7 @@ func (self *SearchTools) toolGroupOf(env *SearchToolEnv, group *SearchGroup, rea
 	return out
 }
 
-// WriteToolIds puts the group's ids, which the index keeps in 32 digits, in the form that a person or a model reads
+// Puts the group's ids, which the index keeps in 32 digits, in the form that a person or a model reads
 // (DESIGN-COMPUTE §31.5).
 func (self *SearchToolGroup) WriteToolIds() {
 	if runId, ok := strings.CutPrefix(self.Key, searchGroupRunPrefix); ok {
@@ -903,7 +903,7 @@ func (self *SearchToolGroup) WriteToolIds() {
 	}
 }
 
-// WriteToolIds is the group's, for one hit.
+// Puts one hit's ids in that form.
 func (self *SearchToolHit) WriteToolIds() {
 	self.Doc.Key = ToolIdTextOf(self.Doc.Key)
 	for _, name := range searchToolIdFields {
