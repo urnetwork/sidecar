@@ -327,6 +327,7 @@ gkm_verify_rotation.go
 gkm_yield.go
 harness_mark.go
 id.go
+id_digits.go
 identity_act.go
 identity_act_stale.go
 identity_act_standing.go
