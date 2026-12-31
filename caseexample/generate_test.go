@@ -2,6 +2,7 @@ package caseexample
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -88,9 +89,56 @@ func TestResultsAreGreenOnlyToTheVeryEnd(t *testing.T) {
 		if err := results.Read(strings.NewReader(each.round)); err != nil {
 			t.Fatal(err)
 		}
-		if green := results.Green("TestE2eUserStart1"); green != each.green {
-			t.Errorf("%s: green is %t", name, green)
+		for _, test := range []string{"TestE2eUserStart1", "TestE2eUserStart1/AtOnce"} {
+			if green := results.Green(test); green != each.green {
+				t.Errorf("%s: %s: green is %t", name, test, green)
+			}
 		}
+	}
+}
+
+// What isn't open yet stands at the top of its pages and in the table, until waits.json says that it is.
+func TestPageSaysWhatItWaitsFor(t *testing.T) {
+	generator := newTestGenerator(t, greenRound, func(example *Example) { example.Waits = []string{"seller"} })
+	write := func(waits string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(generator.Folder, CasesFolder, waitsName), []byte(waits), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const says = "**Not yet.** Works once a seller of models is open."
+	for _, open := range []bool{false, true} {
+		write(fmt.Sprintf(`[{"name": "seller", "says": "Works once a seller of models is open.", "open": %t}]`, open))
+		if made := makeAndWrite(t, generator); 0 < len(made.Problems) {
+			t.Fatal(made.Problems)
+		}
+		for _, name := range []string{"start/first-computer/README.md", "README.md"} {
+			if text := readMade(t, generator, name); strings.Contains(text, says) == open {
+				t.Errorf("open %t: %s:\n%s", open, name, text)
+			}
+		}
+	}
+	write(`[{"name": "buyer", "says": "It will work soon.", "open": false}]`)
+	made, err := generator.Make()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if problems := errors.Join(made.Problems...).Error(); !strings.Contains(problems, `has no "seller"`) || !strings.Contains(problems, `starts with "Works once"`) {
+		t.Errorf("problems %s", problems)
+	}
+}
+
+// All of a run is published, so a secret in it is refused though no page shows it.
+func TestRunThatHoldsASecretIsRefused(t *testing.T) {
+	generator := newTestGenerator(t, greenRound, nil)
+	record := generator.Records[0]
+	record.Steps = append(record.Steps, &Step{Kind: StepTyped, Device: "terminal", Text: "ur note 'my key is ghp_R7tK2mQ9xV4bN8cL1wZ6yH3dF5gJ0sPaUeIo'"})
+	made, err := generator.Make()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(made.Problems) == 0 || !strings.Contains(errors.Join(made.Problems...).Error(), "the run holds an api key") || 0 < len(made.Recorded) {
+		t.Errorf("recorded %v, problems %v", made.Recorded, made.Problems)
 	}
 }
 
@@ -169,6 +217,16 @@ func TestCheckFindsWhatDiffers(t *testing.T) {
 	for _, want := range []string{"start/first-computer/run.sh: other than its case says", "start/gone/README.md: made by no case", "notes.txt: no example makes", "START-2: has no example"} {
 		if !strings.Contains(said, want) {
 			t.Errorf("%q isn't said:\n%s", want, said)
+		}
+	}
+	write(CasesFolder+"/"+withoutName, `[{"why": "They measure.", "cases": ["START-1", "START-2", "START-3"]}]`)
+	if made, err = generator.Make(); err != nil {
+		t.Fatal(err)
+	}
+	said = errors.Join(made.Problems...).Error()
+	for want, is := range map[string]bool{"START-2": false, "START-1 has an example": true, "START-3: there is no such case": true} {
+		if strings.Contains(said, want) != is {
+			t.Errorf("%q is said, want %t:\n%s", want, is, said)
 		}
 	}
 	delete(generator.Tests, "START-1")
