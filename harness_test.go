@@ -1238,7 +1238,7 @@ func TestHarnessSetModelTakesEffectAtNextCall(t *testing.T) {
 // A model the rules come to refuse during a run says which rule at the next prompt, and sends nothing. One the catalog
 // no longer lists has no rule to name.
 func TestHarnessRefusedModelNamesItsRule(t *testing.T) {
-	const rule = "residency requires a current supported projection"
+	const rule = "this device can't check your network's rule for where models may run yet"
 	for _, test := range []struct {
 		change func(catalog *InferCatalog) (*InferCatalog, error)
 		want   string
