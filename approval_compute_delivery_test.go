@@ -58,15 +58,18 @@ func TestHarnessReviewDeviceAction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if lines := read.Action.GetDeviceAction().GetLines(); !slices.Equal(lines[1:10], []string{"Action: mail_send", "  alias: agent@example.test",
+	lines := read.Action.GetDeviceAction().GetLines()
+	if !slices.Equal(lines[1:10], []string{"Action: mail_send", "  alias: agent@example.test",
 		"  recipients: a@example.test, b@example.test", "  The message", `    one\u{202E}`, "    two", "  subject: Release notes", "  text:", "    Hello"}) {
 		t.Errorf("the request's lines read %q", lines)
 	} else if at := slices.IndexFunc(lines, func(line string) bool { return strings.HasPrefix(line, "Result: ") }); lines[10] != "    Result: all tests pass" || lines[at] != "Result: "+approval.Result {
 		t.Errorf("a line of the mail passes for the result: %q", lines)
 	}
-	shown := RenderApprovalRequestCompute(&ApprovalComputeRenderArgs{Request: testDeviceActionRequest(t, read)})
-	content := testApprovalLinesOfCompute(t, read)
-	if text := shown.Text() + strings.Join(content, "\n"); !shown.Whole() || strings.Contains(text, `{"`) || strings.Contains(text, `"kind"`) {
+	if shown := RenderApprovalRequestCompute(&ApprovalComputeRenderArgs{Request: testDeviceActionRequest(t, read)}); !shown.Whole() {
+		t.Errorf("not all of the request shows:\n%s", shown.Text())
+	}
+	// the terminal's card ends with the signed body as it is, which is no line of the request
+	if text := strings.Join(slices.Concat(lines, testApprovalLinesOfCompute(t, read)), "\n"); strings.Contains(text, `{"`) || strings.Contains(text, `"kind"`) {
 		t.Errorf("the encoded preview shows:\n%s", text)
 	}
 	for _, edit := range []func(*protocol.DeviceActionFields){
