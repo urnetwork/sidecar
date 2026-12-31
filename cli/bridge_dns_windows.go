@@ -20,6 +20,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
@@ -75,28 +76,52 @@ func (self *urTunWindowsNrpt) Set(rule string, resolver netip.Addr, zones []stri
 		return urTunWindowsResolverStep(resolver, zones) + ", in the group policy whose name resolution rules " +
 			"override ur's own", nil
 	}
-	key, _, err := registry.CreateKey(registry.LOCAL_MACHINE, urTunWindowsNrptPath+`\`+rule, registry.SET_VALUE)
-	if err != nil {
-		return "", err
-	}
-	defer key.Close()
 	suffixes := []string{}
 	for _, zone := range zones {
 		suffixes = append(suffixes, "."+zone)
 	}
-	err = errors.Join(
-		key.SetDWordValue("Version", urTunWindowsNrptVersion),
-		key.SetStringsValue("Name", suffixes),
-		key.SetStringValue("GenericDNSServers", resolver.String()),
-		key.SetDWordValue("ConfigOptions", urTunWindowsNrptGenericServer),
-		key.SetStringValue("IPSECCARestriction", ""),
-		key.SetStringValue("Comment", "ur tun: removed when that tun ends"),
-	)
+	err := urTunWindowsWriteAtOnce(urTunWindowsNrptPath+`\`+rule, func(key registry.Key) error {
+		return errors.Join(
+			key.SetDWordValue("Version", urTunWindowsNrptVersion),
+			key.SetStringsValue("Name", suffixes),
+			key.SetStringValue("GenericDNSServers", resolver.String()),
+			key.SetDWordValue("ConfigOptions", urTunWindowsNrptGenericServer),
+			key.SetStringValue("IPSECCARestriction", ""),
+			key.SetStringValue("Comment", "ur tun: removed when that tun ends"),
+		)
+	})
 	if err != nil {
 		return "", err
 	}
 	urTunWindowsReloadResolver()
 	return "", nil
+}
+
+// Makes or opens a key of the computer's and has write fill it, in one transaction: nobody sees a part of it. The DNS
+// client reads its rules while they are written, and while one isn't whole it answers no name at all (its event 1023).
+func urTunWindowsWriteAtOnce(path string, write func(key registry.Key) error) error {
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return err
+	}
+	transaction, _, err := urTunWindowsCreateTransaction.Call(0, 0, 0, 0, 0, 0, 0)
+	if windows.Handle(transaction) == windows.InvalidHandle {
+		return err
+	}
+	// what isn't committed by then never was
+	defer windows.CloseHandle(windows.Handle(transaction))
+	var key registry.Key
+	if status, _, _ := urTunWindowsRegCreateKeyTransacted.Call(uintptr(registry.LOCAL_MACHINE), uintptr(unsafe.Pointer(name)), 0, 0, 0,
+		registry.SET_VALUE, 0, uintptr(unsafe.Pointer(&key)), 0, transaction, 0); status != 0 {
+		return windows.Errno(status)
+	}
+	if err := errors.Join(write(key), key.Close()); err != nil {
+		return err
+	}
+	if ok, _, err := urTunWindowsCommitTransaction.Call(transaction); ok == 0 {
+		return err
+	}
+	return nil
 }
 
 // Removes the rule; one that is not there is no error.
@@ -120,10 +145,14 @@ func urTunWindowsPolicyRules() bool {
 	return err == nil && 0 < len(names)
 }
 
-// The calls x/sys/windows does not wrap, from dnsapi.dll in System32.
+// The calls x/sys/windows does not wrap, from System32's DLLs.
 var (
-	urTunWindowsDnsapiDll             = windows.NewLazySystemDLL("dnsapi.dll")
-	urTunWindowsDnsFlushResolverCache = urTunWindowsDnsapiDll.NewProc("DnsFlushResolverCache")
+	urTunWindowsRegCreateKeyTransacted = windows.NewLazySystemDLL("advapi32.dll").NewProc("RegCreateKeyTransactedW")
+	urTunWindowsKtmw32Dll              = windows.NewLazySystemDLL("ktmw32.dll")
+	urTunWindowsCreateTransaction      = urTunWindowsKtmw32Dll.NewProc("CreateTransaction")
+	urTunWindowsCommitTransaction      = urTunWindowsKtmw32Dll.NewProc("CommitTransaction")
+	urTunWindowsDnsapiDll              = windows.NewLazySystemDLL("dnsapi.dll")
+	urTunWindowsDnsFlushResolverCache  = urTunWindowsDnsapiDll.NewProc("DnsFlushResolverCache")
 )
 
 // The DNS client's service.

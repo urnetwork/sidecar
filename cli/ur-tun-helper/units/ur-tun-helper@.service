@@ -1,0 +1,35 @@
+# ur tun's helper: opens the tunnel for the person whose socket was called. Nothing of it runs while no tunnel is up.
+[Unit]
+Description=ur tun's helper
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=/usr/libexec/urnetwork/ur-tun-helper
+StandardInput=socket
+StandardOutput=null
+StandardError=journal
+# root, since systemd-resolved takes a link's names from root without asking anybody, and of root's rights this one alone
+CapabilityBoundingSet=CAP_NET_ADMIN
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/run/ur-tun-helper
+ProtectHome=yes
+PrivateTmp=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+DevicePolicy=closed
+DeviceAllow=/dev/net/tun rw
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM

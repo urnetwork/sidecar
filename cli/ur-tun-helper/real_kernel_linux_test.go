@@ -1,0 +1,267 @@
+// The helper's own calls on the real kernel, in a network namespace that this test makes and that ends with it: no route,
+// rule or interface of the computer is touched. It needs root, or a kernel that lets everybody make such a namespace
+// beside a user namespace; elsewhere it's skipped. try-on-linux.sh runs it first, as root. What the other tests take from
+// Linux' source, this one asks Linux.
+
+package main
+
+import (
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"os"
+	"os/exec"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/urnetwork/sidecar/tunhelper"
+)
+
+const insideNamespace = "UR_TUN_HELPER_TEST_NAMESPACE"
+
+// Runs the test name again in a network namespace of its own, and answers whether this is that run.
+func inNamespace(t *testing.T, name string) bool {
+	t.Helper()
+	if os.Getenv(insideNamespace) != "" {
+		return true
+	}
+	command := exec.Command("/proc/self/exe", "-test.run", "^"+name+"$", "-test.v")
+	command.Env = append(os.Environ(), insideNamespace+"=1")
+	command.SysProcAttr = &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWNET}
+	if os.Geteuid() != 0 {
+		command.SysProcAttr.Cloneflags |= syscall.CLONE_NEWUSER
+		command.SysProcAttr.UidMappings = []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getuid(), Size: 1}}
+		command.SysProcAttr.GidMappings = []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getgid(), Size: 1}}
+	}
+	output, err := command.CombinedOutput()
+	for _, line := range strings.Split(string(output), "\n") {
+		if strings.HasPrefix(line, "  ") {
+			fmt.Println(line)
+		}
+	}
+	switch {
+	case err != nil && len(output) == 0:
+		t.Skipf("this kernel gives this account no namespace of its own: %v", err)
+	case err != nil:
+		t.Errorf("%v\n%s", err, output)
+	case strings.Contains(string(output), "--- SKIP"):
+		t.Skipf("%s", output)
+	}
+	return false
+}
+
+// A network of the namespace's own: an interface with an address of each family and a default route by a gateway on it. It
+// carries nothing, and a socket finds its way without sending.
+func testNetwork(t *testing.T, kernel *linuxKernel) int {
+	t.Helper()
+	link := make([]byte, unix.SizeofIfInfomsg)
+	link = append(link, attribute(unix.IFLA_IFNAME, []byte("net0\x00"))...)
+	link = append(link, attribute(unix.IFLA_LINKINFO, attribute(unix.IFLA_INFO_KIND, []byte("dummy")))...)
+	if err := kernel.ask(unix.RTM_NEWLINK, unix.NLM_F_CREATE|unix.NLM_F_EXCL, link); err != nil {
+		t.Skipf("no interface to try with: %v", err)
+	}
+	index := 0
+	for _, name := range []string{"lo", "net0"} {
+		found, err := net.InterfaceByName(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		index = found.Index
+		up := make([]byte, unix.SizeofIfInfomsg)
+		binary.NativeEndian.PutUint32(up[4:8], uint32(index))
+		binary.NativeEndian.PutUint32(up[8:12], unix.IFF_UP)
+		binary.NativeEndian.PutUint32(up[12:16], unix.IFF_UP)
+		if err := kernel.ask(unix.RTM_NEWLINK, 0, up); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct{ address, link string }{{"192.0.2.9", "192.0.2.0/24"}, {"2001:db8:1::9", "2001:db8:1::/64"}} {
+		if err := kernel.address(index, netip.MustParseAddr(c.address), true); err != nil {
+			t.Fatal(err)
+		}
+		if err := kernel.route(route{Table: unix.RT_TABLE_MAIN, To: netip.MustParsePrefix(c.link), Index: index}, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	defaultRoutes(t, kernel, index, true)
+	return index
+}
+
+// Puts that network's default routes on, by its gateways, as another program does, or takes them off.
+func defaultRoutes(t *testing.T, kernel *linuxKernel, index int, on bool) {
+	t.Helper()
+	for _, text := range []string{"192.0.2.1", "2001:db8:1::1"} {
+		gateway := netip.MustParseAddr(text)
+		body := routeBody(route{Table: unix.RT_TABLE_MAIN, To: netip.PrefixFrom(gateway, 0).Masked(), Index: index}, on)
+		body[5] = unix.RTPROT_BOOT
+		if on {
+			body[6] = unix.RT_SCOPE_UNIVERSE
+		}
+		if err := kernel.change(unix.RTM_NEWROUTE, unix.RTM_DELROUTE, on, append(body, attribute(unix.RTA_GATEWAY, gateway.AsSlice())...)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// The interface by which a socket reaches host now, bound to the one at index where that isn't 0, or what it hears.
+func aim(host string, index int) (string, error) {
+	dialer := &net.Dialer{Control: func(network string, address string, conn syscall.RawConn) error {
+		var bindErr error
+		err := conn.Control(func(fd uintptr) {
+			if index != 0 {
+				bindErr = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_BINDTOIFINDEX, index)
+			}
+		})
+		return errors.Join(err, bindErr)
+	}}
+	conn, err := dialer.Dial("udp", net.JoinHostPort(host, "53"))
+	if err != nil {
+		return "", err
+	}
+	defer conn.Close()
+	local := conn.LocalAddr().(*net.UDPAddr).AddrPort().Addr().Unmap()
+	links, err := net.Interfaces()
+	if err != nil {
+		return "", err
+	}
+	for _, link := range links {
+		addresses, _ := link.Addrs()
+		for _, address := range addresses {
+			if prefix, err := netip.ParsePrefix(address.String()); err == nil && prefix.Addr() == local.WithZone("") {
+				return link.Name, nil
+			}
+		}
+	}
+	return "", fmt.Errorf("from %v, which no interface has", local)
+}
+
+func TestRealKernelTakesWhatTheTunnelNeeds(t *testing.T) {
+	if !inNamespace(t, "TestRealKernelTakesWhatTheTunnelNeeds") {
+		return
+	}
+	check := func(what string, err error) {
+		if err != nil {
+			fmt.Printf("  NO   %s: %v\n", what, err)
+			t.Fail()
+			return
+		}
+		fmt.Println("  yes ", what)
+	}
+	kernel := &linuxKernel{busPath: "/nonexistent"}
+	network := testNetwork(t, kernel)
+	// the kernel adds its own routes to a new address a little later, and takes them off again by itself
+	routes := func() ([]heldRoute, error) {
+		held, err := kernel.routes()
+		return slices.DeleteFunc(held, func(held heldRoute) bool { return held.protocol == unix.RTPROT_KERNEL }), err
+	}
+	before, err := routes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeRules, _ := kernel.rules()
+	helper := &helper{kernel: kernel, runDirectory: t.TempDir()}
+	tunnel, device, err := helper.open()
+	if err != nil {
+		check("a tunnel opens", err)
+		return
+	}
+	defer device.Close()
+	check(tunnel.name+" opens", nil)
+
+	ways := func(when string, wants map[string][2]string) {
+		for host, want := range wants {
+			for i, index := range []int{0, network} {
+				who := []string{"a program", "a socket bound to net0"}[i]
+				way, err := aim(host, index)
+				if err == nil && way != want[i] {
+					err = fmt.Errorf("it goes by %s, not %s", way, want[i])
+				}
+				check(fmt.Sprintf("%s, %s reaches %s by %s", when, who, host, want[i]), err)
+			}
+		}
+	}
+	ways("with no route of the tunnel's", map[string][2]string{"198.51.100.7": {"net0", "net0"}, "2001:db8:2::7": {"net0", "net0"}})
+
+	wanted := &tunhelper.Set{
+		Addresses: []netip.Addr{netip.MustParseAddr("100.127.255.1"), netip.MustParseAddr("fd12:3456:789a::1")},
+		Routes:    []netip.Prefix{netip.MustParsePrefix("100.127.255.0/24"), netip.MustParsePrefix("fd12:3456:789a::/64")},
+		Keep:      []netip.Addr{netip.MustParseAddr("198.51.100.53"), netip.MustParseAddr("2001:db8:2::53")},
+	}
+	set := func(what string, defaultTraffic bool) {
+		wanted.DefaultTraffic = defaultTraffic
+		done := tunnel.set(wanted)
+		if why := done.Why(); why != "" || done.FailedCount != 0 || done.LeftCount != 0 || (done.DefaultTraffic == tunhelper.DefaultOn) != defaultTraffic {
+			check(what, fmt.Errorf("%+v, Linux refused %q", *done, why))
+			return
+		}
+		check(what, nil)
+	}
+	set("the network's addresses and routes go on", false)
+	ways("with the network's routes", map[string][2]string{"198.51.100.7": {"net0", "net0"}, "100.127.255.9": {tunnel.name, "net0"}})
+	set("default traffic goes on", true)
+	heldRoutes, err := kernel.routes()
+	for _, want := range tunnel.routes {
+		if !slices.ContainsFunc(heldRoutes, func(other heldRoute) bool { return other.route == want && other.protocol == protocol }) {
+			err = errors.Join(err, fmt.Errorf("%v isn't there", want))
+		}
+	}
+	check("each route reads back as it was written", err)
+	held, err := kernel.rules()
+	for _, want := range tunnel.rules {
+		if !slices.Contains(held, heldRule{rule: want, protocol: ruleProtocol}) {
+			err = errors.Join(err, fmt.Errorf("%v isn't there", want))
+		}
+	}
+	check("each rule reads back as it was written", err)
+	ways("with default traffic", map[string][2]string{
+		"198.51.100.7": {tunnel.name, "net0"}, "2001:db8:2::7": {tunnel.name, "net0"}, "64:ff9b::1": {tunnel.name, "net0"},
+		// an address that keeps its own way, and the network's own link
+		"198.51.100.53": {"net0", "net0"}, "2001:db8:2::53": {"net0", "net0"}, "192.0.2.77": {"net0", "net0"}, "2001:db8:1::77": {"net0", "net0"},
+	})
+	set("the same again", true)
+	defaultRoutes(t, kernel, network, false)
+	set("default traffic stays on while the computer has no network", true)
+	defaultRoutes(t, kernel, network, true)
+	ways("with a network again, before the helper hears of it", map[string][2]string{
+		"198.51.100.7": {tunnel.name, "net0"}, "2001:db8:2::7": {tunnel.name, "net0"},
+	})
+	kernel.rule(tunnel.rules[1], false)
+	kernel.route(tunnel.routes[len(tunnel.routes)-1], false)
+	set("what another program took off goes on again", true)
+	ways("then", map[string][2]string{"198.51.100.7": {tunnel.name, "net0"}, "2001:db8:2::53": {"net0", "net0"}})
+	set("default traffic comes off", false)
+	ways("after it", map[string][2]string{"198.51.100.7": {"net0", "net0"}, "2001:db8:2::7": {"net0", "net0"}})
+
+	nothingLeft := func(what string) {
+		after, err := routes()
+		afterRules, rulesErr := kernel.rules()
+		if !slices.Equal(after, before) || !slices.Equal(afterRules, beforeRules) {
+			err = errors.Join(err, fmt.Errorf("before %v %v, now %v %v", before, beforeRules, after, afterRules))
+		}
+		check(what, errors.Join(err, rulesErr))
+	}
+	set("default traffic goes on once more", true)
+	tunnel.close()
+	nothingLeft("the tunnel's end leaves nothing, though its descriptor is still open")
+
+	// a run that is killed: the kernel closes its files, and the interface goes with the descriptor
+	dead, deadDevice, err := helper.open()
+	if err != nil {
+		check("another tunnel opens", err)
+		return
+	}
+	if done := dead.set(wanted); done.DefaultTraffic != tunhelper.DefaultOn {
+		check("another tunnel takes default traffic", fmt.Errorf("%+v", *done))
+	}
+	dead.carrying.Close()
+	deadDevice.Close()
+	ways("after a killed run", map[string][2]string{"198.51.100.7": {"net0", "net0"}, "2001:db8:2::7": {"net0", "net0"}})
+	helper.clearLeft()
+	nothingLeft("the next run takes off what a killed one left")
+}

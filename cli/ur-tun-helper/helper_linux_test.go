@@ -1,0 +1,751 @@
+// The Linux helper over a real socket and a kernel that writes down what it is asked and refuses what Linux does. No test
+// needs root, and none changes the computer.
+
+package main
+
+import (
+	"bytes"
+	"cmp"
+	"errors"
+	"fmt"
+	"go/parser"
+	"go/token"
+	"io"
+	"log"
+	"net"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/urnetwork/sidecar/tunhelper"
+)
+
+const testTunnelIndex = 90
+
+func TestMain(m *testing.M) {
+	log.SetOutput(io.Discard)
+	os.Exit(m.Run())
+}
+
+// A kernel with tables and rules of its own. asked is each change in order, "+" on and "-" off.
+type testKernel struct {
+	held      []heldRoute
+	heldRules []heldRule
+	addresses []netip.Addr
+	asked     []string
+	zones     []string
+	// what it refuses to put on or take off, nil for nothing
+	refuse func(what string) bool
+	// why its tables don't read, nil where they do
+	unreadable error
+	packets    *os.File
+}
+
+// The interface by which a program's packet to an address leaves, or a socket's that is bound to the interface bound
+// where that isn't 0, as Linux finds it (fib_rules_lookup, fib_table_lookup): rule by rule in their order, the main
+// table's own last. A bound socket passes over the routes of other interfaces. 0 is no way at all.
+func (self *testKernel) way(to string, bound int) int {
+	address := netip.MustParseAddr(to)
+	rules := append(slices.Clone(self.heldRules), heldRule{rule: rule{Ipv6: address.Is6(), Priority: 32766, Table: unix.RT_TABLE_MAIN}})
+	slices.SortStableFunc(rules, func(a, b heldRule) int { return cmp.Compare(a.Priority, b.Priority) })
+	for _, rule := range rules {
+		if rule.Ipv6 != address.Is6() {
+			continue
+		}
+		var best *heldRoute
+		for i := range self.held {
+			held := &self.held[i]
+			if held.Table == rule.Table && held.To.Contains(address) && (bound == 0 || held.Index == bound || held.kind == unix.RTN_THROW) &&
+				(best == nil || best.To.Bits() < held.To.Bits()) {
+				best = held
+			}
+		}
+		if best != nil && best.kind != unix.RTN_THROW && !(rule.Priority == mainFirst && best.To.Bits() == 0) {
+			return best.Index
+		}
+	}
+	return 0
+}
+
+// What systemd-networkd does each time it sets an interface up, which it does when it starts, by its own source
+// (manager_drop_routing_policy_rules_internal and manager_drop_routes_internal of version 249, link_drop_routing_policy_rules
+// and link_drop_routes of 259): every rule and every route without an interface goes that isn't its own, but the kernel's.
+func (self *testKernel) networkdStarts() {
+	self.heldRules = slices.DeleteFunc(self.heldRules, func(held heldRule) bool { return held.protocol != unix.RTPROT_KERNEL })
+	self.held = slices.DeleteFunc(self.held, func(held heldRoute) bool {
+		return held.kind == unix.RTN_THROW && held.protocol != unix.RTPROT_KERNEL
+	})
+}
+
+func (self *testKernel) requireWays(t *testing.T, when string, wants map[string]int) {
+	t.Helper()
+	for to, want := range wants {
+		if way := self.way(to, 0); way != want {
+			t.Errorf("%s, a program reaches %s by interface %d, not %d", when, to, way, want)
+		}
+	}
+}
+
+func (self *testKernel) ask(on bool, what string) error {
+	sign := map[bool]string{true: "+", false: "-"}[on]
+	self.asked = append(self.asked, sign+what)
+	if self.refuse != nil && self.refuse(sign+what) {
+		return unix.EPERM
+	}
+	return nil
+}
+
+func (self *testKernel) open() (*os.File, string, int, error) {
+	device, packets, err := os.Pipe()
+	self.packets = packets
+	return device, "ur9", testTunnelIndex, err
+}
+
+// The interface goes, and all that leads into it: never a throw or a rule, which name no interface.
+func (self *testKernel) remove(index int) error {
+	self.held = slices.DeleteFunc(self.held, func(held heldRoute) bool { return held.Index == index })
+	self.addresses, self.zones = nil, nil
+	return nil
+}
+
+func (self *testKernel) address(index int, address netip.Addr, on bool) error {
+	at := slices.Index(self.addresses, address)
+	switch {
+	case on && 0 <= at:
+		return unix.EEXIST
+	case on:
+		self.addresses = append(self.addresses, address)
+	case at < 0:
+		return unix.EADDRNOTAVAIL
+	default:
+		self.addresses = slices.Delete(self.addresses, at, at+1)
+	}
+	return nil
+}
+
+func (self *testKernel) route(route route, on bool) error {
+	where := map[uint32]string{unix.RT_TABLE_MAIN: "main", ownTable: "own"}[route.Table]
+	if route.Index == 0 {
+		where += " throw"
+	}
+	if err := self.ask(on, where+" "+route.To.String()); err != nil {
+		return err
+	}
+	at := slices.IndexFunc(self.held, func(held heldRoute) bool { return held.Table == route.Table && held.To == route.To })
+	if on {
+		if 0 <= at {
+			return unix.EEXIST
+		}
+		kind := map[bool]uint8{true: unix.RTN_THROW, false: unix.RTN_UNICAST}[route.Index == 0]
+		self.held = append(self.held, heldRoute{route: route, protocol: protocol, kind: kind})
+		return nil
+	}
+	if at < 0 || self.held[at].route != route || self.held[at].protocol != protocol {
+		return unix.ESRCH
+	}
+	self.held = slices.Delete(self.held, at, at+1)
+	return nil
+}
+
+func (self *testKernel) rule(rule rule, on bool) error {
+	if err := self.ask(on, fmt.Sprintf("rule %d ipv6 %v", rule.Priority, rule.Ipv6)); err != nil {
+		return err
+	}
+	ours := heldRule{rule: rule, protocol: ruleProtocol}
+	at := slices.Index(self.heldRules, ours)
+	switch {
+	case on && 0 <= at:
+		return unix.EEXIST
+	case on:
+		self.heldRules = append(self.heldRules, ours)
+	case at < 0:
+		return unix.ENOENT
+	default:
+		self.heldRules = slices.Delete(self.heldRules, at, at+1)
+	}
+	return nil
+}
+
+func (self *testKernel) routes() ([]heldRoute, error) {
+	return slices.Clone(self.held), self.unreadable
+}
+func (self *testKernel) rules() ([]heldRule, error) {
+	return slices.Clone(self.heldRules), self.unreadable
+}
+
+func (self *testKernel) names(index int, zones []string, resolver netip.Addr, mdns bool) error {
+	self.zones = zones
+	return nil
+}
+
+func testHeld(table uint32, to string, index int) heldRoute {
+	return heldRoute{route: route{Table: table, To: netip.MustParsePrefix(to), Index: index}, protocol: unix.RTPROT_BOOT, kind: unix.RTN_UNICAST}
+}
+
+// A computer with one network, by interface 4, and IPv6 where ipv6 is true.
+func newTestHelper(t *testing.T, ipv6 bool, more ...heldRoute) (*helper, *testKernel) {
+	kernel := &testKernel{held: append([]heldRoute{
+		testHeld(unix.RT_TABLE_MAIN, "0.0.0.0/0", 4), testHeld(unix.RT_TABLE_MAIN, "192.0.2.0/24", 4),
+	}, more...)}
+	if ipv6 {
+		kernel.held = append(kernel.held, testHeld(unix.RT_TABLE_MAIN, "::/0", 4))
+	}
+	return &helper{uid: uint32(os.Getuid()), kernel: kernel, runDirectory: t.TempDir()}, kernel
+}
+
+// ur's end of a helper's connection, and what serve ended with.
+type testCaller struct {
+	t     *testing.T
+	conn  *net.UnixConn
+	ended chan error
+}
+
+func callTestHelper(t *testing.T, helper *helper) *testCaller {
+	t.Helper()
+	directory, err := os.MkdirTemp("/tmp", "ur-th")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(directory) })
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(directory, "s"), Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	conn, err := net.DialUnix("unix", nil, listener.Addr().(*net.UnixAddr))
+	if err != nil {
+		t.Fatal(err)
+	}
+	accepted, err := listener.AcceptUnix()
+	if err != nil {
+		t.Fatal(err)
+	}
+	caller := &testCaller{t: t, conn: conn, ended: make(chan error, 1)}
+	go func() {
+		defer accepted.Close()
+		caller.ended <- helper.serve(accepted)
+	}()
+	t.Cleanup(func() { conn.Close() })
+	return caller
+}
+
+func (self *testCaller) send(message any) {
+	self.t.Helper()
+	wire, err := tunhelper.Encode(message)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	if _, err := self.conn.Write(wire); err != nil {
+		self.t.Fatal(err)
+	}
+}
+
+// Opens a tunnel, and answers the descriptor that came with it.
+func (self *testCaller) open() *os.File {
+	self.t.Helper()
+	self.send(&tunhelper.Hello{Protocol: tunhelper.Protocol, Open: true})
+	header, rights := make([]byte, 4), make([]byte, unix.CmsgSpace(4))
+	_, rightsByteCount, _, _, err := self.conn.ReadMsgUnix(header, rights)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	welcome := &tunhelper.Welcome{}
+	if err := tunhelper.Read(io.MultiReader(bytes.NewReader(header), self.conn), welcome); err != nil {
+		self.t.Fatal(err)
+	}
+	if welcome.Device != "ur9" || welcome.Protocol != tunhelper.Protocol || welcome.Build != tunhelper.Build {
+		self.t.Fatalf("welcome %+v", welcome)
+	}
+	messages, err := unix.ParseSocketControlMessage(rights[:rightsByteCount])
+	if err != nil || len(messages) != 1 {
+		self.t.Fatalf("%d messages beside the welcome, %v", len(messages), err)
+	}
+	fds, err := unix.ParseUnixRights(&messages[0])
+	if err != nil || len(fds) != 1 {
+		self.t.Fatalf("%d descriptors, %v", len(fds), err)
+	}
+	return os.NewFile(uintptr(fds[0]), "tunnel")
+}
+
+func (self *testCaller) set(wanted *tunhelper.Set) *tunhelper.Done {
+	self.t.Helper()
+	self.send(wanted)
+	done := &tunhelper.Done{}
+	if err := tunhelper.Read(self.conn, done); err != nil {
+		self.t.Fatal(err)
+	}
+	return done
+}
+
+func (self *testCaller) end() error {
+	self.t.Helper()
+	self.conn.Close()
+	return self.wait()
+}
+
+func (self *testCaller) wait() error {
+	self.t.Helper()
+	select {
+	case err := <-self.ended:
+		return err
+	case <-time.After(30 * time.Second):
+		self.t.Fatal("the helper goes on")
+		return nil
+	}
+}
+
+func testSet(defaultTraffic bool) *tunhelper.Set {
+	return &tunhelper.Set{
+		Addresses:      []netip.Addr{netip.MustParseAddr("100.72.3.7")},
+		Routes:         []netip.Prefix{netip.MustParsePrefix("100.72.0.0/16")},
+		Zones:          []string{"plum.ur.network"},
+		Resolver:       netip.MustParseAddr("100.72.0.53"),
+		DefaultTraffic: defaultTraffic,
+		Keep:           []netip.Addr{netip.MustParseAddr("198.51.100.53"), netip.MustParseAddr("2001:db8::53"), netip.MustParseAddr("fe80::1")},
+	}
+}
+
+func requireNothingLeft(t *testing.T, kernel *testKernel, before []heldRoute) {
+	t.Helper()
+	if !slices.Equal(kernel.held, before) || 0 < len(kernel.heldRules) || 0 < len(kernel.addresses) || 0 < len(kernel.zones) {
+		t.Fatalf("left on: %v %v %v %v", kernel.held, kernel.heldRules, kernel.addresses, kernel.zones)
+	}
+}
+
+func TestTunnelFromOpenToEnd(t *testing.T) {
+	helper, kernel := newTestHelper(t, true)
+	before := slices.Clone(kernel.held)
+	caller := callTestHelper(t, helper)
+	device := caller.open()
+	defer device.Close()
+	if done := caller.set(testSet(false)); !reflect.DeepEqual(done, &tunhelper.Done{Names: true}) {
+		t.Fatalf("done %+v", done)
+	}
+	if !slices.Equal(kernel.asked, []string{"+main 100.72.0.0/16"}) || !slices.Equal(kernel.addresses, testSet(false).Addresses) ||
+		!slices.Equal(kernel.zones, []string{"plum.ur.network"}) {
+		t.Fatalf("asked %v, on %v %v", kernel.asked, kernel.addresses, kernel.zones)
+	}
+	if caller.set(testSet(false)); len(kernel.asked) != 1 {
+		t.Fatalf("the same again asked %v", kernel.asked)
+	}
+	if err := caller.end(); err != nil {
+		t.Fatal(err)
+	}
+	requireNothingLeft(t, kernel, before)
+}
+
+// The table is whole before a rule leads to it, and no rule leads to it while it's taken apart.
+func TestDefaultTrafficGoesOnWholeAndComesOffWhole(t *testing.T) {
+	helper, kernel := newTestHelper(t, true)
+	before := slices.Clone(kernel.held)
+	caller := callTestHelper(t, helper)
+	defer caller.open().Close()
+	if done := caller.set(testSet(true)); !reflect.DeepEqual(done, &tunhelper.Done{Names: true, DefaultTraffic: tunhelper.DefaultOn}) {
+		t.Fatalf("done %+v", done)
+	}
+	if !slices.Equal(kernel.asked, []string{
+		"+main 100.72.0.0/16", "+own 0.0.0.0/0", "+own ::/0", "+own throw 198.51.100.53/32", "+own throw 2001:db8::53/128",
+		"+rule 32762 ipv6 false", "+rule 32763 ipv6 false", "+rule 32762 ipv6 true", "+rule 32763 ipv6 true",
+	}) {
+		t.Fatalf("asked %q", kernel.asked)
+	}
+	kernel.asked = nil
+	caller.set(testSet(true))
+	if 0 < len(kernel.asked) {
+		t.Fatalf("the same again asked %q", kernel.asked)
+	}
+	if done := caller.set(testSet(false)); done.DefaultTraffic != "" {
+		t.Fatalf("done %+v", done)
+	}
+	if !slices.Equal(kernel.asked, []string{
+		"-rule 32763 ipv6 true", "-rule 32762 ipv6 true", "-rule 32763 ipv6 false", "-rule 32762 ipv6 false",
+		"-own throw 2001:db8::53/128", "-own throw 198.51.100.53/32", "-own ::/0", "-own 0.0.0.0/0",
+	}) {
+		t.Fatalf("asked %q", kernel.asked)
+	}
+	if err := caller.end(); err != nil {
+		t.Fatal(err)
+	}
+	requireNothingLeft(t, kernel, before)
+}
+
+func TestDefaultTrafficIsAllOrNothing(t *testing.T) {
+	refuse := func(refused string) func(what string) bool { return func(what string) bool { return what == refused } }
+	for name, c := range map[string]struct {
+		noIpv6, noDefault bool
+		more              []heldRoute
+		refuse            func(what string) bool
+		defaultTraffic    string
+		why               string
+	}{
+		"no way out":             {noDefault: true, defaultTraffic: tunhelper.DefaultNoDefaultRoute},
+		"an ur as root has it":   {more: []heldRoute{testHeld(ownTable, "0.0.0.0/0", 9)}, defaultTraffic: tunhelper.DefaultHalfInUse},
+		"IPv4's rule refused":    {refuse: refuse("+rule 32763 ipv6 false"), defaultTraffic: tunhelper.DefaultRefused, why: "IPv4's rule, 1: operation not permitted"},
+		"IPv6's rule refused":    {refuse: refuse("+rule 32763 ipv6 true"), defaultTraffic: tunhelper.DefaultRefused, why: "IPv6's rule, 1: operation not permitted"},
+		"IPv6's default refused": {refuse: refuse("+own ::/0"), defaultTraffic: tunhelper.DefaultRefused, why: "IPv6's default route, 1: operation not permitted"},
+		"no IPv6 to lose":        {noIpv6: true, refuse: refuse("+own ::/0"), defaultTraffic: tunhelper.DefaultOn, why: "IPv6's default route, 1: operation not permitted"},
+	} {
+		helper, kernel := newTestHelper(t, !c.noIpv6, c.more...)
+		if c.noDefault {
+			kernel.held = kernel.held[1:]
+		}
+		before := slices.Clone(kernel.held)
+		kernel.refuse = c.refuse
+		caller := callTestHelper(t, helper)
+		device := caller.open()
+		done := caller.set(testSet(true))
+		if done.DefaultTraffic != c.defaultTraffic || done.Why() != c.why {
+			t.Errorf("%s: done %+v, %q", name, done, done.Why())
+		}
+		if on := c.defaultTraffic == tunhelper.DefaultOn; on != (0 < len(kernel.heldRules)) {
+			t.Errorf("%s: rules %v", name, kernel.heldRules)
+		}
+		if !slices.Contains(kernel.asked, "+main 100.72.0.0/16") {
+			t.Errorf("%s: the network's own route isn't on", name)
+		}
+		device.Close()
+		if err := caller.end(); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		requireNothingLeft(t, kernel, before)
+	}
+}
+
+// Two tunnels at once, of two people for one: the first has default traffic until it lets go.
+func TestOneTunnelCarriesDefaultTraffic(t *testing.T) {
+	first, kernel := newTestHelper(t, true)
+	second := &helper{uid: first.uid, kernel: kernel, runDirectory: first.runDirectory}
+	firstCaller, secondCaller := callTestHelper(t, first), callTestHelper(t, second)
+	defer firstCaller.open().Close()
+	if done := firstCaller.set(testSet(true)); done.DefaultTraffic != tunhelper.DefaultOn {
+		t.Fatalf("done %+v", done)
+	}
+	defer secondCaller.open().Close()
+	other := &tunhelper.Set{DefaultTraffic: true}
+	ruleCount := len(kernel.heldRules)
+	if done := secondCaller.set(other); done.DefaultTraffic != tunhelper.DefaultHalfInUse || len(kernel.heldRules) != ruleCount {
+		t.Fatalf("done %+v, rules %v", done, kernel.heldRules)
+	}
+	firstCaller.set(testSet(false))
+	if done := secondCaller.set(other); done.DefaultTraffic != tunhelper.DefaultOn {
+		t.Fatalf("done %+v", done)
+	}
+}
+
+// A run that was killed leaves its rules and throws, which name no interface. The next run's hello takes them off, and
+// those of an ur that runs as root stay.
+func TestNextRunTakesOffWhatACrashLeft(t *testing.T) {
+	helper, kernel := newTestHelper(t, true, testHeld(ownTable, "203.0.113.0/24", 9))
+	before := slices.Clone(kernel.held)
+	rootsRules := []heldRule{
+		{rule: rule{Priority: 32760, Table: unix.RT_TABLE_MAIN}, protocol: unix.RTPROT_KERNEL},
+		{rule: rule{Priority: 32761, Table: ownTable}, protocol: unix.RTPROT_KERNEL},
+	}
+	kernel.heldRules = slices.Clone(rootsRules)
+	kernel.route(route{Table: ownTable, To: netip.MustParsePrefix("198.51.100.53/32")}, true)
+	kernel.rule(rule{Priority: mainFirst, Table: unix.RT_TABLE_MAIN}, true)
+	kernel.rule(rule{Priority: ownTableAfter, Table: ownTable}, true)
+	caller := callTestHelper(t, helper)
+	caller.send(&tunhelper.Hello{Protocol: tunhelper.Protocol})
+	if err := caller.wait(); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(kernel.heldRules, rootsRules) {
+		t.Fatalf("rules %v", kernel.heldRules)
+	}
+	kernel.heldRules = nil
+	requireNothingLeft(t, kernel, before)
+}
+
+// The root cause of traffic beside the tunnel while systemd-networkd starts: it takes off every rule that isn't its own or
+// the kernel's. Nobody has to hear of it, and no moment passes: the rules stay. The throws go, and what kept its own way
+// goes into the tunnel, not beside it, until ur's next set.
+func TestNothingLeavesBesideTheTunnelWhenNetworkdStarts(t *testing.T) {
+	helper, kernel := newTestHelper(t, true)
+	caller := callTestHelper(t, helper)
+	defer caller.open().Close()
+	caller.set(testSet(true))
+	const out, in = 4, testTunnelIndex
+	kernel.requireWays(t, "with default traffic", map[string]int{
+		"203.0.113.9": in, "2001:db8:9::9": in, "198.51.100.53": out, "2001:db8::53": out, "192.0.2.77": out,
+	})
+	kernel.networkdStarts()
+	kernel.requireWays(t, "after networkd's start", map[string]int{
+		"203.0.113.9": in, "2001:db8:9::9": in, "198.51.100.53": in, "2001:db8::53": in, "192.0.2.77": out,
+	})
+	if way := kernel.way("203.0.113.9", out); way != out {
+		t.Errorf("ur's own socket goes by interface %d", way)
+	}
+	if done := caller.set(testSet(true)); done.DefaultTraffic != tunhelper.DefaultOn || done.FailedCount != 0 {
+		t.Fatalf("done %+v", done)
+	}
+	kernel.requireWays(t, "after ur's next set", map[string]int{"203.0.113.9": in, "198.51.100.53": out, "2001:db8::53": out})
+}
+
+// The root cause of traffic beside the tunnel each time a computer changes its network: between the two it has no default
+// route, the helper took that for a reason to let default traffic go, and the next network carried it until ur's next set.
+func TestNothingLeavesBesideTheTunnelBetweenTwoNetworks(t *testing.T) {
+	helper, kernel := newTestHelper(t, true)
+	caller := callTestHelper(t, helper)
+	defer caller.open().Close()
+	caller.set(testSet(true))
+	const next, in = 5, testTunnelIndex
+	wants := map[string]int{"203.0.113.9": in, "2001:db8:9::9": in}
+	kernel.held = slices.DeleteFunc(kernel.held, func(held heldRoute) bool { return held.Index == 4 })
+	kernel.requireWays(t, "with no network", wants)
+	if done := caller.set(testSet(true)); done.DefaultTraffic != tunhelper.DefaultOn {
+		t.Fatalf("done %+v", done)
+	}
+	kernel.requireWays(t, "after a set with no network", wants)
+	before := []heldRoute{testHeld(unix.RT_TABLE_MAIN, "0.0.0.0/0", next), testHeld(unix.RT_TABLE_MAIN, "::/0", next)}
+	kernel.held = append(kernel.held, before...)
+	kernel.requireWays(t, "with the next network, before ur hears of it", wants)
+	if done := caller.set(testSet(true)); done.DefaultTraffic != tunhelper.DefaultOn {
+		t.Fatalf("done %+v", done)
+	}
+	wants["198.51.100.53"], wants["2001:db8::53"] = next, next
+	kernel.requireWays(t, "after ur's next set", wants)
+	if done := caller.set(testSet(false)); done.DefaultTraffic != "" {
+		t.Fatalf("done %+v", done)
+	}
+	kernel.requireWays(t, "with default traffic off", map[string]int{"203.0.113.9": next, "2001:db8:9::9": next})
+	if err := caller.end(); err != nil {
+		t.Fatal(err)
+	}
+	requireNothingLeft(t, kernel, before)
+}
+
+func TestTablesThatDoNotReadLeaveTheTunnelAsItIs(t *testing.T) {
+	helper, kernel := newTestHelper(t, true)
+	caller := callTestHelper(t, helper)
+	defer caller.open().Close()
+	kernel.unreadable = unix.ENOBUFS
+	if done := caller.set(testSet(true)); done.DefaultTraffic != tunhelper.DefaultRefused || done.FailedCount != 1 {
+		t.Fatalf("done %+v", done)
+	}
+	kernel.unreadable = nil
+	caller.set(testSet(true))
+	kernel.unreadable = unix.ENOBUFS
+	if done := caller.set(testSet(true)); done.DefaultTraffic != tunhelper.DefaultOn || done.FailedCount != 1 {
+		t.Fatalf("done %+v", done)
+	}
+	kernel.requireWays(t, "after it", map[string]int{"203.0.113.9": testTunnelIndex, "2001:db8:9::9": testTunnelIndex})
+}
+
+// An administrator or another program may take a rule off. The helper compared what is wanted with its own memory alone;
+// what the kernel no longer has goes on again.
+func TestRulesThatAreGoneGoOnAgain(t *testing.T) {
+	helper, kernel := newTestHelper(t, true)
+	caller := callTestHelper(t, helper)
+	defer caller.open().Close()
+	caller.set(testSet(true))
+	kernel.asked, kernel.heldRules = nil, kernel.heldRules[:1]
+	kernel.held = slices.DeleteFunc(kernel.held, func(held heldRoute) bool { return held.kind == unix.RTN_THROW })
+	if done := caller.set(testSet(true)); done.DefaultTraffic != tunhelper.DefaultOn || done.FailedCount != 0 {
+		t.Fatalf("done %+v", done)
+	}
+	if !slices.Equal(kernel.asked, []string{"+own throw 198.51.100.53/32", "+own throw 2001:db8::53/128",
+		"+rule 32763 ipv6 false", "+rule 32762 ipv6 true", "+rule 32763 ipv6 true"}) {
+		t.Fatalf("asked %q", kernel.asked)
+	}
+}
+
+func TestWhatOthersHaveStaysTheirs(t *testing.T) {
+	helper, kernel := newTestHelper(t, false, testHeld(unix.RT_TABLE_MAIN, "10.8.0.0/16", 7), testHeld(52, "100.72.3.7/32", 8),
+		testHeld(unix.RT_TABLE_MAIN, "192.168.1.0/24", 4),
+		testHeld(unix.RT_TABLE_LOCAL, "10.9.0.1/32", 4))
+	before := slices.Clone(kernel.held)
+	caller := callTestHelper(t, helper)
+	defer caller.open().Close()
+	wanted := testSet(false)
+	wanted.Addresses = append(wanted.Addresses, netip.MustParseAddr("10.8.0.1"), netip.MustParseAddr("192.168.1.9"))
+	wanted.Routes = testPrefixes("100.72.0.0/16", "10.8.3.0/24", "10.9.0.0/16", "10.0.0.0/8")
+	done := caller.set(wanted)
+	// 100.72.3.7 is a host of another overlay's, whose routes have a table of their own
+	if done.LeftCount != 1 || done.Why() != "IPv4's address, 3: address already in use" || 0 < len(kernel.addresses) {
+		t.Fatalf("done %+v, %q, on %v", done, done.Why(), kernel.addresses)
+	}
+	if !slices.Equal(kernel.asked, []string{"+main 100.72.0.0/16", "+main 10.9.0.0/16", "+main 10.0.0.0/8"}) {
+		t.Fatalf("asked %q", kernel.asked)
+	}
+	if err := caller.end(); err != nil {
+		t.Fatal(err)
+	}
+	requireNothingLeft(t, kernel, before)
+}
+
+func testPrefixes(texts ...string) []netip.Prefix {
+	prefixes := []netip.Prefix{}
+	for _, text := range texts {
+		prefixes = append(prefixes, netip.MustParsePrefix(text))
+	}
+	return prefixes
+}
+
+func TestAnotherAccountIsNotHeard(t *testing.T) {
+	helper, kernel := newTestHelper(t, false)
+	helper.uid += 1
+	caller := callTestHelper(t, helper)
+	caller.send(&tunhelper.Hello{Protocol: tunhelper.Protocol, Open: true})
+	if err := caller.wait(); err == nil || err.Error() != "another account called" || kernel.packets != nil {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestOutOfBoundsEndsTheTunnel(t *testing.T) {
+	helper, kernel := newTestHelper(t, true)
+	before := slices.Clone(kernel.held)
+	caller := callTestHelper(t, helper)
+	defer caller.open().Close()
+	caller.set(testSet(true))
+	caller.send(&tunhelper.Set{Routes: testPrefixes("0.0.0.0/0")})
+	if err := caller.wait(); err == nil {
+		t.Fatal("a route out of bounds was taken")
+	}
+	requireNothingLeft(t, kernel, before)
+}
+
+func TestLogNamesNothingOfTheNetwork(t *testing.T) {
+	written := &bytes.Buffer{}
+	log.SetOutput(written)
+	defer log.SetOutput(io.Discard)
+	helper, kernel := newTestHelper(t, true)
+	kernel.refuse = func(what string) bool { return what == "+rule 32763 ipv6 true" }
+	caller := callTestHelper(t, helper)
+	defer caller.open().Close()
+	caller.set(testSet(true))
+	caller.set(testSet(true))
+	caller.end()
+	if strings.Count(written.String(), "Linux refused IPv6's rule, 1: operation not permitted\n") != 1 {
+		t.Fatalf("the log says %q", written)
+	}
+	for _, told := range []string{"plum", "100.72", "198.51", "ur9", "2001"} {
+		if strings.Contains(written.String(), told) {
+			t.Errorf("the log says %q", written)
+		}
+	}
+}
+
+// What the kernel is told, byte by byte, and what it answers: a route with several ways, and IPv6's throw, which the kernel
+// keeps at the loopback interface.
+func TestMessagesReadBack(t *testing.T) {
+	for _, want := range []route{
+		{Table: unix.RT_TABLE_MAIN, To: netip.MustParsePrefix("100.72.0.0/16"), Index: 90},
+		{Table: ownTable, To: default4, Index: 90}, {Table: ownTable, To: default6, Index: 90},
+		{Table: ownTable, To: netip.MustParsePrefix("198.51.100.53/32")}, {Table: ownTable, To: netip.MustParsePrefix("2001:db8::53/128")},
+	} {
+		body := routeBody(want, true)
+		attributes := parseAttributes(body[unix.SizeofRtMsg:])
+		if want.Index == 0 && want.To.Addr().Is6() {
+			attributes[unix.RTA_OIF] = number(1)
+		}
+		got := parseRoute(body[:unix.SizeofRtMsg], attributes)
+		if len(got) != 1 || got[0].route != want || got[0].protocol != protocol {
+			t.Errorf("%v reads back as %v", want, got)
+		}
+	}
+	for _, want := range []rule{{Priority: mainFirst, Table: unix.RT_TABLE_MAIN}, {Ipv6: true, Priority: ownTableAfter, Table: ownTable}} {
+		body := ruleBody(want)
+		if got := parseRule(body[:ruleHeaderByteCount], parseAttributes(body[ruleHeaderByteCount:])); got.rule != want || got.protocol != protocol {
+			t.Errorf("%v reads back as %v", want, got)
+		}
+	}
+	way := func(index uint32) []byte { return append([]byte{8, 0, 0, 0}, number(index)...) }
+	body := routeBody(route{Table: unix.RT_TABLE_MAIN, To: default4}, true)
+	body[7] = unix.RTN_UNICAST
+	got := parseRoute(body[:unix.SizeofRtMsg], map[uint16][]byte{unix.RTA_MULTIPATH: append(way(4), way(5)...)})
+	if len(got) != 2 || got[0].Index != 4 || got[1].Index != 5 {
+		t.Errorf("two ways read as %v", got)
+	}
+	// cut short anywhere, nothing is read past its end
+	for i := range body {
+		parseAttributes(body[i:])
+	}
+}
+
+// This computer's own routes and rules read, and have what every computer has.
+func TestTablesRead(t *testing.T) {
+	kernel := &linuxKernel{}
+	routes, err := kernel.routes()
+	if err != nil || !slices.ContainsFunc(routes, func(held heldRoute) bool {
+		return held.Table == unix.RT_TABLE_LOCAL && held.To.Contains(netip.MustParseAddr("127.0.0.1"))
+	}) {
+		t.Errorf("%d routes, none of this computer itself, %v", len(routes), err)
+	}
+	rules, err := kernel.rules()
+	if err != nil || !slices.Contains(rules, heldRule{rule: rule{Priority: 32766, Table: unix.RT_TABLE_MAIN}, protocol: unix.RTPROT_KERNEL}) {
+		t.Errorf("rules %v, %v", rules, err)
+	}
+	// without the right, the kernel's refusal comes back as it is
+	if os.Geteuid() != 0 {
+		if err := kernel.rule(rule{Priority: mainFirst, Table: unix.RT_TABLE_MAIN}, true); !errors.Is(err, unix.EPERM) {
+			t.Errorf("a rule without the right: %v", err)
+		}
+		if err := kernel.route(route{Table: ownTable, To: netip.MustParsePrefix("198.51.100.53/32")}, true); !errors.Is(err, unix.EPERM) {
+			t.Errorf("a route without the right: %v", err)
+		}
+	}
+}
+
+func TestImportsAreTheListed(t *testing.T) {
+	allowed := []string{
+		"bufio", "encoding/binary", "errors", "fmt", "io", "log", "math", "net", "net/netip", "os", "os/signal",
+		"path/filepath", "slices", "strconv", "strings", "syscall", "time",
+		"golang.org/x/sys/unix", "github.com/urnetwork/sidecar/tunhelper",
+	}
+	paths, _ := filepath.Glob("*_linux.go")
+	if len(paths) == 0 {
+		t.Skip("the source isn't here")
+	}
+	for _, path := range paths {
+		file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, imported := range file.Imports {
+			if name, _ := strconv.Unquote(imported.Path.Value); !slices.Contains(allowed, name) {
+				t.Errorf("%s imports %s", path, name)
+			}
+		}
+		// the one connection it makes is to the system's bus
+		source, _ := os.ReadFile(path)
+		calls := strings.ReplaceAll(string(source), `net.DialTimeout("unix", `, "")
+		for _, call := range []string{"net.Dial", "net.Listen", "os.StartProcess", "syscall.Exec", "syscall.ForkExec", "unsafe"} {
+			if strings.Contains(calls, call) {
+				t.Errorf("%s has %s", path, call)
+			}
+		}
+	}
+}
+
+func TestSocketSaysWhoseItIs(t *testing.T) {
+	for name, want := range map[string]string{"501.sock": "501", "0.sock": "0", "sock": "", "501": "", "+501.sock": "", "0501.sock": "", "4294967296.sock": ""} {
+		listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(t.TempDir(), name), Net: "unix"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn, err := net.DialUnix("unix", nil, listener.Addr().(*net.UnixAddr))
+		if err != nil {
+			t.Fatal(err)
+		}
+		accepted, err := listener.AcceptUnix()
+		if err != nil {
+			t.Fatal(err)
+		}
+		uid, folder, err := personOf(accepted)
+		if (err == nil) != (want != "") || err == nil && (fmt.Sprint(uid) != want || folder != filepath.Dir(listener.Addr().String())+"/") {
+			t.Errorf("%s: %d, %v", name, uid, err)
+		}
+		conn.Close()
+		accepted.Close()
+		listener.Close()
+	}
+}

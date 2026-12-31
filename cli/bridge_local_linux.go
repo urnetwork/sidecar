@@ -10,16 +10,19 @@
 //	resolvers   the nameservers of /etc/resolv.conf and of systemd-resolved's uplink file, where it runs
 //
 // The watch is a NETLINK_ROUTE socket on the link, address and route groups of both families, each message a change;
-// a resolver file that changes with no route or address is the tun's LocalPollInterval's to see.
+// a resolver file that changes with no route or address is the tun's LocalPollInterval's to see. A second one, on the rule
+// and route groups, hears of what keeps the host's default traffic on the tun going away (WatchExits).
 
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/netip"
 	"os"
 	"slices"
+	"syscall"
 
 	"golang.org/x/sys/unix"
 )
@@ -72,12 +75,50 @@ func (self *urTunLinuxSystem) LocalAddresses(name string, exclude []netip.Addr) 
 // Calls changed on each link, address or route message of either family until ctx ends, and once as soon as it
 // watches, for whatever changed before. A receive queue that overflowed lost changes, so it counts as one.
 func (self *urTunLinuxSystem) WatchLocal(ctx context.Context, changed func()) error {
+	groups := uint32(unix.RTMGRP_LINK | unix.RTMGRP_IPV4_IFADDR | unix.RTMGRP_IPV4_ROUTE | unix.RTMGRP_IPV6_IFADDR |
+		unix.RTMGRP_IPV6_ROUTE)
+	return urTunLinuxNotices(ctx, groups, func([]byte) { changed() })
+}
+
+// Calls lost as soon as anybody takes off a rule, or a route of the exits' table, until ctx ends
+// (urTunExitsWatchSystem).
+func (self *urTunLinuxSystem) WatchExits(ctx context.Context, lost func()) error {
+	groups := uint32(unix.RTMGRP_IPV4_ROUTE | unix.RTMGRP_IPV6_ROUTE | 1<<(unix.RTNLGRP_IPV4_RULE-1) | 1<<(unix.RTNLGRP_IPV6_RULE-1))
+	return urTunLinuxNotices(ctx, groups, func(notice []byte) {
+		if urTunLinuxExitsLost(notice, self.settings.ExitsTable) {
+			lost()
+		}
+	})
+}
+
+// Whether a notice says that a rule went, or a route of table. One that doesn't read counts, and so does an empty one,
+// which stands for those nobody heard.
+func urTunLinuxExitsLost(notice []byte, table uint32) bool {
+	messages, err := syscall.ParseNetlinkMessage(notice)
+	if err != nil || len(messages) == 0 {
+		return true
+	}
+	return slices.ContainsFunc(messages, func(message syscall.NetlinkMessage) bool {
+		switch message.Header.Type {
+		case unix.RTM_DELRULE:
+			return true
+		case unix.RTM_DELROUTE:
+			attributes, err := syscall.ParseNetlinkRouteAttr(&message)
+			return err != nil || slices.ContainsFunc(attributes, func(attribute syscall.NetlinkRouteAttr) bool {
+				return attribute.Attr.Type == unix.RTA_TABLE && bytes.Equal(attribute.Value, urNetlinkUint32(table))
+			})
+		}
+		return false
+	})
+}
+
+// Calls each with every notice of groups until ctx ends, and with nil as soon as it listens and after a receive queue that
+// overflowed, for what went unheard.
+func urTunLinuxNotices(ctx context.Context, groups uint32, each func(notice []byte)) error {
 	fd, err := unix.Socket(unix.AF_NETLINK, unix.SOCK_RAW|unix.SOCK_CLOEXEC|unix.SOCK_NONBLOCK, unix.NETLINK_ROUTE)
 	if err != nil {
 		return err
 	}
-	groups := uint32(unix.RTMGRP_LINK | unix.RTMGRP_IPV4_IFADDR | unix.RTMGRP_IPV4_ROUTE | unix.RTMGRP_IPV6_IFADDR |
-		unix.RTMGRP_IPV6_ROUTE)
 	if err := unix.Bind(fd, &unix.SockaddrNetlink{Family: unix.AF_NETLINK, Groups: groups}); err != nil {
 		unix.Close(fd)
 		return err
@@ -89,16 +130,16 @@ func (self *urTunLinuxSystem) WatchLocal(ctx context.Context, changed func()) er
 		file.Close()
 	})
 	defer stop()
-	changed()
+	each(nil)
 	message := make([]byte, os.Getpagesize())
 	for {
-		_, err := file.Read(message)
+		byteCount, err := file.Read(message)
 		if ctx.Err() != nil {
 			return nil
 		}
 		if err != nil && !errors.Is(err, unix.ENOBUFS) {
 			return err
 		}
-		changed()
+		each(message[:max(0, byteCount)])
 	}
 }

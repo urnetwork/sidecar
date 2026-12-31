@@ -27,6 +27,11 @@ func urTunCarvedAddrs(addresses []netip.Addr, ipv4 bool) []netip.Addr {
 	return carvedAddrs
 }
 
+// The addresses of both families, IPv4's and then IPv6's, as the host routes and the helper follow the carve.
+func urTunCarvedHostAddrs(addresses []netip.Addr) []netip.Addr {
+	return append(urTunCarvedAddrs(addresses, true), urTunCarvedAddrs(addresses, false)...)
+}
+
 // Whether address, of the carve's IPv6 addresses, is one a route may take off the host, so that a throw or a host
 // route by the IPv6 default route can pass it back to the host's own (QD-971): not an unspecified, loopback or
 // multicast address, nor a link-local one, which never leaves its link.

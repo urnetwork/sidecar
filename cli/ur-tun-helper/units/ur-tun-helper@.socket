@@ -1,0 +1,16 @@
+# ur tun's helper: one socket for each person, whose number is the instance's name. ur-tun-helper@1000.socket is user 1000's.
+[Unit]
+Description=ur tun's helper, for user %i
+
+[Socket]
+ListenStream=/run/ur-tun-helper/%i.sock
+SocketUser=%i
+SocketMode=0600
+DirectoryMode=0755
+RemoveOnStop=yes
+# one run of the program for each connection, 8 at most
+Accept=yes
+MaxConnections=8
+
+[Install]
+WantedBy=sockets.target

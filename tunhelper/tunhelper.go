@@ -5,6 +5,8 @@
 //	set    Set -> Done, as often as the tunnel changes: each Set is all that is wanted, never a change to the last
 //	end    closing the connection, which takes off all that was set
 //
+// On Windows the tunnel's packets go over the same connection, both ways (packets.go).
+//
 // A message is its length, 4 bytes, big-endian, and a JSON object. Anything else ends the connection: a longer message,
 // a field this file does not have, or a value that Check refuses. No message names an interface, a gateway, an account,
 // a path or a command, and none holds free text.
@@ -42,7 +44,8 @@ const (
 	keepMaxCount    = 256
 )
 
-// Why default traffic is not on the tunnel, in Done.
+// Why default traffic is not on the tunnel, in Done. Once it is on, a default route that goes away is no reason: a computer
+// between two networks has none, and what it sends then waits in the tunnel for the next one.
 const (
 	DefaultOn             = "on"
 	DefaultNoDefaultRoute = "no_default_route"
@@ -73,8 +76,11 @@ type Hello struct {
 type Welcome struct {
 	Protocol int `json:"protocol"`
 	Build    int `json:"build"`
-	// The tunnel's interface, as the system named it.
+	// The tunnel's interface, as the system named it. Empty where one was asked for and the system opened none: the
+	// helper ends then.
 	Device string `json:"device,omitempty"`
+	// The system's error number for that, 0 where it gave none.
+	Errno int `json:"errno,omitempty"`
 	// The helper answers only an ur that URnetwork signed, and this one isn't: nothing was opened, and it ends.
 	Refused bool `json:"refused,omitempty"`
 }
@@ -92,6 +98,8 @@ type Set struct {
 	DefaultTraffic bool `json:"default_traffic"`
 	// Addresses that keep the computer's own way then, its resolvers above all.
 	Keep []netip.Addr `json:"keep"`
+	// Linux alone: whether the system's resolver searches for hosts on the tunnel's link (17.7.1).
+	Mdns bool `json:"mdns,omitempty"`
 }
 
 // What a Refusal was about.
@@ -100,6 +108,7 @@ const (
 	ChangeRoute    = "route"
 	ChangeWayRound = "way_round"
 	ChangeDefault  = "default_route"
+	ChangeRule     = "rule"
 	ChangeTable    = "table"
 )
 
@@ -145,6 +154,7 @@ func (self *Done) Refuse(what string, ipv6 bool, err error) {
 func (self *Done) Why() string {
 	words := map[string]string{
 		ChangeAddress: "address", ChangeRoute: "route", ChangeWayRound: "way round the tunnel", ChangeDefault: "default route",
+		ChangeRule: "rule",
 	}
 	parts := []string{}
 	for _, refusal := range self.Refused {
@@ -247,6 +257,11 @@ func Read(reader io.Reader, message any) error {
 	if _, err := io.ReadFull(reader, body); err != nil {
 		return errors.New("a message cut short")
 	}
+	return Decode(body, message)
+}
+
+// Reads a message's bytes, all of them.
+func Decode(body []byte, message any) error {
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(message); err != nil {

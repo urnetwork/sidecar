@@ -816,6 +816,6 @@ Q['Q-BRIDGE-12'] = ("Does default traffic through the helper need a yes of its o
 Q['Q-BRIDGE-13'] = ("How does a repaired helper get in where ur's own update has no root step?",
                     "(a), owner decision 1721: the password once more, only when the helper itself must change.")
 Q['Q-BRIDGE-14'] = ("Does the Windows helper bring `wintun.dll`?",
-                    "(a), owner decision 1722: yes, the pinned one, once counsel has read its license.")
+                    "(a), owner decision 1722: yes, the pinned one, with its license text.")
 Q['Q-BRIDGE-15'] = ("Does a release wait for the helper's review?",
                     "(b), owner decision 1720: the first release waits, on all three systems, and we review in house.")

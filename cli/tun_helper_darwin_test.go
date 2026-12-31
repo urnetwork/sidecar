@@ -7,14 +7,11 @@ package cli
 
 import (
 	"errors"
-	"net"
 	"net/netip"
 	"os"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -25,129 +22,6 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/tunhelper"
 )
-
-// A helper that opens nothing and says what it is told to.
-type testTunHelper struct {
-	socketPath string
-
-	stateLock sync.Mutex
-	// each set as it came, and the connections it has
-	sets  []*tunhelper.Set
-	conns []*net.UnixConn
-	calls int
-	// what it answers a set, nil for all done
-	answer func(wanted *tunhelper.Set) *tunhelper.Done
-	// whether it takes this ur for none of ours
-	refuses bool
-}
-
-func newTestTunHelper(t *testing.T) *testTunHelper {
-	t.Helper()
-	// t.TempDir's path is longer than a socket's may be
-	directory, err := os.MkdirTemp("/tmp", "ur-th")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(directory) })
-	self := &testTunHelper{socketPath: filepath.Join(directory, "s")}
-	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: self.socketPath, Net: "unix"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { listener.Close() })
-	go func() {
-		for {
-			conn, err := listener.AcceptUnix()
-			if err != nil {
-				return
-			}
-			go self.serve(conn)
-		}
-	}()
-	return self
-}
-
-func (self *testTunHelper) serve(conn *net.UnixConn) {
-	defer conn.Close()
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		self.calls += 1
-	}()
-	hello := &tunhelper.Hello{}
-	if tunhelper.Read(conn, hello) != nil {
-		return
-	}
-	welcome := &tunhelper.Welcome{Protocol: tunhelper.Protocol, Build: tunhelper.Build}
-	if self.refuses {
-		welcome.Refused = true
-	}
-	if !hello.Open || self.refuses {
-		wire, _ := tunhelper.Encode(welcome)
-		conn.Write(wire)
-		return
-	}
-	welcome.Device = "utun99"
-	wire, _ := tunhelper.Encode(welcome)
-	device, packets, err := os.Pipe()
-	if err != nil {
-		return
-	}
-	defer packets.Close()
-	conn.WriteMsgUnix(wire, unix.UnixRights(int(device.Fd())), nil)
-	device.Close()
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		self.conns = append(self.conns, conn)
-	}()
-	for {
-		wanted := &tunhelper.Set{}
-		if tunhelper.Read(conn, wanted) != nil || wanted.Check() != nil {
-			return
-		}
-		done := &tunhelper.Done{Names: true}
-		func() {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			self.sets = append(self.sets, wanted)
-			if wanted.DefaultTraffic {
-				done.DefaultTraffic = tunhelper.DefaultOn
-			}
-			if self.answer != nil {
-				done = self.answer(wanted)
-			}
-		}()
-		wire, _ := tunhelper.Encode(done)
-		conn.Write(wire)
-	}
-}
-
-// Ends the connections it has, as a helper that died does.
-func (self *testTunHelper) die() {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	for _, conn := range self.conns {
-		conn.Close()
-	}
-	self.conns = nil
-}
-
-func (self *testTunHelper) last(t *testing.T) *tunhelper.Set {
-	t.Helper()
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if len(self.sets) == 0 {
-		t.Fatal("the helper was asked nothing")
-	}
-	return self.sets[len(self.sets)-1]
-}
-
-func (self *testTunHelper) counts() (int, int) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return self.calls, len(self.conns)
-}
 
 // macOS' system over world's kernel and device, a person's, with helper to call.
 func testTunHelperSystem(world *testDarwinWorld, helper *testTunHelper) *urTunHelperSystem {
@@ -174,14 +48,6 @@ func openTestTunHelper(t *testing.T) (*testDarwinWorld, *testTunHelper, *urTunHe
 	}
 	t.Cleanup(func() { opened.Close() })
 	return world, helper, opened.(*urTunHelperInterface)
-}
-
-func testPrefixes(texts ...string) []netip.Prefix {
-	prefixes := []netip.Prefix{}
-	for _, text := range texts {
-		prefixes = append(prefixes, netip.MustParsePrefix(text))
-	}
-	return prefixes
 }
 
 // Each change sends all that is wanted, the changes before it too.
@@ -222,14 +88,18 @@ func TestTunHelperAsksForAllThatIsWanted(t *testing.T) {
 // The helper says how many routes another interface has, and ur ifconfig says which: the table has them.
 func TestTunHelperNamesTheRoutesThatAnotherHas(t *testing.T) {
 	world, helper, iface := openTestTunHelper(t)
-	other := iface.index + 1
+	own, err := world.system.interfaceIndex(iface.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := own + 1
 	held := func(to string, index int, flags int) urTunDarwinRoute {
 		return urTunDarwinRoute{dst: netip.MustParsePrefix(to), index: index, flags: unix.RTF_UP | flags}
 	}
 	// a carrier's range around the network's block, which the helper takes all the same, and what holds nothing
 	world.kernel.table = []urTunDarwinRoute{
-		held("0.0.0.0/0", other, 0), held("100.64.0.0/10", other, 0), held("100.70.0.0/16", iface.index, 0),
-		held("100.71.0.0/16", other, unix.RTF_IFSCOPE), held("100.71.0.0/16", iface.index, 0),
+		held("0.0.0.0/0", other, 0), held("100.64.0.0/10", other, 0), held("100.70.0.0/16", own, 0),
+		held("100.71.0.0/16", other, unix.RTF_IFSCOPE), held("100.71.0.0/16", own, 0),
 		held("100.72.3.9/32", other, 0), held("10.0.0.0/8", other, 0),
 	}
 	routes := testPrefixes("100.70.0.0/16", "100.72.3.9/32", "100.71.0.0/16", "10.7.0.0/16")
@@ -302,6 +172,39 @@ func TestTunHelperBindsBeforeDefaultTraffic(t *testing.T) {
 	if bound != 0 || <-world.bindings != [2]uint32{0, 0} {
 		t.Fatal("the binding went before default traffic did")
 	}
+}
+
+// Between two networks the Mac has no default route. Default traffic stays asked for and the sockets stay bound, so that the
+// next network finds the Mac's traffic held, and the sockets follow to its interface.
+func TestTunHelperHoldsBetweenTwoNetworks(t *testing.T) {
+	world, helper, iface := openTestTunHelper(t)
+	helper.answer = func(wanted *tunhelper.Set) *tunhelper.Done {
+		if wanted.DefaultTraffic {
+			return &tunhelper.Done{Names: true, DefaultTraffic: tunhelper.DefaultOn}
+		}
+		return &tunhelper.Done{Names: true}
+	}
+	sync := func(when string) {
+		t.Helper()
+		if on, err := iface.SetExits(true); !on || err != nil || !helper.last(t).DefaultTraffic {
+			t.Fatalf("%s: %v, %v, asked for %+v", when, on, err, helper.last(t))
+		}
+	}
+	sync("on the first network")
+	<-world.bindings
+	<-world.kicks
+	world.kernel.replaceRoutes(func(urTunDarwinRoute) bool { return true })
+	sync("with no network")
+	if 0 < len(world.bindings)+len(world.kicks) {
+		t.Fatal("the sockets were bound anew with no network")
+	}
+	world.kernel.replaceRoutes(func(urTunDarwinRoute) bool { return false },
+		urTunDarwinRoute{dst: netip.MustParsePrefix("0.0.0.0/0"), index: 5, gateway: netip.MustParseAddr("192.0.2.1"), flags: unix.RTF_UP | unix.RTF_GATEWAY})
+	sync("on the next network")
+	if binding := <-world.bindings; binding != [2]uint32{5, 5} {
+		t.Fatalf("bound to %v", binding)
+	}
+	<-world.kicks
 }
 
 // Where the helper holds default traffic, ur tun says why and the sockets are free again.

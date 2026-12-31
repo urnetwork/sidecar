@@ -72,16 +72,6 @@ const urTunDarwinDeviceName = "utun"
 const urTunDarwinPrivilegeText = "ur tun needs its helper on macOS, since only root may open a tunnel there, and ur " +
 	"runs as you: at a terminal, " + urTunHelperRefusal + ". ur bridge works without a tunnel"
 
-// Why the default route stays off the tun under exits on macOS, besides a refusal of the kernel's.
-var (
-	// No default route leaves by another interface, so the daemon's own transport would have no way out.
-	errUrTunExitsNoDefault = errors.New("no default route leaves this host by another interface for the daemon's own " +
-		"transport to keep")
-	// Another program's route holds one of IPv4's or IPv6's parts, as another VPN's does.
-	errUrTunExitsHalfInUse = errors.New("another program's route holds half of IPv4's or IPv6's space, as another " +
-		"VPN's does")
-)
-
 // What ur tun asks of the kernel, a test's recorder standing in for it.
 type urTunDarwinKernel interface {
 	// Sets the interface up.
@@ -183,7 +173,7 @@ func newUrTunDarwinSystem(settings *urTunSettings, log sidecar.Logger) urTunSyst
 		kernel:             &urTunDarwinSockets{},
 		create:             urTunDarwinCreate,
 		interfaceIndex:     urTunDarwinIndex,
-		ownAddresses:       urTunDarwinOwnAddresses,
+		ownAddresses:       urTunOwnAddresses,
 		resolverDirectory:  urTunDarwinResolverDirectory,
 		resolvConfPath:     urResolvConfPath,
 		setEgressInterface: connect.SetEgressInterfaceIndex,
@@ -690,7 +680,7 @@ type urTunDarwinInterface struct {
 	index      int
 	device     tun.Device
 	eventsDone chan struct{}
-	// what the utun gets of a family in which the network gives it no address (tun_own_address_darwin.go)
+	// what the utun gets of a family in which the network gives it no address (tun_own_address.go)
 	ownIpv4 netip.Addr
 	ownIpv6 netip.Addr
 
@@ -859,7 +849,8 @@ func (self *urTunDarwinInterface) SetResolver(resolver netip.Addr, zones []strin
 // the carved addresses SetCarved last gave, of both families, by the default routes as they are now, so one that moved
 // takes them with it, then puts IPv4's parts on the device and IPv6's after them (QD-881), and has connect's
 // transports dial again where the binding is new or moved or a part went on, so no socket made before it stays in the
-// tun's way. It refuses, and leaves nothing on, where no default route leaves by another interface, another program
+// tun's way. Once on they stay on while the host has no default route, as between two networks. It refuses, and leaves
+// nothing on, where they are not on yet and no default route leaves by another interface, where another program
 // holds a part of either family, or the host has an IPv6 default route and IPv6's parts will not go on; where it has
 // none, IPv4's parts stand alone, and no IPv6 address takes a host route. A host route that will not go on refuses
 // nothing, and is SetCarved's to try again. Off exits, takes them off. Answers whether the default route rides the
@@ -877,11 +868,21 @@ func (self *urTunDarwinInterface) SetExits(exits bool) (bool, error) {
 		}
 		table, err := self.system.kernel.Routes()
 		if err != nil {
-			return false, false, errors.Join(fmt.Errorf("the routes did not read (%v)", err), self.clearExitsWithLock())
+			err = fmt.Errorf("the routes did not read (%v)", err)
+			if self.ridesWithLock() {
+				// what is on stays, for the next sync
+				return false, true, err
+			}
+			return false, false, errors.Join(err, self.clearExitsWithLock())
 		}
+		self.restorePartsWithLock(table)
 		default4, default6 := urTunDarwinDefaultRoutes(table, self.index)
 		index4, index6 := default4.index, default6.index
 		if index4 == 0 {
+			if self.ridesWithLock() {
+				// between two networks: what is on stays, so that the next one finds the host's traffic held
+				return false, true, nil
+			}
 			return false, false, errors.Join(errUrTunExitsNoDefault, self.clearExitsWithLock())
 		}
 		if urTunDarwinPartInUse(table, self.index) {
@@ -950,6 +951,22 @@ func (self *urTunDarwinInterface) SetExits(exits bool) (bool, error) {
 		self.system.networkChanged()
 	}
 	return defaultRoute, err
+}
+
+// Whether the host's IPv4 default traffic rides the device: each of IPv4's parts is on.
+func (self *urTunDarwinInterface) ridesWithLock() bool {
+	return !slices.ContainsFunc(urTunDarwinExitsParts(), func(part netip.Prefix) bool { return !slices.Contains(self.exitsParts, part) })
+}
+
+// Puts each part on again that table no longer has, since another program took it off. One that will not go on is off.
+func (self *urTunDarwinInterface) restorePartsWithLock(table []urTunDarwinRoute) {
+	self.exitsParts = slices.DeleteFunc(self.exitsParts, func(part netip.Prefix) bool {
+		if slices.ContainsFunc(table, func(held urTunDarwinRoute) bool { return held.dst == part && held.index == self.index }) {
+			return false
+		}
+		err := self.system.kernel.AddRoute(self.index, part)
+		return err != nil && !errors.Is(err, unix.EEXIST)
+	})
 }
 
 // Gives the utun its own IPv6 address, where it has none yet.

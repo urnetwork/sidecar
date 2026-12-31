@@ -5,7 +5,7 @@
 #      run by root
 #   2  the helper takes the Mac's internet traffic, IPv6 too, with the ways round it, and gives it back
 #   3  another account gets nothing of yours; and whichever side is killed, all of it goes
-#   4  if you say yes: the network goes and comes back while the tunnel is up
+#   4  if you say yes: the network goes and comes back while the tunnel is up, and nothing leaves beside it meanwhile
 #   5  if you say yes: the Mac sleeps while the tunnel is up
 #   6  a small tunnel, and all of it is gone afterwards; one that ur installed doesn't hear another program; and this
 #      checkout's own ur installs its helper, sees it, and removes it

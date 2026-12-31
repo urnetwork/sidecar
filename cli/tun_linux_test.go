@@ -28,6 +28,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -42,6 +43,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unsafe"
 
@@ -457,7 +459,8 @@ type testTunNetlinkEvent struct {
 }
 
 // rtnetlink and connect's mark and kick as a test's recorder, changing nothing on the host: each request and mark in
-// order, each answered by fail, and the routes and rules a dump lists.
+// order, each answered by fail, and the routes and rules a dump lists. As in the kernel, a rule that went on is among
+// them until it comes off, and so is a route of any table but the main one.
 type testTunNetlink struct {
 	stateLock sync.Mutex
 	events    []testTunNetlinkEvent
@@ -485,6 +488,50 @@ func (self *testTunNetlink) Request(messageType uint16, flags uint16, body []byt
 	self.events = append(self.events, testTunNetlinkEvent{messageType: messageType, flags: flags, body: slices.Clone(body)})
 	n := self.sent
 	self.sent += 1
+	err := self.answerWithLock(n, messageType, body)
+	if err == nil {
+		self.keepWithLock(messageType, body)
+	}
+	return err
+}
+
+// Has the dumps list what a request that was taken put on, and no longer what it took off.
+func (self *testTunNetlink) keepWithLock(messageType uint16, body []byte) {
+	switch messageType {
+	case unix.RTM_NEWRULE, unix.RTM_DELRULE:
+		rule := urTunLinuxParseRule(body)
+		self.rules = slices.DeleteFunc(self.rules, func(held urTunLinuxRule) bool { return held == rule })
+		if messageType == unix.RTM_NEWRULE {
+			self.rules = append(self.rules, rule)
+		}
+	case unix.RTM_NEWROUTE, unix.RTM_DELROUTE:
+		message := testTunParseRouteBody(body)
+		if message.table == unix.RT_TABLE_MAIN {
+			return
+		}
+		dst := message.dst
+		if !message.hasDst {
+			dst = netip.IPv4Unspecified()
+			if message.family == unix.AF_INET6 {
+				dst = netip.IPv6Unspecified()
+			}
+		}
+		route := urTunLinuxRoute{family: message.family, table: message.table, protocol: message.protocol, routeType: message.routeType,
+			dst: netip.PrefixFrom(dst, int(message.dstBits))}
+		if message.hasOif {
+			route.oifs = []int{int(message.oif)}
+		}
+		self.routes = slices.DeleteFunc(self.routes, func(held urTunLinuxRoute) bool {
+			return held.family == route.family && held.table == route.table && held.protocol == route.protocol && held.dst == route.dst &&
+				(route.routeType == unix.RTN_UNSPEC || held.routeType == route.routeType)
+		})
+		if messageType == unix.RTM_NEWROUTE {
+			self.routes = append(self.routes, route)
+		}
+	}
+}
+
+func (self *testTunNetlink) answerWithLock(n int, messageType uint16, body []byte) error {
 	if messageType == unix.RTM_NEWROUTE && unix.SizeofRtMsg <= len(body) && body[7] == unix.RTN_THROW {
 		if err := self.familyThrowErrs[body[0]]; err != nil {
 			return err
@@ -557,6 +604,63 @@ func (self *testTunNetlink) networkChanged() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.kickCount += 1
+}
+
+// Whether a rule has the place of one of the exits' two.
+func testTunExitsRule(rule urTunLinuxRule) bool {
+	first := defaultUrTunSettings().ExitsRulePriority
+	return rule.priority == first || rule.priority == first+1
+}
+
+// The interface by which a packet to an address leaves, of a socket with mark, 0 for none, as Linux finds it
+// (fib_rules_lookup, fib_table_lookup): rule by rule in their order. 0 is no way at all.
+func (self *testTunNetlink) way(to string, mark uint32) int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	address := netip.MustParseAddr(to)
+	rules := slices.Clone(self.rules)
+	slices.SortStableFunc(rules, func(a, b urTunLinuxRule) int { return cmp.Compare(a.priority, b.priority) })
+	for _, rule := range rules {
+		matches := !rule.markSet || (rule.mark == mark) != (rule.flags&unix.FIB_RULE_INVERT != 0)
+		if (rule.family == unix.AF_INET6) != address.Is6() || !matches {
+			continue
+		}
+		var best *urTunLinuxRoute
+		for i := range self.routes {
+			route := &self.routes[i]
+			if route.table == rule.table && route.dst.Contains(address) && (best == nil || best.dst.Bits() < route.dst.Bits()) {
+				best = route
+			}
+		}
+		if best != nil && best.routeType != unix.RTN_THROW && rule.suppressPrefixLength < best.dst.Bits() {
+			return best.oifs[0]
+		}
+	}
+	return 0
+}
+
+func (self *testTunNetlink) requireWays(t *testing.T, when string, wants map[string]int) {
+	t.Helper()
+	for to, want := range wants {
+		if way := self.way(to, 0); way != want {
+			t.Errorf("%s, a program reaches %s by interface %d, not %d", when, to, way, want)
+		}
+	}
+}
+
+// What systemd-networkd does each time it sets an interface up, which it does when it starts, by its own source
+// (networkd-routing-policy-rule.c and networkd-route.c of versions 249 to 259): every rule and every route without an
+// interface goes that isn't its own, but the kernel's.
+func (self *testTunNetlink) networkdStarts() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.rules = slices.DeleteFunc(self.rules, func(rule urTunLinuxRule) bool {
+		kernels := rule.protocol == unix.RTPROT_KERNEL || rule.priority == 0 || rule.priority == 32766
+		return !kernels
+	})
+	self.routes = slices.DeleteFunc(self.routes, func(route urTunLinuxRoute) bool {
+		return route.routeType == unix.RTN_THROW && route.protocol != unix.RTPROT_KERNEL
+	})
 }
 
 // The events since the last take, and the kicks so far.
@@ -656,7 +760,7 @@ func (self *testTunNetlink) dropIpv6DefaultRoute() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.routes = slices.DeleteFunc(self.routes, func(route urTunLinuxRoute) bool {
-		return route.family == unix.AF_INET6 && route.dst.Bits() == 0
+		return route.family == unix.AF_INET6 && route.table == unix.RT_TABLE_MAIN && route.dst.Bits() == 0
 	})
 }
 
@@ -763,7 +867,8 @@ func testTunThrowAddrs(iface *urTunLinuxInterface) []netip.Addr {
 }
 
 // The exits put on the mark first, then the default route through the device in the exits table, then wg-quick's two
-// rules, `lookup main suppress_prefixlength 0` ahead of `not fwmark <mark> lookup <table>`, each ur's; then IPv6's
+// rules, `lookup main suppress_prefixlength 0` ahead of `not fwmark <mark> lookup <table>`, each of the kernel's protocol,
+// which systemd-networkd leaves on; then IPv6's
 // default route in the same table and its two rules alike (QD-881), so the daemon's marked IPv6 sockets pass by IPv6's
 // rule as its IPv4 ones pass by IPv4's; and kick connect once they are on; asked again, they send nothing more.
 func TestTunLinuxExitsInstallWgQuicksRules(t *testing.T) {
@@ -798,7 +903,7 @@ func TestTunLinuxExitsInstallWgQuicksRules(t *testing.T) {
 		if suppressEvent.messageType != unix.RTM_NEWRULE || suppressEvent.flags != unix.NLM_F_CREATE|unix.NLM_F_EXCL ||
 			suppress.family != family || suppress.action != unix.FR_ACT_TO_TBL || suppress.flags != 0 ||
 			suppress.table != unix.RT_TABLE_MAIN || suppress.priority != settings.ExitsRulePriority ||
-			suppress.suppressPrefixLength != 0 || suppress.markSet || suppress.protocol != urTunRouteProtocol {
+			suppress.suppressPrefixLength != 0 || suppress.markSet || suppress.protocol != unix.RTPROT_KERNEL {
 			t.Fatalf("family %d's suppress rule: %+v", family, suppress)
 		}
 		markEvent := events[3+3*i]
@@ -806,7 +911,7 @@ func TestTunLinuxExitsInstallWgQuicksRules(t *testing.T) {
 		if markEvent.messageType != unix.RTM_NEWRULE || mark.family != family || mark.action != unix.FR_ACT_TO_TBL ||
 			mark.flags != unix.FIB_RULE_INVERT || mark.table != settings.ExitsTable ||
 			mark.priority != settings.ExitsRulePriority+1 || !mark.markSet || mark.mark != settings.ExitsMark ||
-			mark.suppressPrefixLength != -1 || mark.protocol != urTunRouteProtocol {
+			mark.suppressPrefixLength != -1 || mark.protocol != unix.RTPROT_KERNEL {
 			t.Fatalf("family %d's mark rule: %+v", family, mark)
 		}
 		// the mark rule's mask is every bit, as `fwmark M` without a mask is
@@ -823,6 +928,243 @@ func TestTunLinuxExitsInstallWgQuicksRules(t *testing.T) {
 	defaultRoute, err = iface.SetExits(true)
 	if events, kickCount := netlink.take(); err != nil || !defaultRoute || len(events) != 0 || kickCount != 1 {
 		t.Fatalf("again: %t %v, %d events, %d kicks", defaultRoute, err, len(events), kickCount)
+	}
+}
+
+// The root cause of traffic beside the tun while systemd-networkd starts: it removes every policy rule that isn't its own or
+// the kernel's. Nobody has to hear of it, and no moment passes: the exits' rules stay. The throws go, and what kept the
+// host's own way goes into the tun, not beside it, until the next sync puts them on again.
+func TestTunLinuxExitsHoldWhileNetworkdStarts(t *testing.T) {
+	iface, netlink := newTestTunLinuxExits(t)
+	carved := []netip.Addr{netip.MustParseAddr("198.51.100.53"), netip.MustParseAddr("2001:db8:ffff::53")}
+	nextSync := func() {
+		t.Helper()
+		if defaultRoute, err := iface.SetExits(true); err != nil || !defaultRoute {
+			t.Fatalf("%t %v", defaultRoute, err)
+		}
+		if err := iface.SetCarved(carved); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const host, ours = 2, 7
+	nextSync()
+	netlink.requireWays(t, "under exits", map[string]int{
+		"203.0.113.9": ours, "2001:db8:9::9": ours, "198.51.100.53": host, "2001:db8:ffff::53": host, "192.0.2.77": host,
+	})
+	netlink.networkdStarts()
+	netlink.requireWays(t, "after networkd's start", map[string]int{
+		"203.0.113.9": ours, "2001:db8:9::9": ours, "198.51.100.53": ours, "2001:db8:ffff::53": ours, "192.0.2.77": host,
+	})
+	if way := netlink.way("203.0.113.9", iface.system.settings.ExitsMark); way != host {
+		t.Errorf("the daemon's own socket goes by interface %d", way)
+	}
+	nextSync()
+	netlink.requireWays(t, "after the next sync", map[string]int{
+		"203.0.113.9": ours, "2001:db8:9::9": ours, "198.51.100.53": host, "2001:db8:ffff::53": host,
+	})
+}
+
+// The whole of it, over the recorder: at networkd's start nothing leaves beside the tun, and the throw that went is back
+// with no wait. Where an administrator takes a rule off, the host's traffic goes beside the tun until the watch hears of
+// it, and the tun has put it on again before any time passes.
+func TestTunLinuxPutsBackAtOnceWhatIsTakenOff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		iface, netlink := newTestTunLinuxPlanInterface(t)
+		fakes := newTestTunSystem()
+		fakes.setLocal([]netip.Addr{netip.MustParseAddr("198.51.100.53")})
+		system := &testTunWatchingSystem{urTunSystem: &testTunRecordedSystem{testTunSystem: fakes, linux: iface}}
+		tunBridge := newTestTunBridge()
+		tunBridge.status.EgressMode = bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS
+		tunBridge.status.EgressExitCount = 1
+		// no zones, so no sync reaches the host's resolver
+		tunBridge.zones = nil
+		tun, err := startUrTun(context.Background(), &urTunArgs{
+			Name: "ur-test", NetworkId: sidecar.NewId(), System: system, Bridge: tunBridge, Links: &testTunLinks{}, Settings: defaultUrTunSettings(),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tun.close()
+		// the local read's carve is in the table once the bridge has called for one sync more
+		time.Sleep(time.Second)
+		tunBridge.changed()
+		time.Sleep(time.Second)
+		synctest.Wait()
+		whole := map[string]int{"203.0.113.9": 7, "2001:db8:9::9": 7, "198.51.100.53": 2}
+		netlink.requireWays(t, "under exits", whole)
+
+		start := time.Now()
+		netlink.networkdStarts()
+		netlink.requireWays(t, "after networkd's start", map[string]int{"203.0.113.9": 7, "2001:db8:9::9": 7, "198.51.100.53": 7})
+		system.lost()
+		synctest.Wait()
+		netlink.requireWays(t, "once the watch heard of it", whole)
+
+		func() {
+			netlink.stateLock.Lock()
+			defer netlink.stateLock.Unlock()
+			netlink.rules = slices.DeleteFunc(netlink.rules, testTunExitsRule)
+		}()
+		netlink.requireWays(t, "without its rules", map[string]int{"203.0.113.9": 2, "2001:db8:9::9": 2})
+		system.lost()
+		synctest.Wait()
+		netlink.requireWays(t, "once the watch heard of that", whole)
+		if waited := time.Since(start); 0 < waited {
+			t.Fatalf("it took %v", waited)
+		}
+	})
+}
+
+// What the watch counts as a loss: a rule that goes, whoever's, and a route of the exits' table, whichever; and whatever it
+// could not read.
+func TestTunLinuxHearsWhatIsTakenOff(t *testing.T) {
+	settings := defaultUrTunSettings()
+	notice := func(messageType uint16, body []byte) []byte {
+		wire := make([]byte, unix.SizeofNlMsghdr, unix.SizeofNlMsghdr+len(body))
+		binary.NativeEndian.PutUint32(wire[0:4], uint32(unix.SizeofNlMsghdr+len(body)))
+		binary.NativeEndian.PutUint16(wire[4:6], messageType)
+		return append(wire, body...)
+	}
+	rule := urTunLinuxRuleBody(unix.AF_INET6, settings.ExitsRulePriority+1, false, settings.ExitsTable, settings.ExitsMark)
+	everything := netip.MustParsePrefix("0.0.0.0/0")
+	own := urTunLinuxRouteBody(7, everything, settings.ExitsTable, 0, true)
+	throw := urTunLinuxThrowBody(netip.MustParseAddr("2001:db8::53"), settings.ExitsTable, 0, true)
+	for name, c := range map[string]struct {
+		notice []byte
+		want   bool
+	}{
+		"a rule goes":                   {notice: notice(unix.RTM_DELRULE, rule), want: true},
+		"a rule comes":                  {notice: notice(unix.RTM_NEWRULE, rule)},
+		"the exits' default route goes": {notice: notice(unix.RTM_DELROUTE, own), want: true},
+		"the exits' default comes":      {notice: notice(unix.RTM_NEWROUTE, own)},
+		"a throw goes":                  {notice: notice(unix.RTM_DELROUTE, throw), want: true},
+		"the host's default route goes": {notice: notice(unix.RTM_DELROUTE, urTunLinuxRouteBody(2, everything, unix.RT_TABLE_MAIN, 0, true))},
+		"nobody knows":                  {want: true},
+		"half a notice":                 {notice: notice(unix.RTM_NEWROUTE, own)[:20], want: true},
+	} {
+		if lost := urTunLinuxExitsLost(c.notice, settings.ExitsTable); lost != c.want {
+			t.Errorf("%s: %v", name, lost)
+		}
+	}
+}
+
+// In the kernel, in a network namespace with nothing else in it: a rule and a route of the exits' table that go are heard,
+// and one of another table's isn't.
+func TestTunLinuxHearsWhatIsTakenOffInTheKernel(t *testing.T) {
+	requireTunContainer(t, "isolated")
+	system := newUrTunLinuxSystem(testUrTunSettings(), nil).(*urTunLinuxSystem)
+	settings := system.settings
+	heard := make(chan struct{}, 1024)
+	done := make(chan error, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { done <- system.WatchExits(ctx, func() { heard <- struct{}{} }) }()
+	wait := func(what string) {
+		t.Helper()
+		start := time.Now()
+		select {
+		case <-heard:
+			t.Logf("%s: heard after %v", what, time.Since(start))
+		case err := <-done:
+			t.Fatalf("%s: the watch ended, %v", what, err)
+		case <-time.After(urTestTimeout):
+			t.Fatalf("%s: not heard", what)
+		}
+	}
+	wait("the start")
+	throw := func(address string, table uint32, on bool) {
+		t.Helper()
+		messageType, flags := uint16(unix.RTM_DELROUTE), uint16(0)
+		if on {
+			messageType, flags = unix.RTM_NEWROUTE, unix.NLM_F_CREATE|unix.NLM_F_EXCL
+		}
+		if err := system.request(messageType, flags, urTunLinuxThrowBody(netip.MustParseAddr(address), table, 0, on)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rule := urTunLinuxRuleBody(unix.AF_INET, settings.ExitsRulePriority+1, false, settings.ExitsTable, settings.ExitsMark)
+	if err := system.request(unix.RTM_NEWRULE, unix.NLM_F_CREATE|unix.NLM_F_EXCL, rule); err != nil {
+		t.Fatal(err)
+	}
+	throw("198.51.100.53", 100, true)
+	throw("198.51.100.53", settings.ExitsTable, true)
+	throw("198.51.100.53", 100, false)
+	throw("198.51.100.53", settings.ExitsTable, false)
+	wait("the throw")
+	if err := system.request(unix.RTM_DELRULE, 0, rule); err != nil {
+		t.Fatal(err)
+	}
+	wait("the rule")
+	if len(heard) != 0 {
+		t.Fatalf("%d losses more than there were", len(heard))
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Between two networks the host has no default route, and the next one finds its traffic held: the exits stay on.
+func TestTunLinuxExitsHoldBetweenTwoNetworks(t *testing.T) {
+	iface, netlink := newTestTunLinuxExits(t)
+	if _, err := iface.SetExits(true); err != nil {
+		t.Fatal(err)
+	}
+	wants := map[string]int{"203.0.113.9": 7, "2001:db8:9::9": 7}
+	netlink.replaceRoutes(func(route urTunLinuxRoute) bool { return slices.Contains(route.oifs, 2) })
+	netlink.requireWays(t, "with no network", wants)
+	if defaultRoute, err := iface.SetExits(true); err != nil || !defaultRoute {
+		t.Fatalf("with no network: %t %v", defaultRoute, err)
+	}
+	next := testTunLinuxIpv6DefaultRoute()
+	next.oifs = []int{3}
+	next4 := next
+	next4.family, next4.dst = unix.AF_INET, netip.MustParsePrefix("0.0.0.0/0")
+	netlink.replaceRoutes(func(route urTunLinuxRoute) bool { return false }, next, next4)
+	netlink.requireWays(t, "with the next network, before a sync", wants)
+	if defaultRoute, err := iface.SetExits(true); err != nil || !defaultRoute {
+		t.Fatalf("on the next network: %t %v", defaultRoute, err)
+	}
+	netlink.requireWays(t, "after the next sync", wants)
+}
+
+// An administrator or another program may take the exits' rules off. The sync after it compared what is wanted with what
+// this interface remembered alone; what the host no longer has goes on again, the carved address's throw too, and connect
+// dials nothing anew, since its mark has stood all along.
+func TestTunLinuxExitsPutBackWhatTheHostLost(t *testing.T) {
+	iface, netlink := newTestTunLinuxExits(t)
+	if err := iface.SetCarved([]netip.Addr{netip.MustParseAddr("198.51.100.53")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := iface.SetExits(true); err != nil {
+		t.Fatal(err)
+	}
+	installed, _ := netlink.take()
+	func() {
+		netlink.stateLock.Lock()
+		defer netlink.stateLock.Unlock()
+		netlink.rules = slices.DeleteFunc(netlink.rules, testTunExitsRule)
+		netlink.routes = slices.DeleteFunc(netlink.routes, func(route urTunLinuxRoute) bool { return route.routeType == unix.RTN_THROW })
+	}()
+	if defaultRoute, err := iface.SetExits(true); err != nil || !defaultRoute {
+		t.Fatalf("after the loss: %t %v", defaultRoute, err)
+	}
+	events, kickCount := netlink.take()
+	// the four rules and the throw, as they went on the first time
+	want := slices.DeleteFunc(slices.Clone(installed), func(event testTunNetlinkEvent) bool {
+		return event.messageType != unix.RTM_NEWRULE &&
+			(event.messageType != unix.RTM_NEWROUTE || testTunParseRouteBody(event.body).routeType != unix.RTN_THROW)
+	})
+	if len(want) != 5 || !slices.EqualFunc(events, want, func(event testTunNetlinkEvent, wanted testTunNetlinkEvent) bool {
+		return event.messageType == wanted.messageType && slices.Equal(event.body, wanted.body)
+	}) || kickCount != 1 {
+		t.Fatalf("put back %v, want %v, %d kicks", testTunEventTypes(events), testTunEventTypes(want), kickCount)
+	}
+	if defaultRoute, err := iface.SetExits(true); err != nil || !defaultRoute {
+		t.Fatalf("again: %t %v", defaultRoute, err)
+	}
+	if events, _ := netlink.take(); 0 < len(events) {
+		t.Fatalf("again sent %v", testTunEventTypes(events))
 	}
 }
 
@@ -1074,7 +1416,7 @@ func TestTunLinuxExitsTakeTheirOwnLeftoverRules(t *testing.T) {
 		mark:                 iface.system.settings.ExitsMark,
 		markSet:              true,
 		suppressPrefixLength: -1,
-		protocol:             urTunRouteProtocol,
+		protocol:             urTunRuleProtocol,
 	})
 	netlink.fail = func(n int, messageType uint16) error {
 		if messageType == unix.RTM_NEWRULE {
@@ -1131,8 +1473,8 @@ func TestTunLinuxExitsKeepTheMarkWhileTheirRuleStays(t *testing.T) {
 }
 
 // The exits refuse, putting nothing on, a table another program's routes hold, a mark or table another program's rule
-// of either family uses, and a strict reverse path filter, all's or the default route's interface's; a loose or absent
-// filter, ur's own leftover rule of either family, and a multicast routing family's rule, which no lookup of the
+// of either family uses, and a strict reverse path filter, all's or the default route's interface's where the other isn't
+// loose; a loose or absent filter, ur's own leftover rule of either family, and a multicast routing family's rule, which no lookup of the
 // exits meets, do not refuse.
 func TestTunLinuxExitsRefuseWhatTheHostHolds(t *testing.T) {
 	cases := []struct {
@@ -1221,9 +1563,22 @@ func TestTunLinuxExitsRefuseWhatTheHostHolds(t *testing.T) {
 		{
 			name: "all's filter strict",
 			change: func(iface *urTunLinuxInterface, netlink *testTunNetlink) {
-				iface.system.ipv4ConfPath = testTunReversePathFilters(t, map[string]int{"all": 1, "eth0": 2})
+				iface.system.ipv4ConfPath = testTunReversePathFilters(t, map[string]int{"all": 1, "eth0": 0})
 			},
 			refusal: errUrTunExitsStrictReversePath,
+		},
+		// the root cause of exits held for nothing: Linux takes the larger of the two numbers, and 2 is loose
+		{
+			name: "all's filter strict and the interface's loose",
+			change: func(iface *urTunLinuxInterface, netlink *testTunNetlink) {
+				iface.system.ipv4ConfPath = testTunReversePathFilters(t, map[string]int{"all": 1, "eth0": 2})
+			},
+		},
+		{
+			name: "all's filter loose and the interface's strict",
+			change: func(iface *urTunLinuxInterface, netlink *testTunNetlink) {
+				iface.system.ipv4ConfPath = testTunReversePathFilters(t, map[string]int{"all": 2, "eth0": 1})
+			},
 		},
 		{
 			name: "a filter that does not read",
@@ -1243,7 +1598,7 @@ func TestTunLinuxExitsRefuseWhatTheHostHolds(t *testing.T) {
 			change: func(iface *urTunLinuxInterface, netlink *testTunNetlink) {
 				netlink.rules = append(netlink.rules, urTunLinuxRule{family: unix.AF_INET, table: iface.system.settings.ExitsTable,
 					flags: unix.FIB_RULE_INVERT, priority: iface.system.settings.ExitsRulePriority + 1,
-					mark: iface.system.settings.ExitsMark, markSet: true, suppressPrefixLength: -1, protocol: urTunRouteProtocol})
+					mark: iface.system.settings.ExitsMark, markSet: true, suppressPrefixLength: -1, protocol: urTunRuleProtocol})
 			},
 		},
 		{
@@ -1267,7 +1622,7 @@ func TestTunLinuxExitsRefuseWhatTheHostHolds(t *testing.T) {
 			change: func(iface *urTunLinuxInterface, netlink *testTunNetlink) {
 				netlink.rules = append(netlink.rules, urTunLinuxRule{family: unix.AF_INET6, table: iface.system.settings.ExitsTable,
 					flags: unix.FIB_RULE_INVERT, priority: iface.system.settings.ExitsRulePriority + 1,
-					mark: iface.system.settings.ExitsMark, markSet: true, suppressPrefixLength: -1, protocol: urTunRouteProtocol})
+					mark: iface.system.settings.ExitsMark, markSet: true, suppressPrefixLength: -1, protocol: urTunRuleProtocol})
 			},
 		},
 		{
@@ -2352,7 +2707,7 @@ func TestTunLinuxExitsRouteByTheMarkInTheKernel(t *testing.T) {
 	}
 	ours := []urTunLinuxRule{}
 	for _, rule := range rules {
-		if rule.protocol == urTunRouteProtocol {
+		if testTunExitsRule(rule) {
 			ours = append(ours, rule)
 		}
 	}
@@ -2380,7 +2735,7 @@ func TestTunLinuxExitsRouteByTheMarkInTheKernel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if slices.ContainsFunc(rules, func(rule urTunLinuxRule) bool { return rule.protocol == urTunRouteProtocol }) {
+	if slices.ContainsFunc(rules, testTunExitsRule) {
 		t.Fatal("a rule of ur's outlived the exits")
 	}
 }
@@ -2692,7 +3047,7 @@ func TestTunLinuxExitsPassTheCarveBackInTheKernel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if slices.ContainsFunc(rules, func(rule urTunLinuxRule) bool { return rule.protocol == urTunRouteProtocol }) {
+	if slices.ContainsFunc(rules, testTunExitsRule) {
 		t.Fatal("a rule of ur's outlived the close")
 	}
 }
@@ -2833,7 +3188,7 @@ func TestTunLinuxExitsTakeIpv6InTheKernel(t *testing.T) {
 	}
 	ours := []urTunLinuxRule{}
 	for _, rule := range rules {
-		if rule.protocol == urTunRouteProtocol {
+		if testTunExitsRule(rule) {
 			ours = append(ours, rule)
 		}
 	}
@@ -2915,7 +3270,7 @@ func TestTunLinuxExitsTakeIpv6InTheKernel(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if slices.ContainsFunc(rules, func(rule urTunLinuxRule) bool { return rule.protocol == urTunRouteProtocol }) {
+		if slices.ContainsFunc(rules, testTunExitsRule) {
 			t.Fatalf("a rule of ur's of family %d outlived the close", family)
 		}
 	}
