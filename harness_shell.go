@@ -214,6 +214,9 @@ func (self *harnessShellTool) Execute(ctx context.Context, callId string, args [
 		}
 		return call.agent.oddSave(ctx, look, seen, in.Command, params)
 	}
+	seen.mayMove = func(ctx context.Context, from string, to string) string {
+		return call.agent.heldMove(ctx, newHarnessQuietLook(self.harness.network, self.harness.clock, guard), seen, from, to)
+	}
 	if !harnessCopyAway(call) {
 		files.agentCopy = func(ctx context.Context, repoId Id) (scriptCopy, error) {
 			copied, err := harnessCopyOf(harnessCallContext(ctx, call), self.harness.network, repoId)

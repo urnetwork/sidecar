@@ -6,7 +6,7 @@
 //	form   a search for a day's form, in letters or in digits, that met nothing: the first line of each file that has a day or
 //	       a year, and the files that have none that is known here
 //	new    a day or a year that a move brings into a name, where the text of the file has another one or no year at all
-//	names  a new name in a folder where each of the names that stood there before the run, two at least, begins with a day
+//	names  how the files of a folder are named is harness_name_forms.go's, and a move into a year harness_day_place.go's
 //
 // Known are 2026-06-04, 2026/06/04 and 20260604, a day with its month in English, with its year or without, 06/2026 and a year.
 // A number beside a / that is none of those is part of a path or an address. How a day is written that is only numbers, as
@@ -24,6 +24,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -144,32 +145,15 @@ func harnessNewNameDay(from string, to string, text *string) string {
 		return ""
 	}
 	first := "the new name brings in " + name + ", and "
-	if patterns["numbers"].MatchString(*text) || patterns["halfYear"].MatchString(*text) {
+	days, isSame := harnessDaysAgainst(harnessDigitsOf(name), *text)
+	if isSame {
 		return ""
 	}
-	days, rest := harnessWrittenDays(*text)
-	// the years that aren't in one of those days
-	years := slices.DeleteFunc(strings.FieldsFunc(rest, func(r rune) bool { return r < '0' || '9' < r }), func(year string) bool {
-		return len(year) != 4 && len(year) != 8 || year[:2] != "19" && year[:2] != "20"
-	})
-	if len(days)+len(years) == 0 {
+	if len(days) == 0 {
 		return first + "no year stands in its text"
-	}
-	digits := strings.Map(func(r rune) rune {
-		if r < '0' || '9' < r {
-			return -1
-		}
-		return r
-	}, name)
-	if len(days) == 0 || slices.ContainsFunc(years, func(year string) bool { return strings.HasPrefix(year, name[:4]) }) ||
-		len(digits) == 8 && slices.Contains(harnessYearlessDays(rest), digits[4:]) {
-		return ""
 	}
 	said := []string{}
 	for _, day := range days {
-		if strings.HasPrefix(day.digits, digits) {
-			return ""
-		}
 		said = append(said, day.text)
 	}
 	if harnessNamedDayCount < len(said) {
@@ -178,25 +162,38 @@ func harnessNewNameDay(from string, to string, text *string) string {
 	return first + "its text says " + strings.Join(said, ", ")
 }
 
-// Says of new names in a folder that they don't begin with a day, where all do that were there before the run.
-func (self *harnessShellNoter) withNameForms(changes []*harnessChange) {
-	begins := func(name string) bool { return harnessDayPatterns()["begin"].MatchString(name) }
-	for _, change := range changes {
-		at := cmp.Or(change.movedTo, change.path)
-		if change.beside == nil || change.isOutside || begins(path.Base(at)) || change.movedTo == "" && (change.stood || change.removed) {
-			continue
+// A path or an address in a text. The days in one are of what it leads to.
+var harnessPathInText = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`[\pL\pN_~.:%+-]*/[\pL\pN_~.:%+/?=&#-]*`)
+})
+
+var harnessMonthName = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)` + harnessMonthPattern) })
+
+// The days of a text, none where no year stands in it, and whether it says the one of digits, 2026, 202603 or 20260321, or may
+// say it in a form that isn't known here.
+func harnessDaysAgainst(digits string, text string) (days []harnessWrittenDay, isSame bool) {
+	patterns := harnessDayPatterns()
+	text = harnessPathInText().ReplaceAllStringFunc(text, func(found string) string {
+		if !strings.ContainsFunc(harnessMonthName().ReplaceAllString(found, ""), unicode.IsLetter) {
+			// 2026/06/04, 4/Jun/2026
+			return found
 		}
-		folder := path.Dir(at)
-		before := slices.DeleteFunc(slices.Clone(change.beside), func(name string) bool {
-			whole := path.Join(folder, name)
-			return strings.HasSuffix(name, "/") || path.Base(at) == name || self.memory.file(whole) != nil ||
-				slices.ContainsFunc(changes, func(one *harnessChange) bool { return one.path == whole || one.movedTo == whole })
-		})
-		if len(before) < 2 || slices.ContainsFunc(before, func(name string) bool { return !begins(name) }) || self.memory.isTold("names\x00"+folder) {
-			continue
-		}
-		change.formNews = "The " + strconv.Itoa(len(before)) + " that were there before this run begin with a day, and " + harnessShownName(path.Base(at)) + " doesn't"
+		return " "
+	})
+	if patterns["numbers"].MatchString(text) || patterns["halfYear"].MatchString(text) {
+		return nil, true
 	}
+	days, rest := harnessWrittenDays(text)
+	// the years that aren't in one of those days
+	years := slices.DeleteFunc(strings.FieldsFunc(rest, func(r rune) bool { return r < '0' || '9' < r }), func(year string) bool {
+		return len(year) != 4 && len(year) != 8 || year[:2] != "19" && year[:2] != "20"
+	})
+	if len(days)+len(years) == 0 {
+		return nil, false
+	}
+	return days, len(days) == 0 || slices.ContainsFunc(years, func(year string) bool { return strings.HasPrefix(year, digits[:4]) }) ||
+		len(digits) == 8 && slices.Contains(harnessYearlessDays(rest), digits[4:]) ||
+		slices.ContainsFunc(days, func(day harnessWrittenDay) bool { return strings.HasPrefix(day.digits, digits) })
 }
 
 // A file that was looked at for a day, with the first line that has one, 0 for none.

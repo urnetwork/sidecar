@@ -256,6 +256,18 @@ func TestNoNameSpeaksInALineOfOurs(t *testing.T) {
 		{name: "a held deletion", said: func(t *testing.T, name string) string {
 			return (&harnessHeldDeletion{names: []string{"/evs/shed/" + name}, origins: []string{"/evs/attic/" + name}, by: "a mail"}).text()
 		}},
+		{name: "a move into a year", said: func(_ *testing.T, name string) string {
+			from, to, now := "/evs/shed/"+name, "/evs/shed/2026/"+name, day
+			return harnessHeldMoveOf(from, to, "Rope\n", "", nil, time.Time{}, now).text() + "\n" + harnessHeldMoveOf(from, to, "Rope, 4 June 2025\n", "", nil, time.Time{}, now).text()
+		}},
+		{name: "a name that isn't made as another is", said: func(_ *testing.T, name string) string {
+			said, _ := harnessNameFormOf("2026-03-21-mast.md", "Mast\n21 March 2026\n").saidOf(name, "Rope\n4 June 2026\n", settings)
+			return said
+		}},
+		{name: "another value", said: func(_ *testing.T, name string) string {
+			other := harnessOtherValueOf("keep_hours: 48\nbars: 2\n", "keep_hours: 48\nbars: 3\n", "Keep them 3 days now, not 2.", nil, func(string) bool { return false })
+			return other.text("/evs/shed/"+name, false, func(*harnessNamedValue, string) string { return "" }, settings)
+		}},
 		{name: "where a replaced text still stands", said: func(t *testing.T, name string) string {
 			look := &harnessStillLook{searchedCount: 3, locked: []string{name}, found: []*harnessFoundLine{{name: "/evs/shed/" + name, number: 4, line: "the mill"}}}
 			return look.said("mill", testUnchecked, settings)

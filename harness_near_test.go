@@ -240,3 +240,18 @@ func BenchmarkNear(b *testing.B) {
 		near.Line(1, line)
 	}
 }
+
+// SKL-21. What a command prints into a pipe is no file: nothing is said of what the files hold, of words or of days, and it isn't
+// counted beside those that were searched.
+func TestNearTakesAPipeForNoFile(t *testing.T) {
+	for _, pattern := range []string{"brass anchor", "[0-9]{4}-[0-9]{2}-[0-9]{2}"} {
+		search := &HarnessScriptSearch{Patterns: []string{pattern}}
+		if text := testNearText(search, [][2]string{{"-", "a brass lamp\n4 June 2026\n"}}); text != "" {
+			t.Errorf("%s in a pipe: %s", pattern, text)
+		}
+	}
+	text := testNearText(&HarnessScriptSearch{Patterns: []string{"brass anchor"}}, [][2]string{{"-", "a brass lamp\n"}, {"/evs/shed/a.md", "an iron anchor\n"}})
+	if !strings.Contains(text, "of 1 file searched") || !strings.Contains(text, "/evs/shed/a.md:1") || strings.Contains(text, "lamp") || strings.Contains(text, "standard input") {
+		t.Errorf("beside a file: %s", text)
+	}
+}

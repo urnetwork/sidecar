@@ -259,6 +259,10 @@ func (self *testWatch) Line(number int, line []byte) {
 func (self *testWatch) End(found bool) {
 	self.heard = append(self.heard, fmt.Sprintf("found %t", found))
 }
+func (self *testWatch) MayMove(_ context.Context, from string, to string) bool {
+	self.heard = append(self.heard, from+" may go to "+to)
+	return true
+}
 func (self *testWatch) Moved(from string, to string) {
 	self.heard = append(self.heard, from+" to "+to)
 }
@@ -292,7 +296,7 @@ func TestShellIsHeard(t *testing.T) {
 	if _, err := run.run("cd /evs/notes; grep -r torch .; find . -name torch; mv a.txt b.txt; mv b.txt /tmp/c.txt"); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{`search ["torch"] in ["/evs/notes"]`, "/evs/notes/a.txt", "1 wick", "2 lamp", "found false", "names aren't heard", "/evs/notes/a.txt to /evs/notes/b.txt"}
+	want := []string{`search ["torch"] in ["/evs/notes"]`, "/evs/notes/a.txt", "1 wick", "2 lamp", "found false", "names aren't heard", "/evs/notes/a.txt may go to /evs/notes/b.txt", "/evs/notes/a.txt to /evs/notes/b.txt"}
 	if len(watch.heard) < len(want) || strings.Join(watch.heard[:len(want)], "\n") != strings.Join(want, "\n") {
 		t.Errorf("heard\n%s", strings.Join(watch.heard, "\n"))
 	}

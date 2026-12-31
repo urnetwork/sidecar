@@ -226,6 +226,10 @@ func (self scriptWatch) Search(search *bash.Search) bash.SearchWatch {
 	return heard
 }
 
+func (self scriptWatch) MayMove(ctx context.Context, from string, to string) bool {
+	return self.watch.MayMove(ctx, from, to)
+}
+
 func (self scriptWatch) Moved(from string, to string) { self.watch.Moved(from, to) }
 
 func (self scriptWatch) Replaced(name string, number int, line []byte, start int, end int) {

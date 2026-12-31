@@ -62,7 +62,7 @@ func TestEachLineOfOursIsOurs(t *testing.T) {
 	// what grep and sed took \d for, and a search for a day's form
 	add(script(`grep -rn 'Pier \d' /evs/house/list.csv`))("\\d is a digit only with grep -P: it stood for the letter d here. Write [0-9]")
 	add(script(`grep -rn 'YYYY-MM-DD' /evs/house/log`))("Nothing holds \"YYYY-MM-DD\", in 2 files searched. The letters stand for themselves. A day or a year stands in 1:", "  /evs/house/log/crane.md:2   \"wind it on 4 May 2025\"", "  none that is known here in /evs/house/log/rig.md")
-	add(script(`mv /evs/house/log/crane.md /evs/house/log/2024-01-02-crane.md`))("moved /evs/house/log/crane.md to /evs/house/log/2024-01-02-crane.md", "  the new name brings in 2024-01-02, and its text says 4 May 2025")
+	add(script(`mv /evs/house/log/crane.md /evs/house/log/2024-01-02-crane.md`))("/evs/house/log/crane.md is where it was: the new name is of 2024-01-02, and its text says 4 May 2025: mv /evs/house/log/crane.md /evs/house/log/2025-05-04-crane.md")
 	add(script(`mv /evs/house/keys.md /evs/house/attic/keys.md`))("moved /evs/house/keys.md to /evs/house/attic/keys.md")
 	add(script(`cat /evs/house/keys.md`))("/evs/house/keys.md was moved by this run to /evs/house/attic/keys.md")
 	// what isn't there

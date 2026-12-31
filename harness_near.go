@@ -25,6 +25,7 @@ package sidecar
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"maps"
 	"math"
@@ -64,6 +65,8 @@ type HarnessScriptSearchWatch interface {
 // Hears what a script's commands look for, move and replace. Safe for concurrent use.
 type HarnessScriptWatch interface {
 	Search(search *HarnessScriptSearch) HarnessScriptSearchWatch
+	// mv is about to move a file, by its whole names. false for one that stays where it is, and the watch says why.
+	MayMove(ctx context.Context, from string, to string) bool
 	// A file or a folder that mv moved, by its whole names.
 	Moved(from string, to string)
 	// A place of a line, valid until the call returns, that sed -i replaced in a file.
@@ -307,6 +310,11 @@ func harnessNearFold(word string) string {
 }
 
 func (self *harnessNearSearch) File(name string) {
+	if name == "-" {
+		// what a command prints into a pipe is no file, and says nothing of what the files hold
+		self.current = nil
+		return
+	}
 	isFolder := strings.HasSuffix(name, "/")
 	name = strings.TrimSuffix(name, "/")
 	if 0 < self.startCount && slices.Contains(self.names, name) {
@@ -314,7 +322,7 @@ func (self *harnessNearSearch) File(name string) {
 		self.current = nil
 		return
 	}
-	if self.fileCount += 1; !isFolder && name != "-" && len(self.names) < self.settings.HeldCount {
+	if self.fileCount += 1; !isFolder && len(self.names) < self.settings.HeldCount {
 		self.names = append(self.names, name)
 	}
 	if self.isFull = self.isFull || self.settings.ByteCount < self.byteCount; self.isFull {
@@ -683,9 +691,6 @@ func (self *harnessNearSearch) there(settings *HarnessNoteSettings) string {
 }
 
 func (self *harnessNearSearch) place(name string, line int) string {
-	if name == "-" {
-		name = "standard input"
-	}
 	name = harnessShownName(name)
 	if 0 < line {
 		name += ":" + strconv.Itoa(line)

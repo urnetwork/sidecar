@@ -2,6 +2,7 @@ package bash
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -30,6 +31,15 @@ func (self *testWatch) Search(search *Search) SearchWatch {
 func (self *testWatch) File(name string)             { self.hear("file %s", name) }
 func (self *testWatch) Line(number int, line []byte) { self.hear("%d %s", number, line) }
 func (self *testWatch) End(found bool)               { self.hear("found %t", found) }
+
+// A file named held stays where it is.
+func (self *testWatch) MayMove(_ context.Context, from string, to string) bool {
+	if !strings.Contains(from, "held") {
+		return true
+	}
+	self.hear("%s may not go to %s", from, to)
+	return false
+}
 func (self *testWatch) Moved(from string, to string) { self.hear("moved %s to %s", from, to) }
 func (self *testWatch) Replaced(name string, number int, line []byte, start int, end int) {
 	self.hear("replaced %s:%d %s[%s]%s", name, number, line[:start], line[start:end], line[end:])
@@ -120,6 +130,21 @@ func TestWatchHearsAChangeThatFailed(t *testing.T) {
 		if heard := slices.DeleteFunc(watch.heard, func(one string) bool { return !strings.Contains(one, " failed: ") }); !slices.Equal(heard, want.heard) || stderr != want.stderr || status != 1 {
 			t.Errorf("%s: exit %d, heard %q, stderr %q", script, status, heard, stderr)
 		}
+	}
+}
+
+// A file that the watch keeps where it is stays there, with its backup not made, and all else that the command moves is moved.
+func TestWatchKeepsAFileWhereItIs(t *testing.T) {
+	watch := &testWatch{}
+	stdout, stderr, status := testWatched(t, "cp a.md held.md; cp a.md old/held.md; mv -b held.md a.md old; ls . old", watch)
+	if status != 0 || stderr != "mv: held.md: not moved\n" || stdout != ".:\nheld.md\nold\n\nold:\na.md\nb.md\nheld.md\n" {
+		t.Errorf("exit %d, %q\n%s", status, stderr, stdout)
+	}
+	if heard := strings.Join(watch.heard, "|"); heard != "/shed/held.md may not go to /shed/old/held.md|moved /shed/a.md to /shed/old/a.md" {
+		t.Errorf("heard %s", heard)
+	}
+	if _, stderr, status := testWatched(t, "cp a.md held.md; mv held.md old", &testWatch{}); status != 1 || stderr != "mv: held.md: not moved\n" {
+		t.Errorf("alone: exit %d, %q", status, stderr)
 	}
 }
 

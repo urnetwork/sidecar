@@ -203,6 +203,8 @@ type harnessShellSeen struct {
 	moreSaidCount int
 	// What it asked of its files (harness_change_heard.go).
 	asks harnessShellAsks
+	// Why a file may not be moved, "" for one that may (harness_day_place.go). Nil where nobody says.
+	mayMove func(ctx context.Context, from string, to string) string
 }
 
 var _ HarnessScriptWatch = (*harnessShellSeen)(nil)
@@ -911,7 +913,7 @@ func (self *harnessShellNoter) changed(ctx context.Context) *harnessShellChanged
 		}
 		shown = append(shown, &one)
 	}
-	self.withNameForms(shown)
+	self.withNameForms(ctx, shown)
 	self.memory.changed(changes)
 	changed := &harnessShellChanged{changes: shown, notes: append(self.oddReplacements(), self.stillStands(ctx)...)}
 	for _, save := range self.seen.saves {

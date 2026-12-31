@@ -135,6 +135,11 @@ func (self *copier) copy(ctx context.Context, from string, to string, isWord boo
 	case err != nil:
 		return self.fail("cannot stat %s: %s", call.quoteFile(to), errorText(err))
 	}
+	if self.moves && call.shell != nil && !info.IsDir() {
+		if watch, ok := call.shell.watch.(MoveWatch); ok && !watch.MayMove(ctx, call.entryPath(ctx, from), call.entryPath(ctx, to)) {
+			return self.fail("%s: not moved", from)
+		}
+	}
 	kept := ""
 	if old != nil {
 		ok, goesOn := self.checkOld(ctx, &pair{from: from, to: to, info: info, old: old, file: file, isWord: isWord, asEntry: asEntry})

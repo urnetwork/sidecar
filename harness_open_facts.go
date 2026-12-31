@@ -106,6 +106,8 @@ type harnessOpenLook struct {
 	places *EvsPlaces
 	// The person's words that the run answers, whole, "" for a run that another agent began.
 	asked string
+	// The last message so far.
+	answer string
 }
 
 // What is open, in the order in which it is told.
@@ -337,7 +339,7 @@ func (self *harnessAgent) openFacts(ctx context.Context, answer string) *harness
 	isInVain := memory.isInVain()
 	ctx, cancel := context.WithTimeout(ctx, DefaultHarnessShellNoteSettings().Time)
 	defer cancel()
-	look := &harnessOpenLook{asked: self.askedWhole()}
+	look := &harnessOpenLook{asked: self.askedWhole(), answer: answer}
 	if network := self.harness.network; network != nil {
 		call := self.newLoopCall(self.run, &HarnessPiToolCall{Name: "read"})
 		ctx = harnessCallContext(ctx, call)
@@ -400,6 +402,8 @@ func (self *harnessAgent) openFacts(ctx context.Context, answer string) *harness
 	for _, one := range standing {
 		switch fact := one.now(ctx, look); {
 		case fact == nil:
+		case fact.isWaiting:
+			facts.waits = append(facts.waits, fact)
 		case fact.isWeighed:
 			facts.weighed = append(facts.weighed, fact)
 		case strings.HasPrefix(one.key, harnessStillKey):

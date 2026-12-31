@@ -114,6 +114,13 @@ type HintWatch interface {
 	Hint(text string)
 }
 
+// A watch that is asked before mv moves a file, and says itself why one stays where it is.
+type MoveWatch interface {
+	Watch
+	// Whether a file may be moved, by its whole names.
+	MayMove(ctx context.Context, from string, to string) bool
+}
+
 func (self *Call) hint(format string, values ...any) {
 	if self.shell == nil {
 		return
