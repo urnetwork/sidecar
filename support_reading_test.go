@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -821,8 +822,10 @@ func TestSupportScopeOutlivesConfigEntriesAboutOthers(t *testing.T) {
 	}
 
 	fixture.openService()
+	// Send's own look, the first; the pass that its message wakes looks again on its own goroutine
+	looked := sync.Once{}
 	client.recordedReaders = func(context.Context, string, uint32) (supportReaderPair, error) {
-		join()
+		looked.Do(join)
 		return supportReaderPair{}, nil
 	}
 	send := func() (*SupportSendResult, error) {

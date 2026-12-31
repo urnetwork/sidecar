@@ -218,7 +218,9 @@ func (self *signedVaultSearchFixture) covers(result *sidecar.SearchToolResult, s
 
 // Waits until a search under flags finds the stream's index, whose files the device pushes by itself at a run's first
 // entry (record_index.go; §11.14's companion row). A search before that scans the stream as unbuilt and answers
-// partial, one after it scans it as searched, so a test of several searches waits for the one that lasts.
+// partial, one after it scans it as searched, so a test of several searches waits for the one that lasts. The round
+// that the stream's own push started may read the vault before those files are there, and the next hint's round is
+// Search.HintCoalesce later (QD-048), on a clock that only the test moves.
 func (self *signedVaultSearchFixture) awaitIndex(t *testing.T, flags ...string) {
 	t.Helper()
 	waitCtx, cancel := context.WithTimeout(self.world.ctx, urTestTimeout)
@@ -228,8 +230,12 @@ func (self *signedVaultSearchFixture) awaitIndex(t *testing.T, flags ...string) 
 		if self.covers(result, "searched") {
 			return
 		}
+		if err := self.record.FlushIndex(waitCtx); err != nil {
+			t.Fatalf("push the stream's index files: %v", err)
+		}
+		self.world.net.Clock().Advance(sidecar.DefaultSidecarSettings().Search.HintCoalesce)
 		select {
-		case <-time.After(20 * time.Millisecond):
+		case <-time.After(100 * time.Millisecond):
 		case <-waitCtx.Done():
 			t.Fatalf("no index of the vault's stream reached the search: %v; the last try: exit=%d, stderr=%q, result=%+v", waitCtx.Err(), exit, stderr, result)
 		}
@@ -289,7 +295,7 @@ func TestUrSearchFiltersVerifiedVaultStream(t *testing.T) {
 			if doc.docType == "run" {
 				// The lower 32 bits of a run card's version name the newest signed source in its stream.
 				version = uint64(uint32(version))
-				if hit.Fields["agent"] != doc.agent || hit.Fields["run_id"] != doc.runId {
+				if hit.Fields["agent"] != doc.agent || hit.Fields["run_id"] != sidecar.ToolIdTextOf(doc.runId) {
 					t.Fatalf("%s: run card did not carry its signed context: %+v", test.name, hit)
 				}
 			}
