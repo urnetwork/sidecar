@@ -27,7 +27,10 @@ const (
 	storageBackTryCount = 4
 )
 
-// Brings a takeout's bundle, on the legs that have git (storage_back_git.go).
+// Beside errStorageMergeNoGit, that the history is a git file of its own.
+var errStorageBackGitFile = errors.New("storage: the takeout keeps the git file")
+
+// Brings a takeout's bundle, on the legs that have the code for it (storage_back_git.go).
 var storageBackBundle func(ctx context.Context, takeout *storageBackTakeout, args *StorageMergeArgs, bundle string) error
 
 // The arguments of a merge into a repo that was just made.
@@ -134,6 +137,10 @@ func storageBackStays(err error) string {
 		return StorageStaysReaders
 	case errors.Is(err, ErrConfigRefused), errors.Is(err, ErrServiceSettingsSigner), errors.Is(err, ErrDirectoryPrivateNeedsDirectory), errors.Is(err, ErrMailNoMailbox):
 		return StorageStaysRules
+	case errors.Is(err, errStorageBackGitFile):
+		return StorageStaysGitFile
+	case errors.Is(err, errStorageMergeNoGit):
+		return StorageStaysGit
 	case errors.Is(err, errStorageBackLeft), errors.Is(err, ErrStorageMergeRefused), errors.Is(err, ErrStorageExportInvalid):
 		return StorageStaysDiffers
 	}
@@ -213,7 +220,11 @@ func (self *storageBackBringing) part(ctx context.Context, key string) error {
 		}
 		return against.bring(ctx, tree, state, record.label(), compare.client.args.Store, told)
 	case storageBackWayGit:
-		return self.git(ctx, compare, part)
+		err := self.git(ctx, compare, part)
+		if self.takeout != nil && errors.Is(err, errStorageMergeNoGit) {
+			err = errors.Join(errStorageBackGitFile, err)
+		}
+		return err
 	case storageBackWayMail:
 		mailbox, err := sidecar.openStorageBackMailbox(ctx)
 		if err != nil {
@@ -389,7 +400,7 @@ func (self *storageBackBringing) git(ctx context.Context, compare *storageBackCo
 		isGone = row == nil || !aclRepoRowStands(row)
 	}
 	if !sidecar.storageBackGit() {
-		return fmt.Errorf("%w: git's history comes in on a computer", ErrStorageMergeRefused)
+		return fmt.Errorf("%w: %w", ErrStorageMergeRefused, errStorageMergeNoGit)
 	}
 	made, err := sidecar.makeStorageBackRepo(ctx, compare, part, from, fromId, isGone)
 	if err != nil {
@@ -403,7 +414,7 @@ func (self *storageBackBringing) git(ctx context.Context, compare *storageBackCo
 		return err
 	}
 	if storageBackBundle == nil {
-		return fmt.Errorf("%w: git's history comes in on a computer", ErrStorageMergeRefused)
+		return fmt.Errorf("%w: %w", ErrStorageMergeRefused, errStorageMergeNoGit)
 	}
 	return storageBackBundle(ctx, self.takeout, args, part.Folder)
 }

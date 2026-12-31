@@ -275,6 +275,11 @@ func (self *storageBackCompare) offer(part *storageBackPart, isReadByOthers bool
 		part.Stayed = StorageStaysReaders
 	case needsRepo && !self.canName:
 		part.Stayed = StorageStaysRules
+	case part.Way == storageBackWayGit && !self.sidecar.storageBackGit():
+		part.Stayed, part.As = StorageStaysGit, ""
+		if self.record.SourceKind == StorageBringBackTakeout {
+			part.Stayed = StorageStaysGitFile
+		}
 	default:
 		part.CanChoose, part.Chosen = true, !part.Erased
 	}
@@ -371,9 +376,6 @@ func (self *storageBackCompare) gitPart(ctx context.Context, part *storageBackPa
 		return nil, err
 	}
 	self.offer(part, len(readerIds) != 0)
-	if !self.sidecar.storageBackGit() && part.CanChoose {
-		part.CanChoose, part.Chosen = false, false
-	}
 	if present != nil && part.Chosen {
 		listing, err := present.ListRefs(ctx, nil)
 		if err != nil {
@@ -388,7 +390,7 @@ func (self *storageBackCompare) gitPart(ctx context.Context, part *storageBackPa
 	return []*storageBackPart{part}, nil
 }
 
-// Whether git's history can come in on this device.
+// Whether git's history can come in on this device: on none yet (storage_migrate_merge_git.go's header).
 func (self *Sidecar) storageBackGit() bool {
 	client := self.EvsClient()
 	return client != nil && storageMergeGitCheck(self.storageBackMergeArgs(nil, client.Repo(Id{}), "")) == nil
@@ -502,9 +504,6 @@ func (self *storageBackCompare) takeoutBundle(takeout *storageBackTakeout, part 
 		part.As = name
 	}
 	self.offer(part, isReadByOthers)
-	if part.CanChoose && !self.sidecar.storageBackGit() {
-		part.CanChoose, part.Chosen = false, false
-	}
 	part.Chosen = part.Chosen && against.present == nil
 	return []*storageBackPart{part}, nil
 }

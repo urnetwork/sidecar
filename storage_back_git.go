@@ -3,7 +3,9 @@
 // A takeout's git bundle into a repo that was made for it (storage_back_bring.go), by the import that ur evs import runs:
 // the oids stay, and a run after a kill goes on from the import's own record. The bundle is unpacked into a repository in
 // the scratch directory, named by the repo it goes to so that each run finds the last one's, and deleted at the end.
-// git's hooks and settings aren't in a bundle, and none of the person's are read.
+// git's hooks and settings aren't in a bundle, and none of the person's are read. Nothing wires it yet
+// (storage_migrate_merge_git.go's header): a bundle stays in the takeout, and its line on the page says so (owner decision
+// 1744).
 
 package sidecar
 

@@ -237,11 +237,14 @@ var (
 	storageMergeGitRef   func(ctx context.Context, args *StorageMergeArgs, refName []byte, result *StorageMergeResult) error
 )
 
-// Whether a git-mode ref's merge can run for args: ErrStorageMergeRefused where this leg has none or a seam it needs
-// is not wired.
+// Beside ErrStorageMergeRefused, that git's history isn't merged on this device: another try ends the same.
+var errStorageMergeNoGit = errors.New("storage: git's history isn't merged on this device")
+
+// Whether a git-mode ref's merge can run for args: ErrStorageMergeRefused with errStorageMergeNoGit where this leg has none
+// or a seam it needs is not wired.
 func storageMergeGitCheck(args *StorageMergeArgs) error {
 	if storageMergeGitReady == nil || storageMergeGitRef == nil {
-		return fmt.Errorf("%w: a git ref, which a desktop leg's import merges", ErrStorageMergeRefused)
+		return fmt.Errorf("%w: %w: a git ref", ErrStorageMergeRefused, errStorageMergeNoGit)
 	}
 	return storageMergeGitReady(args)
 }

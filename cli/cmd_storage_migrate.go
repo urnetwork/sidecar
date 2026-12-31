@@ -965,6 +965,8 @@ func urStorageClashLines(migration *sidecar.DaemonStorageMigration, clash *sidec
 		lines = append(lines, fmt.Sprintf("%s: %s on %s meets %s's. Your network has one of these, so it can't keep two.", heading, urStorageClashName(clash), source, destination))
 	case sidecar.SidecarMigrationClashDiverged:
 		lines = append(lines, fmt.Sprintf("%s: %s changed on both %s and %s since they parted.", heading, urStorageClashName(clash), source, destination))
+	case sidecar.SidecarMigrationClashGit:
+		lines = append(lines, fmt.Sprintf("%s: %s on %s meets one at %s. This version can't merge git repositories yet.", heading, urStorageClashName(clash), source, destination))
 	case sidecar.SidecarMigrationClashNoAdmin:
 		lines = append(lines, fmt.Sprintf("%s: %s needs a device that may move it.", heading, urStorageClashName(clash)))
 	case sidecar.SidecarMigrationClashMismatch:
