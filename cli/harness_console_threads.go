@@ -334,7 +334,7 @@ func (self *urHarnessLiveScreen) threadRow(row *sidecar.ThreadReviewRow) {
 	}
 	self.threadDetail(row.Why, row.Next, row.Repository, row.Worktree, row.Branch, strings.Join(row.Marks(), " · "), row.Source)
 	for _, id := range row.ProblemRunIds {
-		self.threadDetail("Reported in " + id)
+		self.threadDetail("Reported in " + sidecar.ToolIdTextOf(id))
 	}
 	action := func(label, verb string) {
 		self.threadLine(label, urHarnessThreadChoice{choice: &sidecar.ThreadChoice{Verb: verb, Id: row.Id}})

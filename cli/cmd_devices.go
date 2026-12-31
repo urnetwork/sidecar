@@ -439,7 +439,12 @@ func urDeviceRevokeItemLine(item *sidecar.DaemonDeviceRevokeItem) string {
 	if effect == "" {
 		effect = item.Effect
 	}
-	line := fmt.Sprintf("  %s  %s %s", effect, item.Kind, item.Id)
+	// a key's id is its authenticator's own, which --keep-key takes as it stands here
+	id := item.Id
+	if item.Effect != sidecar.DeviceRevokeEffectKey && item.Kind != sidecar.DeviceRevokeKindKey {
+		id = sidecar.ToolIdTextOf(id)
+	}
+	line := fmt.Sprintf("  %s  %s %s", effect, item.Kind, id)
 	if item.Name != "" {
 		line += " (" + item.Name + ")"
 	}
