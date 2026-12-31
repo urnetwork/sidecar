@@ -382,9 +382,29 @@ func defaultCheckSettings() *checkSettings {
 			},
 		},
 		realTimeWaitExceptions: map[string]testRuleException{
+			"cli/tun_device_test.go time.Sleep": {
+				since: "2026-12-30",
+				why:   "the test runs in a testing/synctest bubble, whose time stands still until every goroutine in it waits, so the wait is exact and takes no real time",
+			},
 			"cli/tun_helper_darwin_test.go time.Sleep": {
 				since: "2026-12-30",
 				why:   "the daemon opens the tunnel again by itself after its helper died, and says so nowhere: the test looks for the new one, bounded",
+			},
+			"cli/tun_linux_test.go time.Sleep": {
+				since: "2026-12-30",
+				why:   "the test runs in a testing/synctest bubble, whose time stands still until every goroutine in it waits, so the wait is exact and takes no real time",
+			},
+			"cli/ur-tun-helper/real_kernel_linux_test.go time.Sleep": {
+				since: "2026-12-30",
+				why:   "the real kernel puts its own routes on, and takes in what a packet says, a little later and says so nowhere; only a run as root on a real system asks it, and a longer wait could only find more",
+			},
+			"cli/ur-tun-helper/windows/helper_test.go time.Sleep": {
+				since: "2026-12-30",
+				why:   "the stand-in pipe's wait that ends with nobody there, as a real one's does, and a spin would take the processor from the helper under test; its end proves nothing",
+			},
+			"cli/ur-tun-helper/windows/real_system_windows_test.go time.Sleep": {
+				since: "2026-12-30",
+				why:   "lets Windows hand over the last packets of a measurement that is only printed; its end proves nothing",
 			},
 			"urbash/evs_fake_test.go time.Sleep": {
 				since: "2026-12-29",
@@ -708,6 +728,10 @@ func defaultCheckSettings() *checkSettings {
 				since: "2026-12-30",
 				why:   "an address at or inside the edge of the routes that ur tun holds for the whole internet; the test reads the route to it, and nothing is dialed",
 			},
+			"cli/tun_darwin_test.go 12.0.0.0": {
+				since: "2026-12-30",
+				why:   "a half or a part of the internet that another program's routes hold, which ur tun must know by its exact prefix; nothing is dialed",
+			},
 			"cli/tun_darwin_test.go 126.255.255.255": {
 				since: "2026-12-30",
 				why:   "an address at or inside the edge of the routes that ur tun holds for the whole internet; the test reads the route to it, and nothing is dialed",
@@ -728,9 +752,29 @@ func defaultCheckSettings() *checkSettings {
 				since: "2026-12-30",
 				why:   "an address at or inside the edge of the routes that ur tun holds for the whole internet; the test reads the route to it, and nothing is dialed",
 			},
+			"cli/tun_linux_test.go 128.0.0.0": {
+				since: "2026-12-30",
+				why:   "a half or a part of the internet that another program's routes hold, which ur tun must know by its exact prefix; nothing is dialed",
+			},
+			"cli/tun_linux_test.go 2000::": {
+				since: "2026-12-30",
+				why:   "a half or a part of the internet that another program's routes hold, which ur tun must know by its exact prefix; nothing is dialed",
+			},
+			"cli/tun_own_address_darwin_test.go 128.0.0.0": {
+				since: "2026-12-30",
+				why:   "a half or a part of the internet that another program's routes hold, which ur tun must know by its exact prefix; nothing is dialed",
+			},
+			"cli/tun_windows_test.go 8.0.0.0": {
+				since: "2026-12-30",
+				why:   "a half or a part of the internet that another program's routes hold, which ur tun must know by its exact prefix; nothing is dialed",
+			},
 			"cli/ur-tun-helper/helper_darwin_test.go 1.0.0.0": {
 				since: "2026-12-30",
 				why:   "a part of the whole internet's routes, which ur tun holds in place of a default route and the test reads back; nothing is dialed",
+			},
+			"cli/ur-tun-helper/helper_darwin_test.go 12.0.0.0": {
+				since: "2026-12-30",
+				why:   "a half or a part of the internet that another program's routes hold, which ur tun must know by its exact prefix; nothing is dialed",
 			},
 			"cli/ur-tun-helper/helper_darwin_test.go 128.0.0.0": {
 				since: "2026-12-30",
@@ -764,6 +808,14 @@ func defaultCheckSettings() *checkSettings {
 				since: "2026-12-30",
 				why:   "a part of the whole internet's routes, which ur tun holds in place of a default route and the test reads back; nothing is dialed",
 			},
+			"cli/ur-tun-helper/helper_linux_test.go 12.0.0.0": {
+				since: "2026-12-30",
+				why:   "a half or a part of the internet that another program's routes hold, which ur tun must know by its exact prefix; nothing is dialed",
+			},
+			"cli/ur-tun-helper/helper_linux_test.go 128.0.0.0": {
+				since: "2026-12-30",
+				why:   "a half or a part of the internet that another program's routes hold, which ur tun must know by its exact prefix; nothing is dialed",
+			},
 			"cli/ur-tun-helper/real_kernel_darwin_test.go 1.1.1.1": {
 				since: "2026-12-30",
 				why:   "the way to a public address over the kernel's real routes, which only a person's run as root on a Mac asks for (§17.11); nothing is sent",
@@ -783,6 +835,18 @@ func defaultCheckSettings() *checkSettings {
 			"cli/ur-tun-helper/real_kernel_darwin_test.go 8.8.8.8": {
 				since: "2026-12-30",
 				why:   "the way to a public address over the kernel's real routes, which only a person's run as root on a Mac asks for (§17.11); nothing is sent",
+			},
+			"cli/ur-tun-helper/windows/helper_test.go 128.0.0.0": {
+				since: "2026-12-30",
+				why:   "a half or a part of the internet that another program's routes hold, which ur tun must know by its exact prefix; nothing is dialed",
+			},
+			"cli/ur-tun-helper/windows/helper_test.go 2000::": {
+				since: "2026-12-30",
+				why:   "a half or a part of the internet that another program's routes hold, which ur tun must know by its exact prefix; nothing is dialed",
+			},
+			"cli/ur-tun-helper/windows/helper_test.go 8.0.0.0": {
+				since: "2026-12-30",
+				why:   "a half or a part of the internet that another program's routes hold, which ur tun must know by its exact prefix; nothing is dialed",
 			},
 			"cloud_release_values_test.go templates-example.s3.us-east-2.amazonaws.com": {
 				since: "2026-12-28",
@@ -936,6 +1000,10 @@ func defaultCheckSettings() *checkSettings {
 				since: "2026-12-30",
 				why:   "the first address outside a private range, which the helper must refuse; nothing is dialed",
 			},
+			"tunhelper/tunhelper_test.go 12.0.0.0": {
+				since: "2026-12-30",
+				why:   "a range beside what ur tun's helper takes for a part of the whole internet, so that the test reads that edge; nothing is dialed",
+			},
 			"tunhelper/tunhelper_test.go 128.0.0.0": {
 				since: "2026-12-30",
 				why:   "half of the internet as one route, which the helper must refuse; nothing is dialed",
@@ -947,6 +1015,10 @@ func defaultCheckSettings() *checkSettings {
 			"tunhelper/tunhelper_test.go 192.169.0.1": {
 				since: "2026-12-30",
 				why:   "the first address outside a private range, which the helper must refuse; nothing is dialed",
+			},
+			"tunhelper/tunhelper_test.go 2600::": {
+				since: "2026-12-30",
+				why:   "a range beside what ur tun's helper takes for a part of the whole internet, so that the test reads that edge; nothing is dialed",
 			},
 			"websearch_brave_test.go parallelmpp.dev": {
 				since: "2026-12-28",

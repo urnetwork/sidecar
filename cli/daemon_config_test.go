@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"net/netip"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -634,7 +635,9 @@ func TestTunBringsUpABridgeOverEachNetworksFollower(t *testing.T) {
 		t.Error("ur tun is up and does not keep the daemon busy")
 	}
 	if code := cli.main(world.ctx, []string{"ur", "tun", "down"}); code != urExitOk {
-		t.Fatalf("ur tun down exited %d: %s", code, stderr.String())
+		// the daemon gave the call up once, 2026-12-30: what it waits for is in here
+		stacks := make([]byte, 16*1024*1024)
+		t.Fatalf("ur tun down exited %d: %s\n%s", code, stderr.String(), stacks[:runtime.Stack(stacks, true)])
 	}
 	if target.carriesOverBridge() {
 		t.Error("ur tun is down and still keeps the daemon busy")

@@ -891,7 +891,7 @@ func TestTablesRead(t *testing.T) {
 
 func TestImportsAreTheListed(t *testing.T) {
 	allowed := []string{
-		"bufio", "encoding/binary", "errors", "fmt", "io", "log", "math", "net", "net/netip", "os", "os/signal",
+		"bufio", "bytes", "encoding/binary", "errors", "fmt", "io", "log", "math", "net", "net/netip", "os", "os/signal",
 		"path/filepath", "slices", "strconv", "strings", "syscall", "time",
 		"golang.org/x/sys/unix", "github.com/urnetwork/sidecar/tunhelper",
 	}
