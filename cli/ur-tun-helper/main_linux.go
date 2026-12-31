@@ -7,7 +7,8 @@
 //	set      all that is wanted, each time
 //	end      of the connection, by either side: everything comes off
 //
-// The journal has its starts, ends and why. No line has an address, a range, a name or an interface.
+// The journal has its starts, ends and why, each reason once for a tunnel. No line has an address, a range, a name or an
+// interface.
 
 package main
 
@@ -132,7 +133,9 @@ func (self *helper) serve(conn *net.UnixConn) error {
 	log.Print("a tunnel is open")
 	// what refuses them then, the next set says
 	defer time.AfterFunc(self.settleAgainAfter, func() { self.kernel.settle(tunnel.index) }).Stop()
-	refused := ""
+	// each reason once, however often ur asks again
+	lines := tunhelper.NewLog(func(line string) { log.Print(line) }).Tunnel()
+	defer lines.End()
 	for {
 		wanted := &tunhelper.Set{}
 		if err := tunhelper.Read(conn, wanted); errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) {
@@ -144,10 +147,8 @@ func (self *helper) serve(conn *net.UnixConn) error {
 			return err
 		}
 		done := tunnel.set(wanted)
-		// once for each reason, however often ur asks again
-		if why := done.Why(); why != "" && why != refused {
-			log.Printf("Linux refused %s", why)
-			refused = why
+		if why := done.Why(); why != "" {
+			lines.Print("Linux refused " + why)
 		}
 		if err := write(conn, done, nil); err != nil {
 			return err

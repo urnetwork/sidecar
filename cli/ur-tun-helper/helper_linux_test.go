@@ -746,6 +746,29 @@ func TestLogNamesNothingOfTheNetwork(t *testing.T) {
 	}
 }
 
+// The root cause of a journal full of one tunnel: only the last reason was known, so that two that took turns had a line
+// each time.
+func TestLogHasEachReasonOnce(t *testing.T) {
+	written := &bytes.Buffer{}
+	log.SetOutput(written)
+	defer log.SetOutput(io.Discard)
+	helper, kernel := newTestHelper(t, true)
+	refused := ""
+	kernel.refuse = func(what string) bool { return what == refused }
+	caller := callTestHelper(t, helper)
+	caller.open().Close()
+	for range 3 {
+		for _, refused = range []string{"+rule 32763 ipv6 true", "+rule 32763 ipv6 false"} {
+			caller.set(testSet(false))
+			caller.set(testSet(true))
+		}
+	}
+	caller.end()
+	if count := strings.Count(written.String(), "Linux refused "); count != 2 {
+		t.Fatalf("%d lines for two reasons: %s", count, written)
+	}
+}
+
 // What the kernel is told, byte by byte, and what it answers: a route with several ways, and IPv6's throw, which the kernel
 // keeps at the loopback interface.
 func TestMessagesReadBack(t *testing.T) {

@@ -1181,12 +1181,12 @@ So it holds off every program that calls the helper by itself, and none that is 
 | socket or pipe | `/var/run/network.ur.tun-helper.<uid>.sock` | `/run/ur-tun-helper/<uid>.sock` | `\\.\pipe\ProtectedPrefix\Administrators\ur-tun-helper\<SID>` |
 | started | by launchd, once for each connection, with it as standard input (`inetdCompatibility`, as Apple starts sshd and Podman its helper), 8 at most | by systemd, the same way | by `ur`, once for all of the person's tunnels, 8 at most; it ends 30 s after the last |
 | runs as | root | root with CAP_NET_ADMIN alone | LocalSystem, with one privilege, SeLoadDriverPrivilege, which Wintun's driver takes |
-| log | `/var/log/network.ur.tun-helper.<uid>.log`, a few lines a tunnel | the journal | `ur-tun-helper-<SID>.log` beside the program, 1 MB |
+| log | `/var/log/network.ur.tun-helper.<uid>.log`, begun anew past 1 MB | the journal | `ur-tun-helper-<SID>.log` beside the program, 1 MB |
 
 - The helper keeps no setting. The person's number, and `own-build` behind it, are the unit's, which root wrote.
 - Every folder on the way to the program must be root's, writable by nobody else, or it isn't installed. So on macOS it never runs from `/usr/local`, which Homebrew may give to the person.
 - The Linux unit stays root, since systemd-resolved takes a link's names from root without asking anybody. It has `CapabilityBoundingSet=CAP_NET_ADMIN`, `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, `DevicePolicy=closed` with `DeviceAllow=/dev/net/tun rw`, `RestrictAddressFamilies=AF_UNIX AF_NETLINK`, `SystemCallFilter=@system-service` and `ProtectKernelTunables` but for IPv6's settings of the interfaces, and no `PrivateDevices`, whose `/dev` has no tun. It learns whose socket was called from the socket's own name, which root's unit gave it, and SELinux lets it run.
-- The log has starts, ends and why, on macOS in the computer's own time with its offset. It never has an address, a range, a name or an interface (I-13).
+- The log has starts, ends and why, on macOS in the computer's own time with its offset. A tunnel has each reason once and 16 at most, a run 120 lines an hour, and a last line says how many were left out, so no program of the account fills the disk with it. It never has an address, a range, a name or an interface (I-13).
 - On Windows the log isn't in `%ProgramData%`, where any person may make a folder, and so a link that LocalSystem would write through. Wintun's own lines aren't kept, since they name the adapter.
 - The Windows service may be read and started by its person, and changed, stopped and removed by administrators alone.
 

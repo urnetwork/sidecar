@@ -1116,7 +1116,52 @@ func TestLogNamesNothingOfTheNetwork(t *testing.T) {
 	}
 }
 
-// What the program can do at all is what it imports: nothing that dials, listens on a network or starts a program.
+// The root cause of a log without end: only the last reason was known, so that two that took turns had a line each time.
+func TestLogHasEachReasonOnce(t *testing.T) {
+	written := &bytes.Buffer{}
+	log.SetOutput(written)
+	defer log.SetOutput(io.Discard)
+	caller := callTestHelper(t, newTestHelper(t, newTestKernel(testHeld("::/0", "fe80::1", 4, 0))))
+	caller.open().Close()
+	wanted := testSet()
+	wanted.DefaultTraffic = true
+	both := wanted.Addresses
+	for range 3 {
+		for _, addresses := range [][]netip.Addr{both[:1], both[1:]} {
+			caller.set(&tunhelper.Set{})
+			wanted.Addresses = addresses
+			caller.set(wanted)
+		}
+	}
+	caller.end()
+	if count := strings.Count(written.String(), "macOS refused "); count != 2 {
+		t.Fatalf("%d lines for two reasons: %s", count, written)
+	}
+}
+
+// The root cause of a log that grew for ever: every run added its lines to launchd's file, and nobody ended it.
+func TestLogBeginsAnewWhereItIsLong(t *testing.T) {
+	for _, c := range []struct {
+		byteCount int
+		want      int
+	}{{byteCount: logMaxByteCount, want: logMaxByteCount + 6}, {byteCount: logMaxByteCount + 1, want: 6}} {
+		path := filepath.Join(t.TempDir(), "log")
+		if err := os.WriteFile(path, bytes.Repeat([]byte("."), c.byteCount), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		file, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		boundLog(file)
+		file.WriteString("ended\n")
+		file.Close()
+		if after, err := os.ReadFile(path); err != nil || len(after) != c.want || !bytes.HasSuffix(after, []byte("ended\n")) {
+			t.Errorf("of %d bytes, %d are left, %v", c.byteCount, len(after), err)
+		}
+	}
+}
+
 // A person reads the log in the computer's own time, and sees which that is.
 func TestLogHasTheComputersTime(t *testing.T) {
 	before := time.Local
@@ -1131,10 +1176,11 @@ func TestLogHasTheComputersTime(t *testing.T) {
 	}
 }
 
+// What the program can do at all is what it imports: nothing that dials, listens on a network or starts a program.
 func TestImportsAreTheListed(t *testing.T) {
 	allowed := []string{
 		"bytes", "encoding/binary", "encoding/json", "errors", "fmt", "io", "log", "net", "net/netip", "os", "os/signal",
-		"path/filepath", "slices", "strconv", "strings", "syscall", "time", "unsafe",
+		"path/filepath", "slices", "strconv", "strings", "sync", "syscall", "time", "unsafe",
 		"golang.org/x/net/route", "golang.org/x/sys/unix", "github.com/urnetwork/sidecar/tunhelper",
 	}
 	for _, pattern := range []string{"*_darwin.go", "../../tunhelper/*.go"} {
