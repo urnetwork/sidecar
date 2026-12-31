@@ -1005,8 +1005,17 @@ func (self *sidecarModels) confirmedStatements() EvsFileStatementFunction {
 }
 
 // Files the member's vault from this device, or finds the one another device filed first (record_vault.go). Its journal
-// is the record's, which resumes a filing that was cut short. A nil fileStatement is the evs client's own poster.
+// is the record's, which resumes a filing that was cut short. A nil fileStatement is the evs client's own poster, by
+// which the vault's keeper files it from the start of the device on: it is asked then, since two makers on one journal
+// file the same RepoCreate twice, and the log refuses the second.
 func (self *sidecarModels) fileVault(ctx context.Context, fileStatement EvsFileStatementFunction) error {
+	if fileStatement == nil {
+		if record, err := self.sidecar.Record(); err == nil {
+			if file := record.writer.filesVault(); file != nil {
+				return file(ctx)
+			}
+		}
+	}
 	self.vaultLock.Lock()
 	defer self.vaultLock.Unlock()
 	authority, ok := self.sidecar.authority().(*ConfigAuthority)
@@ -1031,8 +1040,8 @@ func (self *sidecarModels) fileVault(ctx context.Context, fileStatement EvsFileS
 	return err
 }
 
-// fileVault over this Sidecar's network, for the record's push loop (SidecarRecord.SetVaultFiler). Nobody confirmed
-// it, so it files nothing where the evs client has no poster.
+// fileVault over this Sidecar's network, for a session that starts (makeSessionVault). Nobody confirmed it, so it files
+// nothing where the evs client has no poster.
 func (self *Sidecar) fileMemberVault(ctx context.Context) error {
 	models, err := self.models()
 	if err != nil {

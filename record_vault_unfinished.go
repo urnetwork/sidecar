@@ -54,12 +54,32 @@ type recordVaultFinished struct {
 	stateLock sync.Mutex
 	read      bool
 	vaultId   Id
+	// closed as the next vault is kept, nil while nobody waits for one
+	kept chan struct{}
 }
 
 // Whether vaultId is known as active. A store that doesn't answer, locked for one, knows nothing yet.
 func (self *recordVaultFinished) is(vaultId Id) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	return self.isWithLock(vaultId)
+}
+
+// Closed as this device next learns of an active vault. Nil where vaultId is known as one.
+func (self *recordVaultFinished) next(vaultId Id) <-chan struct{} {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.isWithLock(vaultId) {
+		return nil
+	}
+	if self.kept == nil {
+		self.kept = make(chan struct{})
+	}
+	return self.kept
+}
+
+// See is.
+func (self *recordVaultFinished) isWithLock(vaultId Id) bool {
 	if !self.read {
 		kept, err := self.file.read()
 		if err != nil {
@@ -78,18 +98,66 @@ func (self *recordVaultFinished) keep(vaultId Id) error {
 		return err
 	}
 	self.vaultId, self.read = vaultId, true
+	if self.kept != nil {
+		close(self.kept)
+		self.kept = nil
+	}
 	return nil
 }
 
 // Whether logId is the vault this device's member has under auth and evs isn't known to have it as active: this device
 // or another may still put it away. Only for a device that keeps its member's vault, since no other learns it.
 func (self *recordVaultMember) unfinished(auth RecordAuthView, logId Id) bool {
+	vaultId, ok := self.keeps(auth)
+	return ok && vaultId == logId && !self.finished.is(vaultId)
+}
+
+// The vault this device's member has under auth, false where this device doesn't keep it.
+func (self *recordVaultMember) keeps(auth RecordAuthView) (Id, bool) {
 	memberId, ok := auth.Member(self.sidecarId)
 	if !ok || !self.VaultCreator(self.sidecarId, memberId) {
-		return false
+		return Id{}, false
 	}
-	vaultId, ok := auth.Vault(memberId)
-	return ok && vaultId == logId && !self.finished.is(vaultId)
+	return auth.Vault(memberId)
+}
+
+// Closed as this device next learns of an active vault, where the one its member has under auth isn't known as one. Nil
+// where nothing is waited for: it is, there is none, or this device doesn't keep it.
+func (self *recordVaultMember) finishing(auth RecordAuthView) <-chan struct{} {
+	vaultId, ok := self.keeps(auth)
+	if !ok {
+		return nil
+	}
+	return self.finished.next(vaultId)
+}
+
+// Whether what was asked of a member's vault may have failed only because the device that makes it isn't done: evs
+// refuses everything of a repo that isn't active yet, and before that nobody has its key. Nothing was written then.
+func recordVaultInTheMaking(err error) bool {
+	return evsNeverActive(err) || evsFirstKeyOnItsWay(err) && !errors.Is(err, ErrEvsFirstKeyWaits)
+}
+
+// Waits until evs has this device's member's vault as active, as the vault's keeper learns it, so that what a person
+// starts in the seconds a device of theirs needs to make it goes on by itself. Past EvsSettings.FirstKeyTimeout the
+// answer is errRecordVaultUnfinished. Nil at once where nothing is waited for.
+func (self *Sidecar) awaitVaultFinished(ctx context.Context) error {
+	record, err := self.Record()
+	client := self.EvsClient()
+	if err != nil || client == nil {
+		return err
+	}
+	finishing := record.writer.vaultFinish()
+	if finishing == nil {
+		return nil
+	}
+	select {
+	case <-finishing:
+		return nil
+	case <-client.clock.After(client.settings.FirstKeyTimeout):
+		return errRecordVaultUnfinished
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // Nil once evs has vaultId as active. An unfinished one is waited for, and then put away: see the file header.

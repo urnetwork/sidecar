@@ -38,7 +38,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"sync"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -141,7 +140,8 @@ type RecordVault struct {
 	clock         Clock
 	settings      *RecordVaultSettings
 
-	ensureLock sync.Mutex
+	// holds one value while an Ensure is under way
+	ensuring chan struct{}
 }
 
 // A vault maker on args.
@@ -163,6 +163,7 @@ func NewRecordVault(args *RecordVaultArgs) (*RecordVault, error) {
 		store:         args.Store,
 		clock:         clockOrReal(args.Clock),
 		settings:      settings,
+		ensuring:      make(chan struct{}, 1),
 	}, nil
 }
 
@@ -216,10 +217,15 @@ func (self *RecordVault) writeJournal(journal *recordVaultJournal) error {
 	return writer.Commit()
 }
 
-// This sidecar's member's vault, filed when it has none: see the file header.
+// This sidecar's member's vault, filed when it has none: see the file header. Whoever comes while another call makes the
+// vault waits for that one, until ctx ends.
 func (self *RecordVault) Ensure(ctx context.Context) (Id, error) {
-	self.ensureLock.Lock()
-	defer self.ensureLock.Unlock()
+	select {
+	case self.ensuring <- struct{}{}:
+	case <-ctx.Done():
+		return Id{}, ctx.Err()
+	}
+	defer func() { <-self.ensuring }()
 	journal, err := self.readJournal()
 	if err != nil {
 		return Id{}, err

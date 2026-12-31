@@ -111,7 +111,7 @@ func newRecordVaultMember(record *SidecarRecord, config *ConfigClient, evs *EvsC
 		return nil, err
 	}
 	self.vault = vault
-	writer.setVaultUnfinished(self.unfinished)
+	writer.setVaultUnfinished(self.unfinished, self.finishing)
 	return self, nil
 }
 

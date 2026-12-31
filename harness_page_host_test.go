@@ -94,6 +94,31 @@ func newHarnessTestPageHost(t *testing.T, world *harnessTestWorld) (*HarnessPage
 	return host, port
 }
 
+// An agent that did not start with no reason the page could be told says why in the log, with what stood behind a claim
+// that was not taken: the reply is only a code. It never says which device holds a session.
+func TestPageHostLogsWhyAnAgentDidNotStart(t *testing.T) {
+	holder := &SessionClaimHeldError{Holder: NewId()}
+	for _, row := range []struct {
+		name  string
+		cause error
+		says  string
+	}{
+		{name: "a vault that could not be made", cause: errors.New("the log refused the statement"), says: "the log refused the statement"},
+		{name: "a session that another device holds", cause: holder, says: ErrSessionClaimHeld.Error()},
+	} {
+		log := &mailVaultTestLogger{}
+		world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{Log: log})
+		world.harness.sessionClaims = &harnessSessionClaims{settings: DefaultHarnessSettings(), clock: world.clock,
+			open:      func() (*sessionClaimVault, error) { return nil, ErrSessionClaimUnavailable },
+			makeVault: func(ctx context.Context) error { return row.cause }}
+		host, _ := newHarnessTestPageHost(t, world)
+		reply := harnessTestPageCall(t, host, `{"op":"harness_agent","id":"a1","name":"helper","model":"`+harnessTestModel+`"}`, nil)
+		if reply.Ok || reply.Code != harnessPageCodeFailed || !strings.Contains(log.text(), row.says) || strings.Contains(log.text(), holder.Holder.String()) {
+			t.Errorf("%s: the page was answered %+v, and the log says %q", row.name, reply, log.text())
+		}
+	}
+}
+
 // The page's route to the Harness, entry to result: harness_agent makes an agent of the local profile, harness_prompt
 // runs it, its tool writes and reads the agent's workspace through the local profile's own file tools, and every event
 // reaches the page through the frame's port as JSON, the run's settling among them.
