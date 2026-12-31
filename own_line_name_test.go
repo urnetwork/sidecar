@@ -146,7 +146,7 @@ func TestNoNameSpeaksInALineOfOurs(t *testing.T) {
 		})},
 		{name: "the tables that a new file was made from", said: func(t *testing.T, name string) string {
 			at := EvsPlace{RepoId: NewId(), Path: name + ".csv"}
-			noter := &harnessShellNoter{places: NewEvsPlaces(&EvsPlacesArgs{}), memory: &harnessRunMemory{}, seen: &harnessShellSeen{reads: []*harnessShellRead{
+			noter := &harnessShellNoter{look: &harnessQuietLook{}, places: NewEvsPlaces(&EvsPlacesArgs{}), memory: &harnessRunMemory{}, seen: &harnessShellSeen{reads: []*harnessShellRead{
 				{place: harnessShellPlace{repoId: at.RepoId, path: at.Path}, version: &ScriptVersion{}, content: []byte("who,sum\nOrin,2\n")},
 				{place: harnessShellPlace{repoId: at.RepoId, path: "b.csv"}, version: &ScriptVersion{}, content: []byte("who,sum\nWren,4\n")}}}}
 			table := ToolTableOf(at.Path, noter.seen.reads[0].content)
@@ -382,6 +382,13 @@ func TestNoNameSpeaksInALineOfOurs(t *testing.T) {
 		{name: "edit", said: tool("edit", `{"path":"NAME/in.md","edits":[{"oldText":"one","newText":"two"}]}`, ".")},
 		{name: "edit without its text", said: tool("edit", `{"path":"NAME/in.md","edits":[{"oldText":"four","newText":"two"}]}`, ".")},
 		{name: "edit that adds a line", said: tool("edit", `{"path":"NAME/in.md","edits":[{"after":"one","newText":"two"}]}`, ".")},
+		{name: "a heading that stays", said: func(t *testing.T, name string) string {
+			at := "/evs/shed/" + name
+			said := &harnessEditSaid{isAround: true, kept: []*harnessKeptForm{{what: "heading", call: harnessEditCall(at, &harnessEditReplacement{OldText: "# Boat\n\n- tar", NewText: "- tar"})}}}
+			change := testChange(at, "# Boat\n", "# Boat\n\n- tar\n")
+			change.edited = said
+			return said.after(harnessChangedText([]*harnessChange{change}, 0, settings, testUnchecked), testUnchecked)
+		}},
 		{name: "edit that adds where nothing stands", said: tool("edit", `{"path":"NAME/in.md","edits":[{"after":"four","newText":"two"}]}`, ".")},
 		{name: "edit that adds where a line stands twice", said: func(t *testing.T, name string) string {
 			_, _, err := harnessApplyEdits("one\ntwo\none\n", []*harnessEditReplacement{{After: "one", NewText: "three"}}, name)
@@ -402,6 +409,23 @@ func TestNoNameSpeaksInALineOfOurs(t *testing.T) {
 		{name: "git in none of several folders", said: func(t *testing.T, name string) string {
 			which := &gitWhichWorktreeError{folder: name, clones: []string{name}, repos: []string{"/evs/" + name, "/evs/lantern"}, program: "git", command: "status"}
 			return which.Error() + "; " + (&gitWhichWorktreeError{folders: []string{name}}).Error()
+		}},
+		{name: "git in the only repository", said: func(t *testing.T, name string) string {
+			world, network := newGitTestFolderWorld(t)
+			boatId := network.repoNamed(t, "lantern")
+			network.names[boatId] = name
+			network.remotes = func(kinds map[Id]protocol.RepoKind) map[Id]EvsRepoRemote {
+				remotes := map[Id]EvsRepoRemote{}
+				for repoId := range kinds {
+					remotes[repoId] = EvsRepoRemote{RefMode: map[bool]string{true: scriptRefModeGit, false: scriptRefModeFile}[repoId == boatId]}
+				}
+				return remotes
+			}
+			text, err := world.answer("", "status", "-s")
+			if err != nil {
+				t.Fatal(err)
+			}
+			return text
 		}},
 		{name: "git add of nothing", said: git("-C", "lamp", "add", "NAME")},
 		{name: "git rm of nothing", said: git("-C", "lamp", "rm", "NAME")},

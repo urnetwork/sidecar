@@ -289,6 +289,11 @@ func harnessNumberPlaces(content string, text string) (whole []int, part []int) 
 func harnessEditLeft(content string, edits []*harnessEditReplacement, name string) []*HarnessLeftNumber {
 	left := []*HarnessLeftNumber{}
 	for _, edit := range edits {
+		edit, _ := edit.oneOf(func(field string) string { return field })
+		if edit == nil || edit.isAdding() {
+			// it takes nothing's place
+			continue
+		}
 		text := harnessEditLineEnds(edit.OldText)
 		_, part := harnessNumberPlaces(content, text)
 		for _, at := range part {

@@ -135,12 +135,9 @@ func TestGitRunsInTheOneClone(t *testing.T) {
 // first where it ran. With none, with more, from a script and in a workspace that is named, the answer is what there is.
 func TestGitRunsInTheOnlyRepository(t *testing.T) {
 	const only = "[sidecar] in /evs/plum, the only Git repository here\n"
-	newWorld := func() (*gitTestToolWorld, *testHarnessNamedNetwork) {
+	newWorld := func(modes map[string]string) (*gitTestToolWorld, *testHarnessNamedNetwork) {
 		world, network := newGitTestFolderWorld(t)
 		network.names[network.repoNamed(t, "lantern")] = "plum"
-		return world, network
-	}
-	modes := func(network *testHarnessNamedNetwork, modes map[string]string) {
 		network.remotes = func(kinds map[Id]protocol.RepoKind) map[Id]EvsRepoRemote {
 			remotes := map[Id]EvsRepoRemote{}
 			for repoId := range kinds {
@@ -148,7 +145,9 @@ func TestGitRunsInTheOnlyRepository(t *testing.T) {
 			}
 			return remotes
 		}
+		return world, network
 	}
+	oneModes := map[string]string{"house": scriptRefModeFile, "plum": scriptRefModeGit}
 	for name, one := range map[string]struct {
 		modes  map[string]string
 		clone  bool
@@ -166,13 +165,13 @@ func TestGitRunsInTheOnlyRepository(t *testing.T) {
 		"the workspace by itself":   {argv: []string{"-C", "/tmp", "status"}, refuse: "Your person's Git repository is /evs/plum: git -C /evs/plum status"},
 		"a script's own folder":     {folder: "/tmp", argv: []string{"status"}, refuse: "Your person's Git repository is /evs/plum: git -C /evs/plum status"},
 		"a history of its own":      {argv: []string{"init", "shelf"}, want: "Initialized empty Git repository in "},
-		"a folder that isn't there": {argv: []string{"-C", "deep", "log"}, refuse: "deep"},
+		"a folder that isn't there": {argv: []string{"-C", "deep", "log"}, want: "fatal: not a git repository"},
 		"what isn't there to pick":  {argv: []string{"add", "mast.txt"}, want: only + "fatal: pathspec 'mast.txt' did not match any files\n"},
 	} {
-		world, network := newWorld()
-		if one.modes != nil {
-			modes(network, one.modes)
+		if one.modes == nil {
+			one.modes = oneModes
 		}
+		world, network := newWorld(one.modes)
 		if one.clone {
 			world.clone(network, "plum", "lamp")
 			world.write("lamp/a.txt", "one\n")
@@ -186,7 +185,7 @@ func TestGitRunsInTheOnlyRepository(t *testing.T) {
 		}
 	}
 	// from then on it is the run's one worktree, and a push is a write to each of the checks before it
-	world, _ := newWorld()
+	world, _ := newWorld(oneModes)
 	for _, want := range []string{only, "[sidecar] in /evs/plum\n"} {
 		if text, err := world.answer("", "status", "-s"); err != nil || text != want {
 			t.Errorf("git status: %q, %v; want %q", text, err, want)
