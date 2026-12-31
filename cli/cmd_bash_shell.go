@@ -8,6 +8,7 @@
 //	Ctrl-C    comes as a key at the prompt, where it clears the line, and as a signal while a command runs, which it ends.
 //	          The process's own context ends at an interrupt, so the shell takes one that doesn't, and hears signals itself
 //	ends      exit, Ctrl-D, a hang-up or a terminate. The terminal is as it was found by then
+//	an agent  that opened a terminal for it has the rules for its commands here too (agentRules), and is told behind each
 //
 // What was typed is kept in memory, for this shell alone, since a line may hold a secret.
 package cli
@@ -72,6 +73,7 @@ type urShell struct {
 	editor     *urLineEditor
 	input      *urShellInput
 	session    *urbash.Session
+	rules      *urAgentRules
 	interrupts <-chan os.Signal
 	// The context of the command that runs in the foreground, or ran last.
 	command   atomic.Pointer[context.Context]
@@ -130,6 +132,7 @@ func (self *urCli) typeAt(ctx context.Context, place *urScriptPlace, terminal ur
 	}
 	args.Builtins = map[string]bash.Command{"help": shell.help, "history": shell.history}
 	args.Commands["clear"] = shell.clear
+	shell.rules = cli.agentRules(ctx, place, script, args)
 	if console, ok := terminal.(interface{ restore() }); ok {
 		args.Crashed = console.restore
 	}
@@ -185,6 +188,7 @@ func (self *urShell) close(ctx context.Context) int {
 		}
 	}()
 	status, _ := self.session.Close(ctx)
+	self.rules.ends()
 	return status
 }
 
@@ -267,7 +271,9 @@ func (self *urShell) run(ctx context.Context, text string) (left bool, err error
 	endings := make(chan ending, 1)
 	self.isRunning = true
 	go func() {
+		self.rules.begins(text)
 		_, left, err := self.session.Run(command, stop, text)
+		self.rules.ends()
 		endings <- ending{left: left, err: err}
 	}()
 	var patience <-chan time.Time

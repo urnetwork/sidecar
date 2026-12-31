@@ -307,7 +307,7 @@ function planBar(plan) {
   let words = finished + ' of ' + plan.steps.length + (failed ? ' · ' + failed + ' failed' : '') + (eta ? ' · about 10 min left' : '');
   let spoken = finished + ' of ' + plan.steps.length + ' steps done' + (failed ? ', ' + failed + ' failed' : '') + (eta ? ', about 10 minutes left' : '');
   if (key === 'open') { words = '5 open · 31 done in 24 h'; spoken = '5 open, no end set, 31 done in 24 hours'; }
-  if (key === 'none') { words = 'No goal · 2 agents running'; spoken = words; }
+  if (key === 'none') { words = '12 files read · 3 written · 41 tool calls · 2 agents running'; spoken = words; }
   if (isEnded(key)) {
     const label = {stopped:'Stopped',failed:'Failed',ended:'Ended',done:'Done'}[key];
     words = key === 'done' ? label : label + ' at ' + finished + ' of ' + plan.steps.length;
@@ -507,7 +507,7 @@ function renderParentMenu() {
 function renderPlan(key) {
   if (deadlineCases.has(key)) return renderDeadline(key, false);
   const plan = activePlan(key);
-  screen.append(heading(key === 'none' ? 'No goal reported' : plan.goal));
+  screen.append(heading(key === 'none' ? 'This run reported no plan' : plan.goal));
   const activity = isEnded(key) || key === 'open' ? 'Idle' : key === 'none' ? 'Offline' : key === 'waiting' ? 'Waiting' : 'Working';
   screen.append(planBar(plan),el('p','minor','Reported by the program'),statusSlot(activity,key === 'waiting' ? 1 : 0,activity === 'Idle' ? 'active 5 min ago' : activity === 'Offline' ? 'last seen 20 min ago' : ''));
   if (plan.steps.length) {

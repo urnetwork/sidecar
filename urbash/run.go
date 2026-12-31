@@ -44,6 +44,8 @@ type Args struct {
 	Say func(text string)
 	// Set for an agent's session alone, whose commands read a file before they write it. See bash.Args.
 	ReadsFirst func(text string)
+	// Hears that a file of the network is open now, and that it is closed again, nil for nobody.
+	Opened func(place *Place, isOpen bool)
 	// The folders that a session's scripts made, for each script of it the same. Nil where this one is by itself.
 	Folders *MadeFolders
 	// The person's name in the network and the device's, for whoami and hostname.
@@ -135,6 +137,7 @@ func (self *Args) prepare(stop func(ctx context.Context, err error)) (evsFiles *
 		dir = "/tmp"
 	}
 	evsFiles = NewEvsFiles(self.Evs, settings, self.Now, stop)
+	evsFiles.heard = self.Opened
 	if self.Folders != nil {
 		evsFiles.sessionFolders = self.Folders
 	}

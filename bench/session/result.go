@@ -48,6 +48,9 @@ type Result struct {
 	// Of what the model reads before the person's first word: the system text without its salt, and the tools. "" where no
 	// call was made.
 	PromptSha256 string `json:"prompt_sha256,omitempty"`
+	// What the run did, as its person sees it, as it stood at the end (sidecar's AgentWorkCounts): the files that it read and
+	// wrote, its calls and its approvals. None for one that broke. The model reads none of it
+	Counts json.RawMessage `json:"counts,omitempty"`
 	// From the prompt to its end, and the network's making before it.
 	Seconds      float64 `json:"seconds"`
 	SetupSeconds float64 `json:"setup_seconds"`

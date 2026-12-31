@@ -235,7 +235,7 @@ func harnessEditLineEnds(text string) string {
 func harnessEditInNumbers(content string, oldText string, part []int, name string, label string) *harnessEditReason {
 	line := strings.Count(content[:part[0]], "\n") + 1
 	return &harnessEditReason{text: "the number in " + label + " is part of a longer one wherever it stands in " + name + ", " + harnessEditPlaces(content, part) +
-		". To change that one, give the whole number", lines: harnessEditShown(strings.Split(content, "\n")[line-1 : line+strings.Count(oldText, "\n")]), from: line}
+		". If that is the one that is meant, give the whole number", lines: harnessEditShown(strings.Split(content, "\n")[line-1 : line+strings.Count(oldText, "\n")]), from: line}
 }
 
 // The lines that places of content are in.

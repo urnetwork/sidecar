@@ -38,8 +38,8 @@ type script struct {
 	fromWords bool
 	// How many scripts are around it.
 	depth int
-	// Its text is the caller's own words, or theirs for bash -c, and no file's. What a file that it read with source runs can't
-	// be told from it, so nothing is its own from then on.
+	// Its text is the caller's: what the run was given, or their words for bash -c, and no file's that it runs. What a file that
+	// it read with source runs can't be told from it, so nothing is its own from then on.
 	fromCaller bool
 	hasSourced atomic.Bool
 	// Its own standard error, for what is said after a command's is gone.
@@ -130,7 +130,7 @@ type scriptLine struct {
 }
 
 func newScript(shell *shell, name string, depth int, fromWords bool) *script {
-	return &script{shell: shell, name: name, depth: depth, fromWords: fromWords, nameFunctions: map[string]*note{}, integers: map[string]bool{}, uppers: map[string]bool{}, lowers: map[string]bool{}}
+	return &script{shell: shell, name: name, depth: depth, fromWords: fromWords, fromCaller: true, nameFunctions: map[string]*note{}, integers: map[string]bool{}, uppers: map[string]bool{}, lowers: map[string]bool{}}
 }
 
 // Whether a command has the script's own input: the same file, or the reader within what the interpreter put around it.

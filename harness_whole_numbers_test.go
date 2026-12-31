@@ -25,19 +25,19 @@ func TestEditTakesWholeNumbers(t *testing.T) {
   a.md:1  "4: 41, 14, 4.5, 3.4, 2.45"
   if they were meant too, this makes "4: 71, 14, 4.5, 3.4, 2.45" of the first: {"oldText":"41","newText":"71"}`},
 		{content: "one\nPier 63\n", old: "Pier 6", new: "Dock 9",
-			refusal: "Nothing was changed: the number in oldText is part of a longer one wherever it stands in a.md, in line 2. To change that one, give the whole number:\nPier 63"},
+			refusal: "Nothing was changed: the number in oldText is part of a longer one wherever it stands in a.md, in line 2. If that is the one that is meant, give the whole number:\nPier 63"},
 		{content: "Pier 6, Pier 6, Pier 63\n", old: "Pier 6", new: "Dock 9",
 			refusal: "Nothing was changed: oldText stands 2 times in a.md, all in line 1. Give more of the text around the one that you mean"},
 		// however its lines or a line of ours are written in it
 		{content: "rope\nPier 63\n", old: `rope\nPier 6`, new: `rope\nDock 9`,
-			refusal: "Nothing was changed: the number in oldText is part of a longer one wherever it stands in a.md, in line 1. To change that one, give the whole number:\nrope\nPier 63"},
+			refusal: "Nothing was changed: the number in oldText is part of a longer one wherever it stands in a.md, in line 1. If that is the one that is meant, give the whole number:\nrope\nPier 63"},
 		{content: "[sidecar] exit 63\n", old: "> [sidecar] exit 6", new: "> [sidecar] exit 9",
-			refusal: "Nothing was changed: the number in oldText is part of a longer one wherever it stands in a.md, in line 1. To change that one, give the whole number:\n[sidecar] exit 63"},
+			refusal: "Nothing was changed: the number in oldText is part of a longer one wherever it stands in a.md, in line 1. If that is the one that is meant, give the whole number:\n[sidecar] exit 63"},
 		// a text that goes on by itself is as it was, and so is one that ends in no digit
 		{content: "Pier 63\n", old: "Pier 63", new: "Dock 9", want: "Dock 9\n"},
 		{content: "Pier 63\n", old: "Pier ", new: "Dock ", want: "Dock 63\n"},
 		{content: "ends with 6.\n", old: "with 6", new: "with 7", want: "ends with 7.\n"},
-		{content: "44\n", old: "4", new: "5", refusal: "Nothing was changed: the number in oldText is part of a longer one wherever it stands in a.md, all in line 1. To change that one, give the whole number:\n44"},
+		{content: "44\n", old: "4", new: "5", refusal: "Nothing was changed: the number in oldText is part of a longer one wherever it stands in a.md, all in line 1. If that is the one that is meant, give the whole number:\n44"},
 	} {
 		edits := []*harnessEditReplacement{{OldText: one.old, NewText: one.new}}
 		edited, _, err := harnessApplyEdits(one.content, edits, "a.md")
@@ -48,8 +48,24 @@ func TestEditTakesWholeNumbers(t *testing.T) {
 		if err != nil {
 			continue
 		}
-		if left := strings.Join(harnessLeftNumbersOf(harnessEditLeft(one.content, edits, "a.md"), testUnchecked, DefaultHarnessNoteSettings()), "\n"); left != one.left {
+		if left := strings.Join(harnessLeftNumbersOf(harnessEditLeft(one.content, edits, "a.md"), "", testUnchecked, DefaultHarnessNoteSettings()), "\n"); left != one.left {
 			t.Errorf("%q in %q left\n%s\nwant\n%s", one.old, one.content, left, one.left)
+		}
+	}
+	// where the person's own words have the number as it was looked for, nobody asked for the longer one
+	for _, one := range []struct{ asked, content, want string }{
+		{asked: "Pier 6 is Dock 9 from now on", content: "Pier 6\nrope at Pier 63\n", want: `Left as it was: a.md:2 has another number, "Pier 63"`},
+		{asked: "Move pier 6, please.", content: "Pier 6\nPier 63, Pier 6.5\nPier 64\n", want: "Left as they were: 3 places have another number:\n  a.md:2  \"Pier 63\"\n  a.md:2  \"Pier 6.5\"\n  a.md:3  \"Pier 64\""},
+		{asked: "Move Pier 6.", content: "Pier 6\nPier 61\nPier 62\nPier 63\nPier 64\n", want: "Left as they were: 4 places have another number:\n  a.md:2  \"Pier 61\"\n  a.md:3  \"Pier 62\"\n  a.md:4  \"Pier 63\"\n  and 1 more"},
+		// they name both, or neither of them
+		{asked: "Pier 6 and Pier 63 are Dock 9 and Dock 93", content: "Pier 6\nPier 63\n", want: "1 place was left as it was, since the number"},
+		{asked: "Pier 63 is Dock 93", content: "Pier 6\nPier 63\n", want: "1 place was left as it was, since the number"},
+		{asked: "Move the pier.", content: "Pier 6\nPier 63\n", want: "1 place was left as it was, since the number"},
+	} {
+		left := harnessEditLeft(one.content, []*harnessEditReplacement{{OldText: "Pier 6", NewText: "Dock 9"}}, "a.md")
+		got := strings.Join(harnessLeftNumbersOf(left, one.asked, testUnchecked, DefaultHarnessNoteSettings()), "\n")
+		if isExact := strings.HasPrefix(one.want, "Left"); isExact && got != one.want || !strings.HasPrefix(got, one.want) {
+			t.Errorf("%q, %q: %s", one.asked, one.content, got)
 		}
 	}
 	// what may not be shown isn't
@@ -59,7 +75,10 @@ func TestEditTakesWholeNumbers(t *testing.T) {
 		t.Errorf("an added line leaves %+v", left[0])
 	}
 	left := harnessEditLeft("Pier 63\nPier 6\n", []*harnessEditReplacement{{OldText: "Pier 6", NewText: "Dock 9"}}, "a.md")
-	if got := strings.Join(harnessLeftNumbersOf(left, hide, DefaultHarnessNoteSettings()), "\n"); got != "1 place was left as it was, since the number in \"Pier 6\" is part of a longer one there:\n  a.md:1\n  if it was meant too, give the whole number" {
+	if got := strings.Join(harnessLeftNumbersOf(left, "Move Pier 6.", hide, DefaultHarnessNoteSettings()), "\n"); got != "Left as it was: a.md:1 has another number" {
+		t.Errorf("a hidden line that the person didn't name: %s", got)
+	}
+	if got := strings.Join(harnessLeftNumbersOf(left, "", hide, DefaultHarnessNoteSettings()), "\n"); got != "1 place was left as it was, since the number in \"Pier 6\" is part of a longer one there:\n  a.md:1\n  if it was meant too, give the whole number" {
 		t.Errorf("a hidden line: %s", got)
 	}
 }
@@ -99,6 +118,19 @@ func TestShellTellsOfTheNumbersItLeft(t *testing.T) {
   if they were meant too, this makes "Dock 93" of the first: sed -i 's/Pier [6]/Dock 9/' /evs/shed/a.md '/evs/shed/b c.md' /evs/shed/d.md`
 	if result.Changed != want {
 		t.Errorf("none but those: got\n%s\nwant\n%s", result.Changed, want)
+	}
+	named := newTestNoteWorld(t)
+	named.repo.put("a.md", "Pier 63\n", named.network.identity.SidecarId, &EvsPushProvenance{})
+	named.router.script(harnessToolsCall(shellCall("a", "a script")), harnessTextCall("Done."))
+	named.shell.run = func(script *testNoteScript) {
+		leave(script, "/evs/shed/a.md", 1)
+		script.script.Watch.Unchanged("/evs/shed/a.md", "s/Pier 6/Dock 9/", []string{"Pier 6"})
+	}
+	harnessPromptIdle(t, named.agent, "Pier 6 is Dock 9 now.")
+	harnessAwaitIdle(t, named.agent)
+	made := named.router.made()
+	if text := testHarnessAskToolText(t, made[len(made)-1], "a"); !strings.HasPrefix(text, "[sidecar] Nothing was changed: /evs/shed/a.md:1 has another number, \"Pier 63\"") || strings.Contains(text, "sed -i") {
+		t.Errorf("a number that the person didn't name: %s", text)
 	}
 	_, result = world.answer(t, "a search", func(script *testNoteScript) {
 		for range 2 {

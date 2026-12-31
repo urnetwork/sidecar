@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"path"
 	"strings"
 	"unicode/utf8"
 )
@@ -261,6 +262,7 @@ func (self *harnessFolderTool) read(ctx context.Context, call *HarnessCall, args
 		if err != nil {
 			return nil, err
 		}
+		call.runCounts().read(use.counted(args.Path))
 		// what others may have written is in the workspace now, where nothing says so when it is read
 		return &HarnessToolResult{Text: fmt.Sprintf("Copied %s to %s.", harnessFormatSize(len(data)), harnessShownName(held)), Trust: HarnessToolUntrusted, writtenPath: held}, nil
 	}
@@ -280,6 +282,7 @@ func (self *harnessFolderTool) read(ctx context.Context, call *HarnessCall, args
 	if !utf8.Valid(data) || strings.ContainsRune(string(data), 0) {
 		return nil, errors.New("this isn't a text file. Copy it into your workspace with to")
 	}
+	call.runCounts().read(use.counted(args.Path))
 	text := HarnessUntrustedText("folder "+use.folder.Name, string(data))
 	if more {
 		text += fmt.Sprintf("\n\n[These are the first %s. Copy the file into your workspace with to and read on there.]", harnessFormatSize(len(data)))
@@ -356,6 +359,9 @@ func (self *harnessFolderTool) write(ctx context.Context, call *HarnessCall, arg
 	if isSame && isOwn {
 		return harnessFolderChanged("Nothing was changed: " + place + " held that already"), nil
 	}
+	if !isSame {
+		call.runCounts().wrote(use.counted(args.Path))
+	}
 	if isOwn {
 		return harnessFolderChanged("changed " + place + ", " + harnessCountedLines(string(data)) + " now"), nil
 	}
@@ -367,6 +373,11 @@ func (self *harnessFolderTool) write(ctx context.Context, call *HarnessCall, arg
 func harnessFolderChanged(text string) *HarnessToolResult {
 	text = harnessOwnLines(text)
 	return &HarnessToolResult{Text: text, own: []string{text}, Trust: HarnessToolTrusted}
+}
+
+// A file of the folder as a run counts it: by the folder and the name in it.
+func (self *givenFolderUse) counted(name string) harnessWrittenChange {
+	return harnessWrittenChange{held: "/" + self.folder.Id.String() + "/" + strings.TrimPrefix(path.Clean("/"+name), "/")}
 }
 
 // Deletes a file in a writable given folder, asking the person first where the session didn't make it.

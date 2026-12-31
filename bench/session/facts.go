@@ -21,6 +21,9 @@ package session
 //	214.40         that amount, with a point or a comma, with or without the last nought
 //	anything else  these words, whole, in any case. A * at a word's end stands for any ending, and # for any number
 //
+// A number that only reckons claims nothing: "2700 (45 minutes * 60 seconds)" doesn't say that something lasts 60 seconds, and no
+// more does "60 seconds in a minute" (factorsUnnamed).
+//
 // So a line asks that a thing is named, and refuses what is recognized as said wrongly of it: words that this doesn't know
 // count for the answer and not against it.
 //
@@ -307,6 +310,7 @@ const factToDo = "to do "
 // Cuts a text up. now is the day on which it was written, for "next year".
 func newTold(text string, now string) *told {
 	text = strings.NewReplacer("`", "", "\"", "", "“", "", "”", "", "’", "'", "_", " ", "\u00a0", " ", "\u202f", " ", "\r", "").Replace(strings.ToLower(text))
+	text = factorsUnnamed(text)
 	text = strings.NewReplacer("no longer", "now", "to-do list", "list", "to do list", "list", "todo list", "list", "p.m.", "pm", "a.m.", "am", "e.g.", "", "i.e.", "").Replace(datesWritten(text, now))
 	text = factStruck().ReplaceAllString(text, "")
 	text = factTicked().ReplaceAllString(factOpenBox().ReplaceAllString(text, "$1- "+factToDo), "$1- ")
@@ -373,6 +377,69 @@ func newTold(text string, now string) *told {
 		blank = false
 	}
 	return self
+}
+
+// The units of time that are made of one another, by how many thousandths of a second each has.
+var factUnits = map[string]int{
+	"ms": 1, "millisecond": 1, "milliseconds": 1,
+	"s": 1000, "sec": 1000, "secs": 1000, "second": 1000, "seconds": 1000,
+	"min": 60_000, "mins": 60_000, "minute": 60_000, "minutes": 60_000,
+	"h": 3_600_000, "hr": 3_600_000, "hrs": 3_600_000, "hour": 3_600_000, "hours": 3_600_000,
+	"d": 86_400_000, "day": 86_400_000, "days": 86_400_000,
+	"week": 604_800_000, "weeks": 604_800_000,
+}
+
+const (
+	factUnit   = `(ms|milliseconds?|s|secs?|seconds?|mins?|minutes?|h|hrs?|hours?|d|days?|weeks?)`
+	factCount  = `(\d+(?:[.,]\d+)*)`
+	factTimes  = `(?:[ \t]+(?:\*|x|times|multiplied by)[ \t]+|\*|x|[ \t]*[×·][ \t]*)`
+	factOneOfA = `(?:1|one|a|an|each|every|per)`
+)
+
+var (
+	// "45 minutes * 60 seconds": what is multiplied by, behind a number, its unit or a bracket
+	factFactor = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`((?:\d|\)|\d[ \t]*` + factUnit + `)` + factTimes + `)` + factCount + `[ \t]*` + factUnit + `\b`)
+	})
+	// "60 seconds in a minute", "60 seconds/minute", "60 seconds per minute"
+	factRate = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`\b` + factCount + `[ \t-]*` + factUnit + `((?:[ \t]+(?:(?:in|to|for|make|makes|are)[ \t]+)?` + factOneOfA + `[ \t]+|[ \t]*/[ \t]*|` + factTimes + `(?:\d+(?:[.,]\d+)*[ \t]*)?)` + factUnit + `)\b`)
+	})
+	// "a minute has 60 seconds", "1 minute = 60 seconds", where a clause begins with it
+	factRateTurned = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`((?:^|[\n(,;:.]|\b(?:since|because|as|that|and))[ \t]*` + factOneOfA + `[ \t]+` + factUnit + `[ \t]*(?:=|is|has|are|equals|being)[ \t]*)` + factCount + `[ \t]*` + factUnit + `\b`)
+	})
+)
+
+// Takes the unit from each number of a text, in small letters, that only shows how something was reckoned: one that a number is
+// multiplied by, and one that says what a larger unit is made of. It holds for no other: "60 minutes a day" is an amount.
+func factorsUnnamed(text string) string {
+	isMadeOf := func(count string, unit string, larger string) bool {
+		value, err := strconv.Atoi(amountOf(count))
+		return err == nil && factUnits[unit] < factUnits[larger] && value*factUnits[unit] == factUnits[larger]
+	}
+	text = replacedByPlaces(text, factRate(), func(places []string) string {
+		if !isMadeOf(places[1], places[2], places[4]) {
+			return places[0]
+		}
+		return places[1] + places[3]
+	})
+	text = replacedByPlaces(text, factRateTurned(), func(places []string) string {
+		if !isMadeOf(places[3], places[4], places[2]) {
+			return places[0]
+		}
+		return places[1] + places[3]
+	})
+	// each may be the first number of the next one: 24 hours * 60 minutes * 60 seconds
+	for before := ""; before != text; {
+		before, text = text, factFactor().ReplaceAllString(text, "$1$3")
+	}
+	return text
+}
+
+// Writes each match of a pattern anew by its groups.
+func replacedByPlaces(text string, pattern *regexp.Regexp, written func(places []string) string) string {
+	return pattern.ReplaceAllStringFunc(text, func(match string) string { return written(pattern.FindStringSubmatch(match)) })
 }
 
 // A line that may lead the lines after it.

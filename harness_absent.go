@@ -6,7 +6,10 @@
 //	repository  a change in one that isn't there: that nothing was changed and the files are where they were. Where the
 //	            person's words have its name or ask for a new one, who makes one, by which command, while the rest is done
 //	            (repository_absent.go). Where one that there is has nearly that name, which it is, and else which there are:
-//	            a name that the model made up is nothing to ask the person for. The second time it is only refused as before
+//	            a name that the model made up is nothing to ask the person for. The second time it is refused as before, and
+//	            what waits for the person is said again: a model that read of the refusal alone took it that no repository
+//	            can be made. While one waits, a made-up name gets that answer too, and not the place of another repository,
+//	            where the files were then renamed
 //	file        one that a command didn't find: the files of that name that there are, the nearest first, else what the
 //	            folder on its way holds. What the run itself moved or deleted is told by that (harness_run_memory.go)
 //	nothing     a script that was to change something of the person's and saved nothing says so
@@ -66,10 +69,47 @@ func (self *harnessShellNoter) withAbsent(lines []string) []string {
 	if repo == "" {
 		return lines
 	}
-	if turn := self.memory.toldAt("no repository\x00" + repo); turn != 0 {
-		return append(lines, "It is refused as at turn "+strconv.Itoa(turn)+", for the same reason")
+	turn, awaited := self.memory.toldAt("no repository\x00"+repo), self.memory.awaitedRepository()
+	said, near, isAsked := self.missingRepository(repo)
+	again := "It is refused as at turn " + strconv.Itoa(turn) + ", for the same reason"
+	switch {
+	case turn != 0 && len(near) == 0 && isAsked:
+		return append(lines, again+". "+self.repositoryAwaited(repo))
+	case len(near) == 0 && !isAsked && awaited != "" && !self.isRepository(awaited):
+		return append(lines, self.repositoryAwaited(awaited))
+	case turn != 0:
+		return append(lines, again)
 	}
-	return append(lines, self.missingRepository(repo))
+	return append(lines, said)
+}
+
+// What a run hears again of a repository that its person's words want and that isn't there.
+func (self *harnessShellNoter) repositoryAwaited(name string) string {
+	text := "The repository " + name + " isn't made yet, and only your person makes it. Leave what is to go there where it is, and do all the rest. "
+	if agent := self.look.guard.call.agent; agent != nil && slices.Contains(agent.harness.parked.repositoriesWaiting(agent.id), name) {
+		return text + "They were asked for it. Begin your last message with: " + repositoryWaitsLine(name)
+	}
+	if self.maker == RepoMakerAsked {
+		return text + "Ask them for it: " + repoCreateText(name, false)
+	}
+	return text + "Ask them in your last message to run: " + repoCreateText(name, false)
+}
+
+// Whether there is a repository of that name by now.
+func (self *harnessShellNoter) isRepository(name string) bool {
+	repoIds, locked := self.look.repos(self.places)
+	return slices.Contains(locked, evsPlaceRoot+"/"+name) ||
+		slices.ContainsFunc(repoIds, func(repoId Id) bool { return self.places.Path(repoId, "") == evsPlaceRoot+"/"+name })
+}
+
+// The repository that the person's words want and that a call of the run missed, "" for none.
+func (self *harnessRunMemory) awaitedRepository() string {
+	if self == nil {
+		return ""
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.awaited
 }
 
 // A person's words that ask for a new repository without its name.
@@ -77,30 +117,38 @@ var harnessNewRepositoryPattern = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile(`(?i)\b(?:new|another|separate|own) (?:\w+ ){0,2}repo(?:sitory)?(?:\s*(?:[.!?;]|$)|,?\s+(?:for|to|where|and|that|which|so|in|on|of|from|about)\b)`)
 })
 
-// What to do about a repository that isn't there, by those that there are and by the person's words.
-func (self *harnessShellNoter) missingRepository(name string) string {
-	repos, asked := []string{}, ""
+// What to do about a repository that isn't there, by those that there are and by the person's words, with those that have
+// nearly its name and whether they want it.
+func (self *harnessShellNoter) missingRepository(name string) (said string, near []string, isAsked bool) {
+	repos := []string{}
 	repoIds, _ := self.look.repos(self.places)
 	for _, repoId := range repoIds {
 		repos = append(repos, self.places.Path(repoId, ""))
 	}
-	if agent := self.look.guard.call.agent; agent != nil {
-		asked = agent.personWords()
-	}
-	isAsked := harnessNamesPart(strings.ToLower(asked), []string{strings.ToLower(name)}, 0, true) || harnessSaysWords(asked, name) || harnessNewRepositoryPattern().MatchString(asked)
-	shown, near := harnessShownName(path.Join(evsPlaceRoot, name)), slices.DeleteFunc(slices.Clone(repos), func(repo string) bool {
-		return !harnessIsNearName(name, strings.TrimPrefix(repo, evsPlaceRoot+"/"))
-	})
-	settings := self.seen.settings.HarnessNoteSettings
+	near, isAsked = harnessRepositoryAsked(self.asked(), name, repos)
+	isAsked = isAsked || len(repos) == 0
+	shown, settings := harnessShownName(path.Join(evsPlaceRoot, name)), self.seen.settings.HarnessNoteSettings
 	switch {
 	case len(near) == 1:
-		return "There is " + harnessNoteNames(near, settings) + ", and no " + shown + ": do it there, if that is the one that is meant"
+		return "There is " + harnessNoteNames(near, settings) + ", and no " + shown + ": do it there, if that is the one that is meant", near, isAsked
 	case len(near) != 0:
-		return "There are " + harnessNoteNames(near, settings) + ", and no " + shown + ": do it in the one that is meant"
-	case len(repos) != 0 && !isAsked:
-		return "Your person named no repository " + strconv.Quote(name) + ", and only they make one. Use one that there is: " + harnessNoteNames(repos, settings)
+		return "There are " + harnessNoteNames(near, settings) + ", and no " + shown + ": do it in the one that is meant", near, isAsked
+	case !isAsked:
+		return "Your person named no repository " + strconv.Quote(name) + ", and only they make one. Use one that there is: " + harnessNoteNames(repos, settings), near, isAsked
 	}
-	return RepoAbsentNote(name, self.maker, false)
+	if self.memory != nil && harnessPlainName(name) {
+		self.memory.stateLock.Lock()
+		self.memory.awaited = cmp.Or(self.memory.awaited, name)
+		self.memory.stateLock.Unlock()
+	}
+	return RepoAbsentNote(name, self.maker, false), near, isAsked
+}
+
+// Of a repository that isn't there: those that have nearly its name, and whether the person's words have it or ask for a new
+// one.
+func harnessRepositoryAsked(asked string, name string, repos []string) (near []string, isAsked bool) {
+	near = slices.DeleteFunc(slices.Clone(repos), func(repo string) bool { return !harnessIsNearName(name, strings.TrimPrefix(repo, evsPlaceRoot+"/")) })
+	return near, harnessNamesPart(strings.ToLower(asked), []string{strings.ToLower(name)}, 0, true) || harnessSaysWords(asked, name) || harnessNewRepositoryPattern().MatchString(asked)
 }
 
 // Whether two names are one but for capitals, what joins their words, an ending or a slip of a letter or two. Another number is

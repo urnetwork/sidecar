@@ -280,7 +280,7 @@ func TestNoNameSpeaksInALineOfOurs(t *testing.T) {
 		}},
 		{name: "a number that a replacement left", said: func(t *testing.T, name string) string {
 			left := []*HarnessLeftNumber{{Name: "/evs/shed/" + name, Number: 2, Line: "Pier 63", Text: "Pier 6", Instead: "Dock 93", Command: "sed -i 's/Pier [6]/Dock 9/'"}}
-			return strings.Join(harnessLeftNumbersOf(left, testUnchecked, settings), "\n")
+			return strings.Join(harnessLeftNumbersOf(left, "", testUnchecked, settings), "\n")
 		}},
 		{name: "a line that a script would lose", said: func(t *testing.T, name string) string {
 			look, texts := &ScriptOddLook{

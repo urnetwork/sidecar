@@ -84,7 +84,7 @@ func runUrBashHere(ctx context.Context, cli *urCli, parsed *urBashArgs) int {
 		return urExitFailed
 	}
 	defer temporary.Close()
-	place := &urScriptPlace{network: parsed.network, name: name, words: parsed.words, isFile: isFile, temporary: temporary, folder: folder, dir: cmp.Or(cli.settings.ScriptFolder, "/tmp")}
+	place := &urScriptPlace{network: parsed.network, name: name, words: parsed.words, isFile: isFile, isInput: isFile && !parsed.hasScript, temporary: temporary, folder: folder, dir: cmp.Or(cli.settings.ScriptFolder, "/tmp")}
 	if cli.settings.ScriptTemporary == "" {
 		// for the commands of ur, whose names without a folder are the process's
 		place.dir = urScriptFolder(folder)
@@ -110,8 +110,9 @@ type urScriptPlace struct {
 	// What its messages begin with, and its $1 and on.
 	name  string
 	words []string
-	// Its text is a file's, and not the words of the command.
-	isFile bool
+	// Its text is a file's, and not the words of the command. That of standard input is read so too, and is still the words of
+	// whoever gave it, as with <<.
+	isFile, isInput bool
 	// /tmp, and where that is on the computer.
 	temporary bash.Files
 	folder    string
@@ -122,24 +123,10 @@ type urScriptPlace struct {
 // Runs a script's text.
 func (self *urCli) runScript(ctx context.Context, place *urScriptPlace, script string) int {
 	session, args := self.scriptArgs(ctx, place)
-	// a script is an agent's or a person's from its start to its end
-	sign, left, isReadFirst, isOdd := self.agentSign(ctx), &sidecar.HarnessLeftNumbers{}, false, false
-	if sign != "" {
-		args.ReadsFirst = func(text string) {
-			args.Say(text)
-			isReadFirst = true
-		}
-		args.Left, args.InNumbers = scriptevs.LeftNumbers(left.Add), scriptevs.InNumbers(args.Say)
-		session.evs.LookForOdd(script, func(text string) {
-			args.Say(text)
-			isOdd = true
-		})
-	}
+	rules := self.agentRules(ctx, place, session, args)
+	rules.begins(script)
 	status, err := urbash.Run(ctx, args, script)
-	self.sayLeftNumbers(left, sign, isOdd)
-	if isReadFirst {
-		fmt.Fprintf(self.stderr, "bash: a command reads the file that it writes here, since %s; if you typed it yourself, run it in a terminal you opened yourself\n", sign)
-	}
+	rules.ends()
 	if crash := (*bash.CrashError)(nil); errors.As(err, &crash) {
 		fmt.Fprintf(self.stderr, "ur bash: %s%s\n", err, self.keepScriptCrash(crash))
 	} else if err != nil && ctx.Err() == nil {
@@ -195,21 +182,91 @@ func (self *urCli) agentSign(ctx context.Context) string {
 	return sidecar.AgentSignOf(ctx, self.getenv, processes, self.pid)
 }
 
-// Says which places the replacements of an agent's script left, and to a person who typed it why that was, or why a change was
-// looked at.
-func (self *urCli) sayLeftNumbers(left *sidecar.HarnessLeftNumbers, sign string, isOdd bool) {
+// What is otherwise for an agent's commands than for a person's (§31.5), and what there is to say of it. Nil for a person's.
+type urAgentRules struct {
+	stderr io.Writer
+	// By what the commands are an agent's.
+	sign string
+
+	stateLock sync.Mutex
+	// The text that runs, and what was told since the last one ended.
+	script             string
+	left               *sidecar.HarnessLeftNumbers
+	isReadFirst, isOdd bool
+}
+
+// Gives a script, or a shell that is typed into, the rules for an agent's commands where it is one's, from its start to its
+// end. A script file may be older than the session and count on the real sed, so there only a file that a command reads and
+// writes is read first.
+func (self *urCli) agentRules(ctx context.Context, place *urScriptPlace, session *urScript, args *urbash.Args) *urAgentRules {
+	sign := self.agentSign(ctx)
+	if sign == "" {
+		return nil
+	}
+	rules := &urAgentRules{stderr: self.stderr, sign: sign, left: &sidecar.HarnessLeftNumbers{}}
+	args.ReadsFirst = rules.heard(args.Say, &rules.isReadFirst)
+	if !place.isFile || place.isInput {
+		args.Left, args.InNumbers = scriptevs.LeftNumbers(rules.noteLeft), scriptevs.InNumbers(args.Say)
+		session.evs.LookForOdd(rules.text, rules.heard(args.Say, &rules.isOdd))
+	}
+	return rules
+}
+
+// Says a text of a rule, and marks that it was told.
+func (self *urAgentRules) heard(say func(text string), isTold *bool) func(text string) {
+	return func(text string) {
+		say(text)
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		*isTold = true
+	}
+}
+
+func (self *urAgentRules) noteLeft(left *sidecar.HarnessLeftNumber) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.left.Add(left)
+}
+
+func (self *urAgentRules) text() string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.script
+}
+
+func (self *urAgentRules) begins(script string) {
+	if self == nil {
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.script = script
+}
+
+// Says which places the replacements left, and to a person who typed it why something went otherwise than in bash.
+func (self *urAgentRules) ends() {
+	if self == nil {
+		return
+	}
+	self.stateLock.Lock()
+	left, isReadFirst, isOdd := self.left, self.isReadFirst, self.isOdd
+	self.left, self.isReadFirst, self.isOdd = &sidecar.HarnessLeftNumbers{}, false, false
+	self.stateLock.Unlock()
 	texts := left.Texts(func(text string) string { return text }, sidecar.DefaultHarnessNoteSettings())
 	for _, text := range texts {
 		fmt.Fprintf(self.stderr, "bash: %s\n", text)
 	}
-	what := "a change is looked at first"
-	switch {
-	case len(texts) != 0:
-		what = "a number is replaced whole"
-	case !isOdd:
-		return
+	since := func(what string) {
+		fmt.Fprintf(self.stderr, "bash: %s here, since %s; if you typed it yourself, run it in a terminal you opened yourself\n", what, self.sign)
 	}
-	fmt.Fprintf(self.stderr, "bash: %s here, since %s; if you typed it yourself, run it in a terminal you opened yourself\n", what, sign)
+	if len(texts) != 0 {
+		since("a number is replaced whole")
+	} else if isOdd {
+		since("a change is looked at first")
+	}
+	if isReadFirst {
+		since("a command reads the file that it writes")
+	}
 }
 
 // Under <state>/log, the last fault of ur bash itself at this computer's terminals.

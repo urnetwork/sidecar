@@ -108,8 +108,16 @@ func (shell) RunScript(ctx context.Context, script *sidecar.HarnessScript) (*sid
 	if script.Zone != nil {
 		ownZone = func() (*time.Location, string) { return script.Zone.Location, script.Zone.Text() }
 	}
+	var opened func(place *urbash.Place, isOpen bool)
+	if script.Opened != nil {
+		opened = func(place *urbash.Place, isOpen bool) {
+			if repoId, err := sidecar.ParseId(place.Repo.Id); err == nil {
+				script.Opened(sidecar.EvsPlace{RepoId: repoId, Ref: place.Ref, Path: place.Path}, isOpen)
+			}
+		}
+	}
 	status, err := urbash.Run(ctx, &urbash.Args{
-		Watch: watch, Say: script.Say, ReadsFirst: say, Left: LeftNumbers(script.Left), InNumbers: InNumbers(script.InNumbers), Folders: folders,
+		Watch: watch, Say: script.Say, Opened: opened, ReadsFirst: say, Left: LeftNumbers(script.Left), InNumbers: InNumbers(script.InNumbers), Folders: folders,
 		Evs: &Evs{
 			Call: script.Files,
 			Copy: func(ctx context.Context, repoId sidecar.Id) error {
@@ -165,9 +173,9 @@ func InNumbers(say func(text string)) func(lines *bash.NumberLines) {
 	}
 }
 
-// Has the changes of a script that an agent wrote looked at before they are saved, and say told what is odd in them
-// (harness_odd_change.go).
-func (self *Evs) LookForOdd(script string, say func(text string)) {
+// Has the changes of what an agent wrote looked at before they are saved, and say told what is odd in them
+// (harness_odd_change.go). script answers the text that runs.
+func (self *Evs) LookForOdd(script func() string, say func(text string)) {
 	repoOf := func(ctx context.Context, repoId sidecar.Id) *urbash.Repo {
 		repos, _ := self.Repos(ctx)
 		for _, repo := range repos {
@@ -177,8 +185,7 @@ func (self *Evs) LookForOdd(script string, say func(text string)) {
 		}
 		return &urbash.Repo{Id: repoId.String()}
 	}
-	odd := &sidecar.ScriptOddLook{
-		Script: script,
+	odd := sidecar.ScriptOddLook{
 		Name: func(ctx context.Context, repoId sidecar.Id, change *sidecar.ScriptChange) string {
 			return path.Join("/evs", cmp.Or(strings.ReplaceAll(repoOf(ctx, repoId).Name, "/", "-"), repoId.String()), change.Path)
 		},
@@ -189,7 +196,9 @@ func (self *Evs) LookForOdd(script string, say func(text string)) {
 		},
 	}
 	self.Look = func(ctx context.Context, params *sidecar.ScriptSaveParams) *sidecar.ScriptRefusal {
-		refusal, text := odd.Of(ctx, params)
+		look := odd
+		look.Script = script()
+		refusal, text := look.Of(ctx, params)
 		if text != "" {
 			say(text)
 		}

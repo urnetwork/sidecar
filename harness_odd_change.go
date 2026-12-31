@@ -13,7 +13,9 @@
 //	          person's words nor of the run, the second is said after the change and stops nothing. write and evs_write have the
 //	          whole file in their call, and are taken as they are
 //	as asked  a call that names the line in another way too: an edit whose oldText has the line beside it as well, sed's c or s
-//	          with the line's number, and a script that has the line beside it. The same call once more isn't one
+//	          with the line's number, sed's c with the whole line, and a script that has the line beside it, for the first both
+//	          of them, one below the other. The same call once more isn't one
+//	offered   calls that change nothing when they are run once more (harness_offered_call.go)
 //	not one   a change of more than one line; for the second a line that the person's words name, one of this run, and a
 //	          replacement that is made in other files too; and any change of a program that they approved
 
@@ -37,11 +39,8 @@ var errHarnessOddChange = errors.New("a line would become another than was meant
 // What a script's save is refused with, beside the text that says why.
 const scriptOddChange = "it wasn't changed"
 
-// How long a line, and how many of them, a call that is offered may have.
-const (
-	harnessOddLineCharCount = 160
-	harnessOddLineCount     = 3
-)
+// How many lines a call that is offered may have.
+const harnessOddLineCount = 3
 
 // A line that a change makes another of.
 type harnessOddLine struct {
@@ -156,13 +155,6 @@ func (self *harnessAgent) passesOddLine(name string, odd *harnessOddLine) bool {
 	return odd.sameAs == 0 && odd.isNamed(self.personWords())
 }
 
-// Whether texts can stand in a call that is offered: as they are, and short.
-func (self *harnessOddLine) isShown(texts ...string) bool {
-	return !slices.ContainsFunc(texts, func(text string) bool {
-		return HarnessSanitizeLine(text) != text || harnessOddLineCharCount < utf8.RuneCountInString(text)
-	})
-}
-
 // What is wrong with the line, for a sentence that begins with the file's name. isOutside leaves out what the file says.
 func (self *harnessOddLine) reason(isOutside bool, settings *HarnessNoteSettings) string {
 	quote := func(line string) string {
@@ -184,7 +176,7 @@ func (self *harnessOddLine) ways(isOutside bool, likely string, asked string) st
 	if self.sameAs != 0 {
 		first, second = fmt.Sprintf("To take line %d out", self.number), "To have the other one twice all the same"
 	}
-	if likely == "" || asked == "" || isOutside || !self.isShown(append([]string{self.held, self.beside}, self.now...)...) || harnessOddLineCount < len(self.now) {
+	if likely == "" || asked == "" || isOutside || !harnessIsOffered(append([]string{self.held, self.beside}, self.now...)...) || harnessOddLineCount < len(self.now) {
 		likely, asked = "begin newText with the old one", "have the line beside it in oldText and in newText too"
 		if self.sameAs != 0 {
 			likely, asked = "have both lines in oldText, and in newText the one that stays", "have both lines in oldText, and the other one twice in newText"
@@ -271,31 +263,21 @@ func (self *ScriptOddLook) Of(ctx context.Context, params *ScriptSaveParams) (re
 			// one name for another, wherever it stands
 			continue
 		}
-		sed := func(command string, lines ...string) string {
-			if strings.Contains(one.before, "\r") {
-				return ""
-			}
-			script := strconv.Itoa(odd.number) + command
-			if len(lines) != 0 {
-				// each in one line of the command, as GNU's sed reads it
-				script += `\` + strings.ReplaceAll(strings.ReplaceAll(strings.Join(lines, "\n"), `\`, `\\`), "\n", `\n`)
-			}
-			return "sed -i '" + strings.ReplaceAll(script, "'", `'\''`) + "' " + harnessNoteWord(name)
-		}
 		if self.passes == nil && odd.sameAs == 0 {
 			note := fmt.Sprintf("line %d of %s, %s, was replaced by one that has no word of it", odd.number, harnessShownName(name),
 				strconv.Quote(harnessNoteLine(strings.TrimSpace(odd.held), 0, settings)))
-			if back := sed("i", odd.held); back != "" && odd.isShown(odd.held) {
+			if back := (&harnessOfferedLine{name: name, content: one.after, number: odd.number}).add(true, []string{odd.held}); back != "" {
 				note += ". If it was to stay: " + back
 			}
 			notes = append(notes, note)
 			continue
 		}
-		likely := sed("a", odd.now...)
+		line := &harnessOfferedLine{name: name, content: one.before, number: odd.number}
+		likely := line.add(false, odd.now)
 		if odd.sameAs != 0 {
-			likely = sed("d")
+			likely = line.takeOut()
 		}
-		text = harnessShownName(name) + " wasn't changed: " + odd.reason(false, settings) + "\n" + odd.ways(false, likely, sed("c", odd.now...))
+		text = harnessShownName(name) + " wasn't changed: " + odd.reason(false, settings) + "\n" + odd.ways(false, likely, line.replaceBy(odd.now))
 		if others := len(params.Changes) - 1; 0 < others {
 			text += "\n" + harnessCounted(others, "other change was", "other changes were") + " to be saved with it, and that wasn't done either"
 		}
@@ -304,10 +286,19 @@ func (self *ScriptOddLook) Of(ctx context.Context, params *ScriptSaveParams) (re
 	return nil, strings.Join(notes, "\n")
 }
 
-// Whether the script names the line in another way than by its words: by its number, or with the line beside it.
+// Whether the script names the line in another way than by some of its words: by its number, as the whole line that c is to
+// replace, or with the line beside it. One that makes the two the same has the other one's words in any case, so there it has
+// to have both, one below the other.
 func (self *ScriptOddLook) isAsked(odd *harnessOddLine) bool {
-	return strings.Contains(self.Script, strings.TrimSpace(odd.beside)) ||
-		regexp.MustCompile(`(?:^|[^0-9.])`+strconv.Itoa(odd.number)+`\s*(?:c|s[^\w\s])`).MatchString(self.Script)
+	beside := strings.TrimSpace(odd.beside)
+	if odd.sameAs != 0 {
+		beside += "\n" + strings.TrimRightFunc(odd.beside, unicode.IsSpace)
+	}
+	// sed's number stands where a command of it begins, and not in words, as "3 cups" and "3cm"
+	number := strconv.Itoa(odd.number)
+	return strings.Contains(strings.ReplaceAll(self.Script, `\n`, "\n"), beside) ||
+		strings.Contains(strings.ReplaceAll(self.Script, `'\''`, "'"), harnessSedLine(odd.held)+`c\`) ||
+		regexp.MustCompile(`(?:^|['";{\n]|\d,)\s*`+number+`(?:c|\s*c\\|\s*s[^\w\s])|\s`+number+`(?:c\\|s[^\w\s])`).MatchString(self.Script)
 }
 
 // Why a save of an agent's script isn't made, nil for one that is.

@@ -428,6 +428,13 @@ func runTestSession(t *testing.T, scenario *session.Scenario, engine sidecar.Inf
 	}
 	run.result.Seconds = time.Since(begin).Seconds()
 	run.state = world.state()
+	activity, err := harness.WorkActivity(agent.Id(), agent.Run().Id())
+	if err != nil {
+		t.Fatalf("the run has no activity: %v", err)
+	}
+	if run.result.Counts, err = json.Marshal(activity.Counts); err != nil {
+		t.Fatal(err)
+	}
 	func() {
 		run.events.stateLock.Lock()
 		defer run.events.stateLock.Unlock()
@@ -637,7 +644,7 @@ func testSessionTrial(t *testing.T, scenario *session.Scenario, model testSessio
 		events = run.events
 		made := run.result
 		result.Broken, result.Passed, result.Why, result.Ended = made.Ended == "time", made.Passed, made.Why, made.Ended
-		result.Turns, result.Tools, result.Refused = made.Turns, made.Tools, made.Refused
+		result.Turns, result.Tools, result.Refused, result.Counts = made.Turns, made.Tools, made.Refused, made.Counts
 		result.Seconds, result.SetupSeconds = made.Seconds, made.SetupSeconds
 	})
 	if events == nil {

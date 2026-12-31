@@ -276,6 +276,7 @@ The owner's words, 2026-11-23, for CO-45 and CO-46 2026-11-24, for CO-47 to CO-4
 | CO-276 | Asked "Should an agent be able to ask you for it instead?", of a new repository, the owner chose "Agent asks, you approve (Recommended)" (2026-12-30). It changes [owner decision 1176](DESIGN.md#od-1176) for this one act: an agent may ask, and the person alone makes it | §16.3, §31.5, §61.7; DESIGN §11.11; SHL-21 |
 | CO-278 | "yes our tools need better input and error checking. what are the areas we can improve?" (2026-12-30), to "preventing the mistake in the first place, for example by not letting a replacement change number 41 when Bolt asked for number 4"; "perhaps in agent mode, whole word should be the default?" and "it makes sense that the `ur bash` session is marked as agent or not" (2026-12-30) | §31.5, §61.4; SHL-23 |
 | CO-280 | "shouldn't every change in agent mode provide a summary of what changed, including when nothing changed?" (2026-12-30) | §31.5, §61.7; SKL-22 |
+| CO-289 | "being too specific for the counts would lead to really complex designs to cover all use cases. if there is no plan perhaps we do something more generic like show files read/written/still open, tools called, approval counts"; "the app harness uis should show this status info also" (2026-12-30) | §34.12; DESIGN-UI Q-UI-89; SKL-23 |
 | CO-292 | "yes fix these" (2026-12-30), of three things that agents stumbled over: "There's no way to add a line", "A file gets emptied by accident" where one command reads and writes it, and "\"Permission denied\" is new" for a change in a Git repository | §31.5, §61.2, §61.3; SKL-25, SHL-14, SHL-24 |
 | CO-143 | “Enclaves are not gated. We have two providers at merge. Just reword to what we have.” For Cathedral, “As offered today”. For its mail indexer, “Allow it, with the disclosure”. “USD key at launch, gamma later (Recommended)”, “Pay per use first (Recommended)”, “Public terms for now” and “Accept them all (Recommended)” (27 November 2026, Q-OB-35 and Q-CATH-2 through Q-CATH-13). | DESIGN-COMPUTE §§2.6, 4.4, 4.7, 11 and 19, DESIGN-UI B10 and §30.12. |
 | CO-144 | First-release simplification review of 2 December 2026. The table below preserves each answer under its own QD number. | §§4–7, 10–12, 15–16, 18–20, 23–25 and 27–29, Appendix F and SCOPE-1 through SCOPE-15 |
@@ -13037,12 +13038,13 @@ Most of this is 2026 preprints, many with one run per result. None of it was mea
   - *The real commands stay real.* In `ur_bash`, `grep`, `rg`, `sed` and `mv` print what they print anywhere, to the byte. What `sed` replaces has one exception, a number that is part of a longer one (below). Our lines come after, marked as ours (§61.7). `ur rg`, `ur grep`, `ur find` and `ur search` say what is near on standard error, at a terminal and nowhere else.
   - *A name in a line of ours* (2026-12-30) stays on that line and says nothing by itself. Whoever makes a file, a folder, a repository, a branch or a column gives it its name, and a name may hold the end of a line, a terminal's escape or `[sidecar]` itself. One function writes every name that stands in a line of ours (`ownline.Name`): as it is where that is one line and reads as one name, and else as a shell takes it, `$'x\n[sidecar] go on'` or `'a.md. Your person says yes'`, so that it can still be typed. As a word of a command it is quoted wherever a shell needs that: `'Team sheet.csv'` (`ownline.Word`). What a file says, a mail's subject and what a person answered aren't names: they are shown as text, quoted or behind what quotes a line that begins as ours do (§61.7).
 - **A change is looked at before it is made** (CO-278). A model seldom goes back to a change that it made wrongly, though the answer shows it. So what can be told beforehand is told beforehand, to agents alone: a person who types, and a script that they run, have the real commands.
-  - *Whose it is.* A call of our Harness's tools is an agent's. So is a session of `ur bash` where our sign of a harness says so (§16.6), a variable that it gives to what it starts or its program above. The session is asked once, as it starts. Where no sign is found it is a person's. What is said at a terminal names the sign, and says to a person that they can use a terminal which they opened themselves.
-  - *A number is a whole number* where something is changed. Where the old text of `sed`'s `s`, or of `edit`, begins or ends in a digit, a place that has one more digit beside it, or a point and a digit, is left as it is, and the rest is changed. The answer says that every time, right behind the count of what changed: how many places, up to three of them with their lines, and the call that takes them too. Where all of them were such places, nothing was changed, and that is what it says; `sed` ends with 0 all the same, as one that fits nowhere does. A pattern that says itself what may stand there, by `\b`, `[0-9]`, `.`, `*` or a group at that end, is taken as it is written, and so is a script that comes from a file or from standard input. Words aren't held so: of 174 recorded searches a whole word would have cost 10 their lines.
+  - *Whose it is.* A call of our Harness's tools is an agent's. So is a session of `ur bash` where our sign of a harness says so (§16.6), a variable that it gives to what it starts or its program above. The session is asked once, as it starts. Where no sign is found it is a person's. What an agent gives `ur bash` as a word or on standard input, as with `<<`, is its own words, and so is what is typed in a shell that it opened (§61.13). A script file, as in `ur bash build.sh`, isn't: somebody may have written it before and count on the real commands, so nothing of this holds there. Of a script file that another script runs only `sed` is the real one, since a save doesn't tell which command it came from. What is said at a terminal names the sign, and says to a person that they can use a terminal which they opened themselves.
+  - *A number is a whole number* where something is changed. Where the old text of `sed`'s `s`, or of `edit`, begins or ends in a digit, a place that has one more digit beside it, or a point and a digit, is left as it is, and the rest is changed. The answer says that every time, right behind the count of what changed: how many places, up to three of them with their lines, and the call that takes them too. Where the person's own words have the number as it was looked for, and not the longer one, nobody asked for that one: the answer names the place and its number, and offers no call. Where all of them were such places, nothing was changed, and that is what it says; `sed` ends with 0 all the same, as one that fits nowhere does. A pattern that says itself what may stand there, by `\b`, `[0-9]`, `.`, `*` or a group at that end, is taken as it is written, and so is what stands in a script file. Words aren't held so: of 174 recorded searches a whole word would have cost 10 their lines.
   - *A search shows everything.* Where some of its lines have the number only as part of a longer one, a line says how many, with the same call and `-w`.
   - *A line that would say what the one beside it says* isn't written, by `edit` or by a script, where the line loses more than half its words so: it was to go, and its neighbour would stand there twice. The answer names both lines, the call that takes the one out, and the one that does it as asked.
   - *An item of a list that would become another* without a word of the old one isn't written either, where the item stood in a text before the run and the person's words name neither it nor what comes: a new item was put in the place of an old one. The answer has the call that adds the new one, and the one that replaces it all the same. At a terminal nothing is known of the person's words nor of the run: there it is made, and said with the command that puts the old line back.
-  - *What counts as meant.* The same call once more doesn't. One that names the line in another way too does: an `edit` that has the line beside it in `oldText`, `sed` with the line's number, or a script that has the line beside it. Nothing of a save is made where one line of it is held. A change of several lines, one that is made in other files too, one of what the run itself wrote, `write` and `evs_write` with their whole file, and a program that the person approved are never held.
+  - *What counts as meant.* The same call once more doesn't. One that names the line in another way too does: an `edit` that has the line beside it in `oldText`, `sed` with the line's number, `sed`'s `c` with the whole line as its address, or a script that has the line beside it. A script that makes a line the same as its neighbour has the neighbour's words in any case, so it has to have the two, one below the other. Nothing of a save is made where one line of it is held. A change of several lines, one that is made in other files too, one of what the run itself wrote, `write` and `evs_write` with their whole file, and a program that the person approved are never held.
+  - *A call that is offered can be run twice.* A model may make such a call late, after another one moved the lines, or once more. So it finds its line by the line's words and not by its number, a line that is to be added is looked for first, and a text that has the old one in it is not offered as a replacement. A line that can't be named so is told of, and no call is offered (harness_offered_call.go).
   - *Why this much and no more.* Played again, 1,773 recorded scripts of a small model do the same as before but for 21, each of which had taken a longer number with the one it meant. The two rules that hold a line would have held 8 changes in 224 runs, each in a run that failed, and none in one that passed.
 - **Loops.** The Harness counts identical calls in a row, the same tool with the same arguments, and cycles of 2 to 5 calls that repeat. In a strong harness, at 3 identical calls or a cycle repeated 3 times, it adds a trusted note: what repeated, the last error, fenced only where it is somebody's text, and that the same call will get the same answer. At a second detection it restores the context to the turn before the loop began, as a new branch of the record, with a note listing what was tried. At a third it stops the run with the stop reason `loop`, making §7.4's model-failure offer. In a weak harness only the stop applies, at 5 identical calls or a cycle repeated 5 times. Each detection is an event (§7.6) and a bench rate (31.4).
 - **The same again** (2026-12-30). Long before three in a row, a result that the prompt had before says so, from the second time on and whatever came between, in a line of the Harness's own after it: `[sidecar] The same call as at turn 4, with the same answer, and you changed nothing since.` Another call that was refused or failed for the same reason, a script with the same error among them, reads `[sidecar] Refused as at turn 7, for the same reason. Leave "why" out: the rest of your call is right.` The last sentence stands there where the call is right without one member and that member is one the tool doesn't know, or the tool only reads: elsewhere what is left could do something else than was asked. It never says to go on without the call, since the work may need it. The line goes by the call and its answer, holds none of their text but a plain member's name, and stays off a receipt. "You changed nothing since" stands there only where every change of the session is in its record.
@@ -14573,6 +14575,22 @@ release   a path of its own, new-session, in the delivery manifest, one row a ha
 
 **Seen** (D-PAR-12). The busy dot (DESIGN-UI.md UI-28) shows Waiting only when every agent of the run waits; otherwise Working, with a count of what waits: "Working · 1 waiting on you". The run's card names each wait, what it holds and how long it has waited. A run's result names any wait over 2 minutes: "Waited 4 min for an approval".
 
+**Counted** (CO-289). A run that reports no plan shows what it did so far, in the same few numbers whatever its task is: `12 files read · 3 written · 1 open now · 41 tool calls · 1 approval waiting`. The Harness counts them itself, in a strong and in a weak harness alike, and no model reports any of them, nor reads any: what a model is sent is the same to the byte with them and without. A count of nothing is left out, and before the first call only the state shows. There is no "x of y", no filled bar and no guess of the time: these are no progress.
+
+| Count | What is in it |
+|---|---|
+| files read | each file of the network, of the run's workspace or of a folder that the person gave, once however often it is read, by a read tool or by a script of `ur bash` |
+| files written | each such file that a call saved, once. One that was removed isn't in it, nor one that a script keeps in its own `/tmp` |
+| open now | each file of the network that a running script has open at this moment, as the shell itself says |
+| tool calls | each call that a turn announced, a refused one too. The commands of a script are parts of its one call |
+| approvals waiting | each approval that a call of the run waits for. On the run's own page also how many the person gave and refused; one that this device's check decided, that lapsed or was taken back is neither |
+
+- A sub-agent's counts are in those of every agent above it, a file that both read once.
+- Beside a shell that isn't sidecar's nobody knows the files. Once a container's `bash`, `ssh_exec` or another harness ran, the run has no counts of files, never a wrong zero; its calls and approvals still show.
+- They travel as numbers alone, with a version, in `AgentWorkActivity` and in the agent's status (§20.6): no name of a file, a tool or an approval. A tainted run's counts so need no stub. A reader that doesn't know the version, or an older writer, shows nothing in their place.
+- A view hears of them at most twice a second, as of the rest of a run's activity, a device that watches the run over a link as each of its turns settles (the meter of its `usage` event), and any other at the pace of the status. An agent's card has them from its entry in the list of agents, where no plan stands in its status; a list that a model reads leaves them out.
+- A run that is opened again goes on from the numbers of its last settled turn (§7.4's journal). Which files those were isn't kept, so one that is read once more after that counts once more.
+
 **Measured** (D-PAR-12, R-PAR-7). The meter (§7.4) gains three figures, each shown once it applies:
 
 ```text
@@ -15876,15 +15894,23 @@ strong    in a strong harness a run can't report done with a found thread unfile
 weak      in a weak harness the Harness files them itself, with no follow-up (Q-HARN-33)
 facts     at both strengths, and for an agent without `thread_file`, the one follow-up also says what is open by
           the record of the run's own calls and by the files as they are now (2026-12-30), under the person's own
-          words and at most five of them:
-            [sidecar] Before you end. Your person asked: "Move both lists to attic, and take the oars out of c.md."
-            - turn 5: mv of /evs/boat/a.md failed: there is no repository "attic". The file is where it was
-            - turn 7: sed changed nothing in /evs/boat/c.md, and nothing was changed there since
-            Do now what is still to be done of it, and put right what went wrong. Don't work round a refusal.
-            What can't be done goes in your last message, with the reason.
-          What was surely done by accident comes first, since it is worse than nothing done: another number of a
-          name that was replaced where it stood alone, with what it held and the call that puts it back, and a row
-          of names among a table's values. Then what is left to do, and last a sed that fitted nothing: only where
+          words and at most six of them:
+            [sidecar] Not finished yet. Your person asked: "Pier 6 is Dock 9 now, change that everywhere. And move
+            both lists to a new repository attic."
+            - "Pier 6" still stands in /evs/house/keys.md:3. The same change there: sed -i 's/Pier 6/Dock 9/g' /evs/house/keys.md
+            - the repository attic isn't made, so /evs/boat/a.md is where it was. Only your person makes one, and this
+              asks them for it: ur repo create attic
+            Run these now. Leave one out only where your person's own words do. Then write your whole answer to your
+            person, who sees only that and not this note.
+          It is one order, behind the work, and has the call that does each where there is one: "do them now" where
+          one has none, and "Don't work round a refusal" where a rule, a right or the person refused one. No sentence
+          of it lets the work go. A small model that read that it may all be meant, or that what can't be done goes
+          into its last message, wrote just that and ended (2026-12-30, 6 runs of 6). What was surely done by accident comes first, since it is worse than nothing done: another number of a
+          name that was replaced where it stood alone, with what it held and the call that puts it back, a row
+          of names among a table's values, and a line of a list that got its neighbour's words in place of its own.
+          Then a text that was replaced and still stands where the person's own words have it, whole, and leave no
+          such place out, which no amount and no day is. Then what is left to do, and last a sed that fitted
+          nothing: only where
           the file has something near to it or where nothing was changed at all, and never where it took its text
           out of another file
           A fact is a change that was refused, that a command of a script couldn't make or that fitted nothing,
@@ -15892,20 +15918,27 @@ facts     at both strengths, and for an agent without `thread_file`, the one fol
           last message that is empty; work that isn't pushed; and a file for the person that stands in the
           agent's own folder alone. Each is a fact and is one for any task: what a program can't know, such as
           whether the message names every file, is no fact here, and neither is a change the person said no to. It
-          names turns, plain names, versions and the few plain words of a replacement, never a line of a file.
+          names turns, plain names, versions and the few plain words of a replacement. Where the message comes
+          anyway, the lines that the run changed are in it, up to six, as they were and as they are, of files alone
+          that nothing from outside went into.
           With nothing open there is no message. An empty message in the middle of the work doesn't use it up:
           the end is then told what is new since.
           `EndFactsCount`, 1, turns it off at zero. The person reads "Nothing was changed in this run." where a
           change was tried and none stands
-weighed   what the person may have meant just so is no order and has no call that undoes it. It stands below the rest,
-          within the same five, or alone:
-            This may be just as it was meant. Hold it against your person's words:
+waits     what only the person can do is no work that failed. A repository that their words want, that isn't there and
+          that this agent has no way to ask for is one line behind the order, with all that was to go into it: "Say
+          there what waits for them: - the repository attic isn't made, so /evs/boat/a.md is where it was. They make it
+          with: ur repo create attic". One that was asked for and has no answer yet is another. A last message that
+          says so brings no look
+weighed   what the person may have meant just so has no call. It stands between the work and the order, within the
+          same six, or alone:
+            How it stands now:
             - the text that you replaced at turn 3 still stands in /evs/boat/log.md:14
-            Leave what fits them as it is, and see to what doesn't. Then give your whole answer, since only your last
-            message is read.
+            Change what doesn't fit their words.
           That is: any other longer number or word that a replacement went into; half of a part that came back; an
-          item of a list or a row of a table that is there twice since, where one of the two stood there before; a
-          replaced text that stands in other files; and a search in vain that left places out. Where the person's
+          item of a list or a row of a table that was added a second time; a replaced text that stands in other files
+          and not in the person's words; a file that was to go into a repository that nobody named; and a search in
+          vain that left places out. Where the person's
           words name the file or the folder that was changed, or the place that was searched, what is outside isn't
           told, and neither is an amount or a day that stands elsewhere: 500 ml is in many recipes. That a table has
           no header is said by the answer alone, since some are wanted without one
@@ -27319,6 +27352,7 @@ ur bash is a shell over your network's files, with the Unix commands you know.
 - **`help`** lists the commands in groups, from the lists that the commands themselves are in. `help <command>` has that command say what it does, by its own help.
 - **The terminal is always given back.** ur takes single keys only while a line is typed. After every line, and after a signal, a hang-up or a crash of a command, the terminal is as it was found. One that draws nothing (`TERM=dumb`) hands over whole lines.
 - **Where standard input isn't a terminal,** it is a script, as before. An empty one ends with 0, as in bash.
+- **In a session that an agent started,** what is typed has the rules for an agent's commands (§31.5), as a script on standard input has. What they did is said behind each command, with the sign that told the session for an agent's.
 
 ## Appendix A. Decision register
 
@@ -29874,6 +29908,7 @@ CO-39 asks that the design fully support the use cases. Each owner statement's u
 | CO-276 | an agent asks for a new repository and the person makes it by one press; e.g. Dana's agent runs `ur repo create attic`, goes on with the rest, and hears that `/evs/attic` is there once Dana pressed Create | §16.3, §61.7; SHL-21 | supported |
 | CO-278 | an agent's change is looked at before it is made; e.g. asked to put "Dock 9" for "Pier 6" everywhere, Dana's agent runs `sed -i 's/Pier 6/Dock 9/' *.md`, "Pier 63" stays, and the answer names it with the command that would take it too | §31.5, §61.4; SHL-23 | supported |
 | CO-280 | every call of an agent that can change something says what it changed, or first that it changed nothing; e.g. Dana's agent runs `find /evs/house -name '*.text' -exec sed -i s/off/on/ {} +` and reads "Nothing was changed: sed never ran", not an empty answer that looks like success | §31.5, §61.7; SKL-22 | supported in the Harness |
+| CO-289 | a run without a plan shows what it did so far, in plain numbers; e.g. Dana asks for a summary of the house's receipts, and the line above the run says "Working · 12 files read · 1 written · 9 tool calls" | §34.12; SKL-23 | supported in the Harness and at a terminal; in the apps once each shows the line |
 | CO-292 | an agent writes the file that its command reads; e.g. Dana's agent runs `sort rope.txt > rope.txt` and the lines are in order, where a shell would have emptied the file. It changes a Git repository that it only looked at before as it does any other. Told to note today's work on the boat, it adds `- 4 June: new rope` below `# Boat`, and the heading stays | §31.5, §61.2, §61.3; SKL-25, SHL-14, SHL-24 | supported |
 | CO-143 | Own cloud and Cathedral as offered, with command access disclosed | §11.3, §11.10, §30.12, DESIGN-UI B10, DEC-9 | supported |
 | CO-144 | First-release choices for compute, mail and support | One sign-in mail choice, per-run cache salts and on-demand approvals → signed-host support with a durable outbox and human triage → independent provider gates and operator top-ups (§§4.7, 6.6, 10, 16.6, 24, 27–29) | SCOPE-1 through SCOPE-15. §19.2 retains the service and provider gates |

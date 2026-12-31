@@ -36,6 +36,8 @@ type urHarnessConsoleFrame struct {
 	// The line above the pills while a network needs a newer version, "" for none (cmd_newer_version.go).
 	newerVersion string
 	running      bool
+	// What a run without a plan did so far, "" for nothing yet.
+	counts string
 }
 
 // An update from the view or input owner for this viewport.
@@ -362,6 +364,9 @@ func (self urHarnessConsoleFrame) footer(columns int) ([]string, int, int) {
 		pills = append(pills, threadBadge)
 	}
 	heading := strings.TrimSpace(sidecar.HarnessSanitizeLine(self.sessionName + " " + self.contextShare))
+	if self.counts != "" {
+		heading = strings.TrimPrefix(heading+" · "+self.counts, " · ")
+	}
 	rows := []string{}
 	line := urHarnessConsoleClip(heading, columns)
 	focusRow, focusColumn := -1, 1

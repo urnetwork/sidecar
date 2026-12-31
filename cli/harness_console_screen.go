@@ -89,7 +89,12 @@ func (self *urHarnessLiveScreen) refreshPills(ctx context.Context) {
 			waiting = subject
 		}
 	}
-	input.frame.running = view.running
+	input.frame.running, input.frame.counts = view.running, ""
+	if view.work != nil {
+		if view.work.isFooted = true; view.work.latest == nil || view.work.latest.Work == nil {
+			input.frame.counts = urHarnessCountsText(view.work.counts, false)
+		}
+	}
 	input.pills = nil
 	for _, name := range []string{"Session", "Model", "Harness", "Agents", "Balance"} {
 		input.pills = append(input.pills, urHarnessLiveChoice(view.agent.Run, name, name))

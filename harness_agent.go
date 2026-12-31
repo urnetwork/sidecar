@@ -831,6 +831,9 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	if err != nil {
 		return nil, err
 	}
+	if start.parent != nil {
+		run.counts.parent = start.parent.run.runCounts()
+	}
 	workspaceRef, err := self.workspaceFor(ctx, start, toolSet, toolCeiling)
 	if err != nil {
 		return nil, err
@@ -1294,6 +1297,9 @@ func (self *harnessAgent) isClosed() bool {
 // Emits event as the agent's.
 func (self *harnessAgent) emit(event *HarnessEvent) {
 	self.harness.atWork.stepCount.Add(1)
+	if event.Type == HarnessEventToolExecutionStart {
+		self.run.runCounts().called()
+	}
 	if event.Type == HarnessEventQueueUpdate {
 		self.stateLock.Lock()
 		self.workEntryAgent().workActivity.setQueued(self.id, len(self.shownSteeringWithLock())+len(self.followUps) != 0)

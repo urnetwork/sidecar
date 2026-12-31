@@ -528,7 +528,7 @@ Tuning in the app (DESIGN-COMPUTE.md §55) adds TUNE-1 to TUNE-18. All are the r
 
 A person's own provider keys (DESIGN-COMPUTE.md §56) add OWN-1 to OWN-18. All are the repository's own Go tests too.
 
-The library of skills (DESIGN-COMPUTE.md §60) adds SKL-1 to SKL-22, SKL-24 and SKL-25, and `ur bash` (§61) and the help of
+The library of skills (DESIGN-COMPUTE.md §60) adds SKL-1 to SKL-25, and `ur bash` (§61) and the help of
 every command (§7.11) SHL-1 to SHL-24. All are the
 repository's own Go tests too.
 
@@ -1620,6 +1620,7 @@ parentheses.
 | [SKL-20](#skl-20) | One form for each thing | P1 | third pass, on M13a | package tests |
 | [SKL-21](#skl-21) | A tool shows what it did and what is near | P1 | third pass, on M13a | package tests |
 | [SKL-22](#skl-22) | Every change is said, and that there was none | P1 | third pass, on M13a | package tests |
+| [SKL-23](#skl-23) | A run without a plan shows what it did, in numbers | P1 | third pass, on M13a | package tests |
 | [SKL-24](#skl-24) | The network's time zone | P1 | third pass, on M13a | package tests |
 | [SKL-25](#skl-25) | An edit adds a line | P1 | third pass, on M13a | package tests |
 | [SHL-1](#shl-1) | No program, no disk | P0 | third pass, on M13a | package tests |
@@ -2057,6 +2058,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-276 | An agent asks for a new repository, and the person makes it | [SHL-21](#shl-21) |
 | CO-278 | A change is looked at before it is made, for agents alone | [SHL-23](#shl-23) |
 | CO-280 | Every change of an agent is said, and that there was none | [SKL-22](#skl-22) |
+| CO-289 | A run without a plan shows what it did so far, in plain numbers | [SKL-23](#skl-23) |
 | CO-292 | An agent adds a line and a heading stays, it writes the file that its command reads, and changes a Git repository whatever looked at it before | [SKL-25](#skl-25), [SHL-14](#shl-14), [SHL-24](#shl-24) |
 
 **DESIGN-UI, the owner's statements.**
@@ -3094,7 +3096,7 @@ version 0's.
 - TUN-1 to TUN-13 gate this release, and with them our own review of `ur tun`'s root helper on macOS, Linux and Windows ([owner decision 1720](DESIGN.md#od-1720)). No build with the helper goes to anybody before its system's review is done. On macOS TUN-1 to TUN-10 are written and pass (2026-12-29), and the first part of TUN-11 passed on a real Mac. Linux and Windows aren't built.
 - WASM-1 to WASM-18 gate this release ([owner decision 1192](DESIGN.md#od-1192)). WASM-1 is the acceptance test of Go apps.
 - PMT-1 to PMT-5 gate this release too ([owner decision 1303](DESIGN.md#od-1303)).
-- SKL-1 to SKL-22, SKL-24, SKL-25 and SHL-1 to SHL-24 gate the library of skills, `ur bash` and the help of `ur`, which are in this release
+- SKL-1 to SKL-25 and SHL-1 to SHL-24 gate the library of skills, `ur bash` and the help of `ur`, which are in this release
   (CO-220, CO-228, CO-257).
 - The first launch shows the finished features of all three passes ([owner decision 1588](DESIGN.md#od-1588)). So it waits
   for their tests too, by the points here that gate a pass, a part or the first build that shows a feature. Only the
@@ -23327,6 +23329,16 @@ terminal) and `TestE2eUserNotice1AttachedSessionsPage` (ur.io) hold that each bu
 
 *In* harness_every_change_ext_test.go: `TestEveryChangeIsSaid`. *In* harness_change_heard_test.go, git_changed_test.go, bash/changes_test.go: all. *In* harness_own_lines_ext_test.go: `TestEachLineOfOursIsOurs`. *In* harness_tool_folder_test.go: `TestGivenFolderChangesAreTold`.
 
+<a id="skl-23"></a>
+
+##### SKL-23. A run without a plan shows what it did, in numbers
+
+*P1 · third pass, on M13a · package tests · from CO-289; §34.12*
+
+**It holds when** — A scripted run that reads one file twice, writes one, reads five in a loop of `ur_bash` and makes a call that is refused counts six files read, one written and each of its calls, with no word from its model. Every request of such a run and every tool's answer is the same to the byte with its counts and without them. An approval counts as waiting while a call waits for it, and then as given or refused by the person's decision alone. A sub-agent's counts are in those of its lead, a file that both read once. After a command of a shell that isn't sidecar's the run has no count of files. A file is open from a script's opening to its closing, however the script ends. The status carries the numbers and no name; one of an older writer, or of a later version, reads as one without counts and is otherwise whole. A run that is opened again goes on from its numbers. A terminal says the counts in one line, leaves out what is nothing, and never says "No goal"
+
+*In* harness_run_counts_ext_test.go: `TestARunCountsWhatItDid`, `TestNoModelReadsTheCountsOfItsRun`. *In* harness_run_counts_test.go, cli/harness_run_counts_test.go: all. *In* urbash/opened_test.go: `TestTheShellSaysWhichFilesAreOpen`.
+
 <a id="skl-24"></a>
 
 ##### SKL-24. The network's time zone
@@ -23576,9 +23588,9 @@ An agent's shell and an agent of ours are told the same, within three limits, ea
 
 *P1 · third pass, on M13a · package tests · from CO-278; §31.5, §61.4*
 
-**It holds when** — "Pier 6" replaced by an agent, with `sed` or `edit`, leaves "Pier 63" and "Pier 6.5" as they are, and the answer says so right behind the count of what changed, with the line and the call that takes it too. Where nothing else fits, it says that nothing was changed. A pattern that says what may stand there, a script from a file and a person's session have the real `sed`. A search shows every line, and says how many have the number only as part of a longer one. A line that would become the one beside it, and an item that would become another without a word of it, aren't written, whatever tool does it. Each call that the answer offers does what its words say, and is taken. The same call once more isn't. At a terminal the answer names the sign that told the session for an agent's
+**It holds when** — "Pier 6" replaced by an agent, with `sed` or `edit`, leaves "Pier 63" and "Pier 6.5" as they are, and the answer says so right behind the count of what changed, with the line and the call that takes it too. Where nothing else fits, it says that nothing was changed. A pattern that says what may stand there, a script file and a person's session have the real `sed`; a script on standard input and what is typed in an agent's session are its own words, as one after `-c` is. A search shows every line, and says how many have the number only as part of a longer one. A line that would become the one beside it, and an item that would become another without a word of it, aren't written, whatever tool does it. A longer number that the person's own words don't have, beside the one that they do, is told without a call. Each call that the answer offers does what its words say, is taken, and changes nothing when it is run a second time. The held call once more isn't taken. At a terminal the answer names the sign that told the session for an agent's
 
-*In* bash/whole_numbers_test.go: `TestWholeNumbersInAnAgentsReplacements`, `TestSearchTellsOfNumbersInLongerOnes`. *In* scriptevs/shell_test.go: `TestShellTellsOfTheNumbersItLeft`. *In* harness_whole_numbers_test.go: `TestEditTakesWholeNumbers`, `TestShellTellsOfTheNumbersItLeft`, `TestEditOfTheNetworkTellsOfTheNumbersItLeft`, `TestSearchToolsTellOfNumbersInLongerOnes`. *In* harness_odd_change_test.go: `TestAnOddLineIsFoundInAChange`, `TestAnEditThatMakesAnotherLineIsNotMade`, `TestASaveThatMakesAnotherLineIsNotMade`. *In* cli/cmd_bash_here_test.go: `TestUrBashReplacesWholeNumbersForAnAgent`, `TestUrBashLooksAtAnAgentsChangeFirst`.
+*In* bash/whole_numbers_test.go: `TestWholeNumbersInAnAgentsReplacements`, `TestWholeNumbersInWhatIsTyped`, `TestSearchTellsOfNumbersInLongerOnes`. *In* scriptevs/shell_test.go: `TestShellTellsOfTheNumbersItLeft`. *In* harness_whole_numbers_test.go: `TestEditTakesWholeNumbers`, `TestShellTellsOfTheNumbersItLeft`, `TestEditOfTheNetworkTellsOfTheNumbersItLeft`, `TestSearchToolsTellOfNumbersInLongerOnes`. *In* harness_odd_change_test.go: `TestAnOddLineIsFoundInAChange`, `TestAnEditThatMakesAnotherLineIsNotMade`, `TestASaveThatMakesAnotherLineIsNotMade`. *In* harness_offered_call_test.go: `TestAnOfferedCallChangesNothingTheSecondTime`. *In* cli/cmd_bash_here_test.go: `TestUrBashReplacesWholeNumbersForAnAgent`, `TestUrBashLooksAtAnAgentsChangeFirst`. *In* cli/cmd_bash_shell_test.go: `TestUrShellHoldsAnAgentsCommands`.
 
 <a id="shl-24"></a>
 
@@ -23588,7 +23600,7 @@ An agent's shell and an agent of ours are told the same, within three limits, ea
 
 **It holds when** — In an agent's session `sort f > f`, `cat f | sort > f` and `sort f | tee f` leave the sorted lines in `f`, with one save and one line that says so. A command that fails leaves the file as it was, and the line names the command and its exit. A file that couldn't be written is named, and the command fails. In a person's shell the file is empty afterwards, as in bash, and a line says why. `>>`, a pattern that the file fits and a file that no word names are as in bash in both. `echo "$(cat f)" > f` keeps the content in both. Where nothing was printed and a command read an empty file, the answer names the file
 
-*In* bash/read_first_test.go: `TestAnAgentsCommandReadsAFileBeforeItWritesIt`, `TestAPersonsCommandFindsItsFileEmptied`, `TestACutOffScriptSaysWhatItLeft`, `TestAReadFileThatCannotBeWritten`, `TestAnEmptyFileIsNamedWhereNothingWasPrinted`. *In* urbash/read_first_test.go: `TestAReadFileOfTheNetworkIsSavedOnce`. *In* scriptevs/shell_test.go: `TestShellReadsAFileBeforeItIsWritten`. *In* cli/cmd_bash_here_test.go: `TestUrBashReadsAFileFirstForAnAgent`.
+*In* bash/read_first_test.go: `TestAnAgentsCommandReadsAFileBeforeItWritesIt`, `TestAPersonsCommandFindsItsFileEmptied`, `TestACutOffScriptSaysWhatItLeft`, `TestAReadFileThatCannotBeWritten`, `TestAnEmptyFileIsNamedWhereNothingWasPrinted`. *In* urbash/read_first_test.go: `TestAReadFileOfTheNetworkIsSavedOnce`. *In* scriptevs/shell_test.go: `TestShellReadsAFileBeforeItIsWritten`. *In* cli/cmd_bash_here_test.go: `TestUrBashReadsAFileFirstForAnAgent`. *In* cli/cmd_bash_shell_test.go: `TestUrShellHoldsAnAgentsCommands`.
 
 #### TUN. `ur tun`'s root helper
 

@@ -357,11 +357,15 @@ func urProgramWorkProgress(progress *sidecar.ProgramStatusProgress) *sidecar.Age
 
 // The bar and its words (DESIGN-UI.md's table): steps and counts fill, an open-ended goal and no goal stay striped,
 // an ended run stays where it stopped; then failed steps, steps added, done in 24 h and the guess of the time left.
-func urProgramProgressText(progress *sidecar.ProgramStatusProgress, needsYou int) string {
+// A run without a goal shows what it did so far beside its stripes, and nothing in its place where the run's device doesn't say.
+func urProgramProgressText(progress *sidecar.ProgramStatusProgress, needsYou int, counts *sidecar.AgentWorkCounts, isPage bool) string {
 	work := urProgramWorkProgress(progress)
 	parts := []string{}
 	if progress.Kind == sidecar.AgentWorkProgressNone {
-		words := "[//////////] No goal"
+		words := "[//////////]"
+		if did := urHarnessCountsText(counts, isPage); did != "" {
+			words += " " + did
+		}
 		switch {
 		case progress.Ended != nil:
 			words += " · " + string(*progress.Ended)
@@ -418,7 +422,7 @@ func urProgramWaitText(hint *sidecar.AgentStatusWait) string {
 
 // A status in one line: its dot, its bar and words, how many runs run, and Needs you with its count.
 func urProgramStatusText(status *sidecar.ProgramStatus) string {
-	parts := []string{urProgramBusyText(status.Busy), urProgramProgressText(&status.Progress, status.NeedsYou)}
+	parts := []string{urProgramBusyText(status.Busy), urProgramProgressText(&status.Progress, status.NeedsYou, status.Counts, false)}
 	parts = append(parts, urHarnessParallelStatus(status.RunningCount, status.NeedsYou, status.Waits)...)
 	if 1 < status.RunsRunning {
 		parts = append(parts, fmt.Sprintf("%d runs running", status.RunsRunning))
@@ -655,7 +659,7 @@ func runUrProgramShow(ctx context.Context, cli *urCli, options docopt.Opts) erro
 			line += "  " + urProgramUsd(*run.SpendWindowNanoUsd)
 		}
 		if run.Busy != "" && run.Progress != nil {
-			line += "  " + urProgramBusyText(run.Busy) + "  " + urProgramProgressText(run.Progress, run.NeedsYou)
+			line += "  " + urProgramBusyText(run.Busy) + "  " + urProgramProgressText(run.Progress, run.NeedsYou, run.Counts, true)
 		}
 		if 0 < run.NeedsYou {
 			line += fmt.Sprintf("  needs you (%d)", run.NeedsYou) + urProgramWaitText(run.Oldest)

@@ -49,7 +49,7 @@ func urHarnessPlanTitle(step sidecar.HarnessCardStep) string {
 
 func urHarnessPlanLines(card *sidecar.HarnessRunCard) []string {
 	if card.Goal == "" && len(card.Steps) == 0 {
-		return []string{"No goal reported"}
+		return []string{"This run reported no plan."}
 	}
 	lines := []string{sidecar.HarnessSanitizeLine(card.Goal)}
 	for _, later := range []bool{false, true} {

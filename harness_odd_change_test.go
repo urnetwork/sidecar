@@ -157,8 +157,8 @@ func TestAnEditThatMakesAnotherLineIsNotMade(t *testing.T) {
 	}
 }
 
-// SHL-23. A script's save is refused in the same way, whole, with sed's commands for the line's number. A script that names
-// the line by its number or has the line beside it is saved, and so is a replacement that is made in other files too.
+// SHL-23. A script's save is refused in the same way, whole, with sed's commands for the line's words. A script that names
+// the line by its number or whole, or has the line beside it, is saved, and so is a replacement that is made in other files too.
 func TestASaveThatMakesAnotherLineIsNotMade(t *testing.T) {
 	const both = "- Mend the rack by the window"
 	for _, one := range []struct {
@@ -166,19 +166,29 @@ func TestASaveThatMakesAnotherLineIsNotMade(t *testing.T) {
 		isOther             bool
 		want                string
 	}{
-		{what: "the next line", script: "sed -i 's/- Oil.*/x/' plan.md", after: both,
+		{what: "the next line", script: "sed -i 's/- Oil.*/" + both + "/' plan.md", after: both,
 			want: `/evs/shed/plan.md wasn't changed: line 3, "- Oil the door", would say the same as line 4, "` + both + `", which then stands there twice
-To take line 3 out: sed -i '3d' /evs/shed/plan.md
-To have the other one twice all the same: sed -i '3c\` + both + `' /evs/shed/plan.md`},
+To take line 3 out: sed -i '/^- Oil the door$/d' /evs/shed/plan.md
+To have the other one twice all the same: sed -i '/^- Oil the door$/c\` + both + `' /evs/shed/plan.md`},
+		{what: "the next line, in more files than one", script: "for f in plan.md old.md; do sed -i 's/- Oil.*/" + both + "/' $f; done; sed -i 's/- Oil.*/" + both + "/' plan.md", after: both, want: "would say the same as line 4"},
+		{what: "both lines", script: "cat > plan.md <<'E'\n# Shed\n\n" + both + "\n" + both + "\nE", after: both},
+		{what: "both lines in one", script: `printf '# Shed\n\n` + both + `\n` + both + `\n\n- Sweep\n' > plan.md`, after: both},
+		{what: "the next line by the number", script: "sed -i '3c\\" + both + "' plan.md", after: both},
+		{what: "the next line by the whole line", script: "sed -i '/^- Oil the door$/c\\" + both + "' plan.md", after: both},
 		{what: "another item", script: "sed -i 's/- Oil.*/- Orin'\"'\"'s paint/' plan.md", after: "- Orin's paint",
 			want: `/evs/shed/plan.md wasn't changed: line 3, "- Oil the door", was there before you began, and would be lost: "- Orin's paint" has no word of it
-To add the new line and keep the old one: sed -i '3a\- Orin'\''s paint' /evs/shed/plan.md
-To replace the old one all the same: sed -i '3c\- Orin'\''s paint' /evs/shed/plan.md`},
+To add the new line and keep the old one: grep -qxF -e '- Orin'\''s paint' /evs/shed/plan.md || sed -i '/^- Oil the door$/a\- Orin'\''s paint' /evs/shed/plan.md
+To replace the old one all the same: sed -i '/^- Oil the door$/c\- Orin'\''s paint' /evs/shed/plan.md`},
 		{what: "two items", script: `sed -i 's/- Oil.*/- Buy paint\n- Buy C:\\nails/' plan.md`, after: "- Buy paint\n- Buy C:\\nails",
-			want: `To add the new line and keep the old one: sed -i '3a\- Buy paint\n- Buy C:\\nails' /evs/shed/plan.md`},
+			want: `To add the new line and keep the old one: grep -qxF -e '- Buy paint' /evs/shed/plan.md || sed -i '/^- Oil the door$/a\- Buy paint\n- Buy C:\\nails' /evs/shed/plan.md`},
 		{what: "by its number", script: `sed -i '3c\- Buy paint' plan.md`, after: "- Buy paint"},
 		{what: "by its number in s", script: `sed -i '3s/.*/- Buy paint/' plan.md`, after: "- Buy paint"},
 		{what: "by another number", script: `sed -i '13s/.*/x/;s/- Oil.*/- Buy paint/' plan.md`, after: "- Buy paint", want: `/evs/shed/plan.md wasn't changed: line 3`},
+		{what: "by its number with no quote", script: `sed -i 3s/Oil.*/Buy_paint/ plan.md`, after: "- Buy_paint"},
+		{what: "by its number after another command", script: `sed -i -e '/Sweep/d; 3cBuy paint' plan.md`, after: "- Buy paint"},
+		{what: "by its number and a space", script: `sed -i '3 s/.*/- Buy paint/' plan.md`, after: "- Buy paint"},
+		{what: "its number as a count", script: `sed -i 's/- Oil.*/- 3 cups of paint/' plan.md`, after: "- 3 cups of paint", want: `/evs/shed/plan.md wasn't changed: line 3`},
+		{what: "its number as a length", script: `sed -i 's/- Oil.*/- 3cm nails/' plan.md`, after: "- 3cm nails", want: `/evs/shed/plan.md wasn't changed: line 3`},
 		{what: "with the line beside it", script: "cat > plan.md <<'E'\n- Buy paint\n" + both + "\nE", after: "- Buy paint"},
 		{what: "in other files too", script: "sed -i 's/Oil the door/Buy paint/' *.md", after: "- Buy paint", isOther: true},
 	} {
@@ -206,12 +216,12 @@ To replace the old one all the same: sed -i '3c\- Orin'\''s paint' /evs/shed/pla
 
 	// at a terminal nothing is known of the run: another item is said, and the same line stopped
 	changed := func(after string) (*ScriptRefusal, string) {
-		look := &ScriptOddLook{Script: "sed -i s/a/b/ plan.md",
+		look := &ScriptOddLook{Script: "sed -i 's/- Oil.*/" + after + "/' plan.md",
 			Name: func(context.Context, Id, *ScriptChange) string { return "/evs/shed/plan.md" },
 			Read: func(context.Context, Id, *ScriptChange) (string, bool) { return testOddPlan, true }}
 		return look.Of(t.Context(), &ScriptSaveParams{Changes: []*ScriptChange{{Path: "plan.md", BaseVersion: 1, Content: []byte(strings.Replace(testOddPlan, "- Oil the door", after, 1))}, {Path: "new.md"}}})
 	}
-	if refusal, text := changed("- Buy paint"); refusal != nil || text != `line 3 of /evs/shed/plan.md, "- Oil the door", was replaced by one that has no word of it. If it was to stay: sed -i '3i\- Oil the door' /evs/shed/plan.md` {
+	if refusal, text := changed("- Buy paint"); refusal != nil || text != `line 3 of /evs/shed/plan.md, "- Oil the door", was replaced by one that has no word of it. If it was to stay: grep -qxF -e '- Oil the door' /evs/shed/plan.md || sed -i '/^- Buy paint$/i\- Oil the door' /evs/shed/plan.md` {
 		t.Errorf("another item at a terminal: %+v %s", refusal, text)
 	}
 	if refusal, text := changed(both); refusal == nil || refusal.Path != "plan.md" || !strings.HasSuffix(text, "\n1 other change was to be saved with it, and that wasn't done either") {

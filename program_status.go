@@ -89,6 +89,9 @@ type ProgramStatus struct {
 	NeedsYou       int                   `json:"needs_you"`
 	DevicesOffline int                   `json:"devices_offline"`
 	Progress       ProgramStatusProgress `json:"progress"`
+	// What the run shown did so far in plain numbers, which a view shows where Progress has no goal. Absent from an older
+	// writer's.
+	Counts *AgentWorkCounts `json:"counts,omitempty"`
 }
 
 // Every program's status, in the definitions' order.
@@ -270,7 +273,7 @@ func (self *ProgramList) statusMember(agent *programLiveAgent, scope Id, now tim
 	}
 	member := AgentWorkMember{
 		AgentId: agent.agentId, RunId: agent.runId, ScopeRunId: scope, DeviceId: agent.place.SidecarId, Reachable: true,
-		Running: agent.running, Busy: agent.state, Work: agent.work,
+		Running: agent.running, Busy: agent.state, Work: agent.work, Counts: agent.counts,
 		Activity: AgentStatusText(agent.activity, DefaultSkillSettings().StatusActivityCharCount),
 	}
 	if !agent.statusTime.IsZero() {
@@ -332,7 +335,7 @@ func (self *ProgramList) statusOf(read *programListRead, program Id, agents []*p
 	status := &ProgramStatus{
 		V: ProgramStatusVersion, Program: program, Busy: projection.Busy, Activity: projection.Activity,
 		NeedsYou: projection.NeedsYou, DevicesOffline: projection.DevicesOffline,
-		RunningCount: projection.RunningCount, Waits: projection.Waits,
+		RunningCount: projection.RunningCount, Waits: projection.Waits, Counts: projection.Counts,
 		Progress: programStatusProgressOf(projection.Progress),
 	}
 	if status.Busy == AgentStateBlocked {
@@ -464,7 +467,7 @@ func (self *ProgramList) pageStatus(read *programListRead, page *ProgramPage, pr
 		projection := self.runProjection(read, program, runs[index], selected == runs[index])
 		progress := programStatusProgressOf(projection.Progress)
 		pageRun.Busy, pageRun.NeedsYou, pageRun.Progress = projection.Busy, projection.NeedsYou, &progress
-		pageRun.Oldest = programStatusOldest(&projection)
+		pageRun.Oldest, pageRun.Counts = programStatusOldest(&projection), projection.Counts
 		if pageRun.Busy == AgentStateBlocked {
 			pageRun.Busy = AgentStateWaiting
 		}

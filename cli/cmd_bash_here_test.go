@@ -246,8 +246,8 @@ func TestUrBashReadsAFileFirstForAnAgent(t *testing.T) {
 	}
 }
 
-// SHL-23. A script that an agent started replaces whole numbers and says so with the sign it went by; a person's has the real
-// sed, and so has one whose starters don't read.
+// SHL-23. A script that an agent gives, as a word or on standard input, replaces whole numbers and says so with the sign it
+// went by. One in a file has the real sed, as a person's has and one whose starters don't read.
 func TestUrBashReplacesWholeNumbersForAnAgent(t *testing.T) {
 	const script = "printf 'oar 4\\noar 41\\n' > /tmp/a; sed -i 's/oar 4/net 9/' /tmp/a; cat /tmp/a"
 	const left = "bash: 1 place was left as it was, since the number in \"oar 4\" is part of a longer one there:\n  /tmp/a:2  \"oar 41\"\n" +
@@ -279,7 +279,17 @@ func TestUrBashReplacesWholeNumbersForAnAgent(t *testing.T) {
 		if code := cli.main(t.Context(), []string{"ur", "bash", script}); code != 0 || stdout.String() != wantOut || stderr.String() != wantErr {
 			t.Errorf("%s: exit %d, %q\n%s\nwant\n%s", name, code, stdout, stderr, wantErr)
 		}
+		stdout.Reset()
 		stderr.Reset()
+		cli.stdin = strings.NewReader(script + "\n")
+		if code := cli.main(t.Context(), []string{"ur", "bash"}); code != 0 || stdout.String() != wantOut || stderr.String() != wantErr {
+			t.Errorf("%s, on standard input: exit %d, %q\n%s\nwant\n%s", name, code, stdout, stderr, wantErr)
+		}
+		stdout.Reset()
+		stderr.Reset()
+		if code := cli.main(t.Context(), []string{"ur", "bash", testScriptFile(t, script)}); code != 0 || stdout.String() != "net 9\nnet 91\n" || stderr.Len() != 0 {
+			t.Errorf("%s, in a file: exit %d, %q\n%s", name, code, stdout, stderr)
+		}
 		code := cli.main(t.Context(), []string{"ur", "bash", "printf 'oar 4\\noar 41\\n' > /tmp/b; grep 'oar 4' /tmp/b"})
 		if said := strings.Contains(stderr.String(), "bash: 1 of the 2 lines has the number only as part of a longer one. Without them: grep -w 'oar 4' /tmp/b\n"); code != 0 || said != (one.sign != "") {
 			t.Errorf("%s: a search said %q", name, stderr)
@@ -287,12 +297,22 @@ func TestUrBashReplacesWholeNumbersForAnAgent(t *testing.T) {
 	}
 }
 
+func testScriptFile(t *testing.T, script string) string {
+	t.Helper()
+	name := filepath.Join(t.TempDir(), "mend.sh")
+	if err := os.WriteFile(name, []byte(script+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return name
+}
+
 // SHL-23. In an agent's session a line of the network that would become the one beside it stays, with the two commands that go
-// on, and each does what its words say. One that becomes another item is changed, and said. A person's has the real sed.
+// on, and each does what its words say. One that becomes another item is changed, and said. A person's has the real sed, and so
+// has a script file.
 func TestUrBashLooksAtAnAgentsChangeFirst(t *testing.T) {
 	const plan, both = "# Boat\n\n- Tar the hull\n- Mend the net\n", "- Mend the net"
 	const sign = "bash: a change is looked at first here, since CODEX_THREAD_ID is set, so an agent started what this command runs in; if you typed it yourself, run it in a terminal you opened yourself\n"
-	run := func(isAgent bool, script string) (code int, plan string, stderr string) {
+	run := func(isAgent bool, stdin string, words ...string) (code int, plan string, stderr string) {
 		daemon, socketPath := startTestScriptDaemon(t)
 		daemon.files["plan.md"] = "# Boat\n\n- Tar the hull\n- Mend the net\n"
 		cli, _, errors := newTestUrCli(socketPath)
@@ -303,16 +323,29 @@ func TestUrBashLooksAtAnAgentsChangeFirst(t *testing.T) {
 			}
 			return ""
 		}
-		code = cli.main(t.Context(), []string{"ur", "bash", script})
+		cli.stdin = strings.NewReader(stdin)
+		code = cli.main(t.Context(), append([]string{"ur", "bash"}, words...))
 		return code, daemon.files["plan.md"], errors.String()
 	}
 	const twice, another = "sed -i 's/- Tar.*/- Mend the net/' /evs/notes/plan.md", "sed -i 's/- Tar.*/- Buy rope/' /evs/notes/plan.md"
-	code, held, said := run(true, twice)
-	out, again := "sed -i '3d' /evs/notes/plan.md", `sed -i '3c\- Mend the net' /evs/notes/plan.md`
+	out, again := "sed -i '/^- Tar the hull$/d' /evs/notes/plan.md", `sed -i '/^- Tar the hull$/c\- Mend the net' /evs/notes/plan.md`
+	const back = `grep -qxF -e '- Tar the hull' /evs/notes/plan.md || sed -i '/^- Buy rope$/i\- Tar the hull' /evs/notes/plan.md`
 	want := `bash: /evs/notes/plan.md wasn't changed: line 3, "- Tar the hull", would say the same as line 4, "- Mend the net", which then stands there twice` +
 		"\nTo take line 3 out: " + out + "\nTo have the other one twice all the same: " + again + "\n"
-	if code == 0 || held != plan || !strings.HasPrefix(said, want) || !strings.HasSuffix(said, sign) {
-		t.Errorf("the same line: exit %d, %q\n%s\nwant\n%s", code, held, said, want+sign)
+	const made = "sed 's/- Tar.*/- Mend the net/' /evs/notes/plan.md > /tmp/plan; "
+	for _, script := range []string{
+		twice, made + "mv /tmp/plan /evs/notes/plan.md", made + "cp /tmp/plan /evs/notes/plan.md", made + "cat /tmp/plan > /evs/notes/plan.md",
+		`awk '{sub(/- Tar.*/, "- Mend the net")} 1' /evs/notes/plan.md > /tmp/plan; tee /evs/notes/plan.md < /tmp/plan > /dev/null`,
+	} {
+		if code, held, said := run(true, "", script); code == 0 || held != plan || !strings.HasPrefix(said, want) || !strings.HasSuffix(said, sign) {
+			t.Errorf("%s: exit %d, %q\n%s\nwant\n%s", script, code, held, said, want+sign)
+		}
+	}
+	if code, held, said := run(true, twice+"\n"); code == 0 || held != plan || !strings.HasPrefix(said, want) || !strings.HasSuffix(said, sign) {
+		t.Errorf("on standard input: exit %d, %q\n%s\nwant\n%s", code, held, said, want+sign)
+	}
+	if code, held, said := run(true, "", testScriptFile(t, twice)); code != 0 || held != strings.Replace(plan, "- Tar the hull", both, 1) || said != "" {
+		t.Errorf("in a file: exit %d, %q\n%s", code, held, said)
 	}
 	for _, one := range []struct {
 		script  string
@@ -323,13 +356,13 @@ func TestUrBashLooksAtAnAgentsChangeFirst(t *testing.T) {
 		{script: out, isAgent: true, want: strings.Replace(plan, "- Tar the hull\n", "", 1)},
 		{script: again, isAgent: true, want: strings.Replace(plan, "- Tar the hull", both, 1)},
 		{script: another, isAgent: true, want: strings.Replace(plan, "Tar the hull", "Buy rope", 1),
-			said: `bash: line 3 of /evs/notes/plan.md, "- Tar the hull", was replaced by one that has no word of it. If it was to stay: sed -i '3i\- Tar the hull' /evs/notes/plan.md` + "\n" + sign},
-		{script: another + `; sed -i '3i\- Tar the hull' /evs/notes/plan.md 2> /dev/null`, isAgent: true, want: strings.Replace(plan, "hull\n", "hull\n- Buy rope\n", 1),
-			said: `bash: line 3 of /evs/notes/plan.md, "- Tar the hull", was replaced by one that has no word of it. If it was to stay: sed -i '3i\- Tar the hull' /evs/notes/plan.md` + "\n" + sign},
+			said: `bash: line 3 of /evs/notes/plan.md, "- Tar the hull", was replaced by one that has no word of it. If it was to stay: ` + back + "\n" + sign},
+		{script: another + "; " + back + "; " + back, isAgent: true, want: strings.Replace(plan, "hull\n", "hull\n- Buy rope\n", 1),
+			said: `bash: line 3 of /evs/notes/plan.md, "- Tar the hull", was replaced by one that has no word of it. If it was to stay: ` + back + "\n" + sign},
 		{script: twice, want: strings.Replace(plan, "- Tar the hull", both, 1)},
 		{script: another, want: strings.Replace(plan, "Tar the hull", "Buy rope", 1)},
 	} {
-		if code, held, said := run(one.isAgent, one.script); code != 0 || held != one.want || said != one.said {
+		if code, held, said := run(one.isAgent, "", one.script); code != 0 || held != one.want || said != one.said {
 			t.Errorf("%s, an agent %t: exit %d, %q\n%s\nwant %q\n%s", one.script, one.isAgent, code, held, said, one.want, one.said)
 		}
 	}

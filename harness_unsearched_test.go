@@ -138,7 +138,7 @@ func TestAnEndNamesWhereARunNeverLooked(t *testing.T) {
 		{name: "the place searched is named", asked: "Is there anything about zebras in my shed?", after: func(*testNoteWorld, Id, *testNoteScript) {}},
 		{name: "two places are named", asked: "Is there anything about zebras in my shed or in the house?", after: func(*testNoteWorld, Id, *testNoteScript) {}, want: "- your search at turn 1 found nothing, and this prompt never looked in /evs/house\n"},
 		{name: "the mail is named", asked: "Is there anything about zebras in my shed or my e-mails?", after: func(*testNoteWorld, Id, *testNoteScript) {}, want: "- your search at turn 1 found nothing, and this prompt never looked in your person's mail (ur mail list)\n"},
-		{name: "nothing else", after: func(*testNoteWorld, Id, *testNoteScript) {}, want: testEndWeighed + "\n- your search at turn 1 found nothing, and this prompt never looked in /evs/house, your person's mail (ur mail list)"},
+		{name: "nothing else", after: func(*testNoteWorld, Id, *testNoteScript) {}, want: "\"\n- your search at turn 1 found nothing, and this prompt never looked in /evs/house, your person's mail (ur mail list)"},
 		{name: "the files", after: func(world *testNoteWorld, houseId Id, script *testNoteScript) { script.read(houseId, "c.md") }, want: "- your search at turn 1 found nothing, and this prompt never looked in your person's mail (ur mail list)"},
 		{name: "the mail too", after: func(world *testNoteWorld, houseId Id, script *testNoteScript) {
 			script.read(houseId, "c.md")
