@@ -981,6 +981,8 @@ func sed(ctx context.Context, call *Call) int {
 			}
 		}
 	}
+	run.header = run.countedHeader()
+	defer run.header.tell()
 	return run.run(ctx)
 }
 
@@ -1125,6 +1127,8 @@ type sedRun struct {
 	given hash.Hash
 
 	inputs []string
+	// The header that a count of lines doesn't leave out, nil for commands that count none (counted_header.go).
+	header *countedHeader
 	name   string
 	reader *lineReader
 	closer io.Closer
@@ -1176,7 +1180,7 @@ func (self *sedRun) openNext(ctx context.Context) (ok bool) {
 			self.fail(2, "can't read %s: %s", name, errorText(err))
 			continue
 		}
-		self.reader, self.closer, self.nextName = self.call.lines(reader, self.end), reader, name
+		self.reader, self.closer, self.nextName = self.call.lines(self.header.reader(name, reader), self.end), reader, name
 		return true
 	}
 	return false

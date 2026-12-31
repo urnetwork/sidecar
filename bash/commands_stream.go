@@ -597,7 +597,14 @@ func tail(ctx context.Context, call *Call) int {
 	if self.follows {
 		return self.follow(ctx, names)
 	}
-	return self.each(ctx, names, func(_ string, reader io.Reader) error { return self.copyEnd(reader) })
+	header := self.countedHeader()
+	defer header.tell()
+	return self.each(ctx, names, func(name string, reader io.Reader) error {
+		if name == "-" {
+			reader = header.reader(name, reader)
+		}
+		return self.copyEnd(reader)
+	})
 }
 
 // Takes the form that POSIX had once, a number with letters after it as the one option: tail -5, tail -2c, tail +3f.
