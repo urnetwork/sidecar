@@ -642,8 +642,12 @@ type scriptEnd struct {
 	err    error
 }
 
-func (self *script) runStatement(ctx context.Context, statement *syntax.Stmt) (end *scriptEnd) {
-	err := self.runner.Run(ctx, statement)
+func (self *script) runStatement(ctx context.Context, statement *syntax.Stmt) *scriptEnd {
+	return self.runNode(ctx, statement)
+}
+
+func (self *script) runNode(ctx context.Context, node syntax.Node) *scriptEnd {
+	err := self.runner.Run(ctx, node)
 	status := interp.ExitStatus(0)
 	switch {
 	case errors.As(err, &status):
@@ -706,13 +710,14 @@ func (self *script) runLine(ctx context.Context, line *scriptLine) (end *scriptE
 	if len(line.statements) == 0 {
 		return &scriptEnd{}, false
 	}
-	// as one command, so that a mistake that ends the line ends it
-	statement := line.statements[0]
+	// as one command, so that a mistake that ends the line ends it. No statement is around it, whose failure would end the
+	// script of set -e
+	var command syntax.Node = line.statements[0]
 	if 1 < len(line.statements) {
-		statement = &syntax.Stmt{Position: statement.Position, Cmd: block(line.statements...)}
+		command = block(line.statements...)
 	}
 	self.unset.Store(false)
-	end = self.runStatement(ctx, statement)
+	end = self.runNode(ctx, command)
 	if status := self.killed.Load(); status != 0 {
 		return &scriptEnd{status: int(status)}, true
 	}

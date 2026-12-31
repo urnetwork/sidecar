@@ -4890,6 +4890,65 @@
   }
  },
  {
+  "script": "set -e; for f in *.txt; do [ \"$f\" = b.txt ] && echo \"$f\"; done; echo end $?",
+  "real": {
+   "stdout": "b.txt\nend 1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "set -euo pipefail; for x in 1 2 3; do (( x == 2 )) && echo two; done; if [ -e b.txt ]; then [ -e missing.txt ] && echo no; fi; echo end $?",
+  "real": {
+   "stdout": "two\nend 1\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "set -e; f() { for x in a b; do [ $x = a ] && echo $x; done; }; f; echo never",
+  "real": {
+   "stdout": "a\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "set -e; for x in a b; do echo $x; false; echo never; done; echo never",
+  "real": {
+   "stdout": "a\n",
+   "status": 1
+  }
+ },
+ {
+  "script": "set -e; (for x in a; do false && true; done); echo never",
+  "real": {
+   "stdout": "",
+   "status": 1
+  }
+ },
+ {
+  "script": "set -e; { false && true; }; echo $?; { ! true; }; echo $?; case a in a) false && true;& b) echo $?; (exit 7) && true;; esac; echo $?",
+  "real": {
+   "stdout": "1\n1\n1\n7\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "set -e; for x in 1 2 3; do echo $x $?; (exit $x) && true; done > /tmp/turns; echo $?; cat /tmp/turns",
+  "real": {
+   "stdout": "3\n1 0\n2 1\n3 2\n",
+   "status": 0,
+   "changes": [
+    "file 974daf66cd4a8752 /tmp/turns"
+   ]
+  }
+ },
+ {
+  "script": "set -e; (false; echo in) || echo or; if { false; echo in; } | cat; then echo yes; fi; ! { false; echo in; }; echo $?",
+  "real": {
+   "stdout": "in\nin\nyes\nin\n1\n",
+   "status": 0
+  }
+ },
+ {
   "script": "true; echo $?; false; echo $?; (exit 4); echo $?; [ a = b ]; echo $?; echo $?",
   "real": {
    "stdout": "0\n1\n4\n1\n0\n",
@@ -6557,6 +6616,13 @@
   }
  },
  {
+  "script": "trap 'echo failed $?' ERR; for x in a b; do [ $x = a ] && echo $x; done; if true; then false && true; fi; echo $?; { false; }; echo end",
+  "real": {
+   "stdout": "a\n1\nfailed 1\nend\n",
+   "status": 0
+  }
+ },
+ {
   "script": "i=0; while [ $i -lt 3 ]; do echo $i; i=$((i + 1)); done; echo end $i",
   "real": {
    "stdout": "0\n1\n2\nend 3\n",
@@ -6815,6 +6881,13 @@
   "script": "while read x; do echo \"got $x\"; sh -c 'read y; echo \"in $y\"'; done < nums.txt",
   "real": {
    "stdout": "got 1\nin 2\ngot 3\nin 4\ngot 5\nin 6\ngot 7\nin 8\ngot 9\nin 10\n",
+   "status": 0
+  }
+ },
+ {
+  "script": "set -e; while [ \"$n\" != xx ]; do n=x$n; [ $n = x ] && echo $n; done; echo $?; until [ \"$n\" = x ]; do n=${n%x}; [ $n = xx ] && echo $n; done; echo $?",
+  "real": {
+   "stdout": "x\n1\n1\n",
    "status": 0
   }
  }

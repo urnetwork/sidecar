@@ -71,3 +71,12 @@ func addCheckSaved(statement *syntax.Stmt, places []uint) {
 	statement.Cmd = &syntax.Block{Lbrace: position, Rbrace: position, Stmts: []*syntax.Stmt{&inner, {Cmd: check, Position: position}}}
 	statement.Redirs = nil
 }
+
+func isCheckSaved(statement *syntax.Stmt) bool {
+	call, ok := statement.Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Args) == 0 || len(call.Args[0].Parts) != 1 {
+		return false
+	}
+	name, ok := call.Args[0].Parts[0].(*syntax.SglQuoted)
+	return ok && name.Value == checkSavedName
+}

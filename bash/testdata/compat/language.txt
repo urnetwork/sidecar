@@ -841,6 +841,14 @@ corner: set -e; eval 'true; false' || echo or; bash -c 'false; echo child goes o
 corner: set -e; f() { false; echo in f; }; f || echo caught; if f; then echo yes; fi; f; echo never
 corner: set -e; local_test() { local v=$(false); echo "local hides it"; }; local_test; ! true; echo neg; ((0)) || echo zero; ((0)); echo never
 corner: ( set -e; false; echo no ); echo $?; set -e; ( false ) || echo caught; x=$(false) || echo caught2; false; echo never
+normal: set -e; for f in *.txt; do [ "$f" = b.txt ] && echo "$f"; done; echo end $?
+normal: set -euo pipefail; for x in 1 2 3; do (( x == 2 )) && echo two; done; if [ -e b.txt ]; then [ -e missing.txt ] && echo no; fi; echo end $?
+error: set -e; f() { for x in a b; do [ $x = a ] && echo $x; done; }; f; echo never
+error: set -e; for x in a b; do echo $x; false; echo never; done; echo never
+error: set -e; (for x in a; do false && true; done); echo never
+corner: set -e; { false && true; }; echo $?; { ! true; }; echo $?; case a in a) false && true;& b) echo $?; (exit 7) && true;; esac; echo $?
+corner: set -e; for x in 1 2 3; do echo $x $?; (exit $x) && true; done > /tmp/turns; echo $?; cat /tmp/turns
+corner: set -e; (false; echo in) || echo or; if { false; echo in; } | cat; then echo yes; fi; ! { false; echo in; }; echo $?
 
 ## status
 normal: true; echo $?; false; echo $?; (exit 4); echo $?; [ a = b ]; echo $?; echo $?
@@ -1091,6 +1099,7 @@ corner: trap 'echo "line $LINENO: $BASH_COMMAND"; exit 1' ERR
 	}
 	work
 	echo never
+corner: trap 'echo failed $?' ERR; for x in a b; do [ $x = a ] && echo $x; done; if true; then false && true; fi; echo $?; { false; }; echo end
 
 ## while
 normal: i=0; while [ $i -lt 3 ]; do echo $i; i=$((i + 1)); done; echo end $i
@@ -1135,3 +1144,4 @@ corner: exec 5< nums.txt; while read -r -u 5 x; do [ $x = 3 ] && break; done; re
 corner: while IFS= read -r line || [ -n "$line" ]; do echo "[$line]"; done < noend.txt
 corner: while read x; do echo "got $x"; sh -c "echo in"; done < nums.txt
 corner: while read x; do echo "got $x"; sh -c 'read y; echo "in $y"'; done < nums.txt
+corner: set -e; while [ "$n" != xx ]; do n=x$n; [ $n = x ] && echo $n; done; echo $?; until [ "$n" = x ]; do n=${n%x}; [ $n = xx ] && echo $n; done; echo $?

@@ -128,6 +128,8 @@ type preparer struct {
 	final *syntax.Stmt
 	// What has to run before the statement that is changed.
 	steps []*syntax.Stmt
+	// What fails is looked over where the statement stands: before && and ||, after !, and as a condition.
+	isIgnoring bool
 	// Statements of commands that may read the file they write.
 	readings map[*syntax.Stmt]*readingPlace
 }
@@ -254,8 +256,19 @@ func (self *preparer) around(statement *syntax.Stmt, inList bool) []*syntax.Stmt
 	if call, ok := statement.Cmd.(*syntax.CallExpr); ok && self.uses.names && 0 < len(call.Args) && (call.Args[0].Lit() == "source" || call.Args[0].Lit() == ".") {
 		after = append(after, hiddenStep(sourcedName))
 	}
+	passed, isIgnored, outer := self.isPassed(statement), self.isIgnored(statement), self.isIgnoring
+	self.isIgnoring = outer || isIgnored
 	changed, fields := self.statement(statement)
+	self.isIgnoring = outer
 	before = append(before, fields...)
+	if isIgnored && changed.Negated {
+		inner := &syntax.Stmt{Position: changed.Position, Cmd: changed.Cmd}
+		changed.Cmd = ignored(inner)
+	}
+	if passed && (inList || 0 < len(before)+len(after)) {
+		keepStatus(changed)
+		after = append([]*syntax.Stmt{hiddenStep(giveStatusName)}, after...)
+	}
 	if len(before)+len(after) == 0 {
 		return []*syntax.Stmt{changed}
 	}
@@ -287,17 +300,17 @@ func (self *preparer) statement(statement *syntax.Stmt) (changed *syntax.Stmt, b
 	case *syntax.CallExpr:
 		self.call(statement, command)
 	case *syntax.Subshell:
-		command.Stmts = self.inside(self.statements(command.Stmts), false)
+		command.Stmts = self.inside(self.ignoring(self.statements(command.Stmts)), false)
 	case *syntax.Block:
 		command.Stmts = self.statements(command.Stmts)
 	case *syntax.IfClause:
 		for part := command; part != nil; part = part.Else {
-			part.Cond, part.Then = self.statements(part.Cond), self.statements(part.Then)
+			part.Cond, part.Then = self.condition(part.Cond), self.statements(part.Then)
 		}
 	case *syntax.WhileClause:
 		number := quotedWord(strconv.Itoa(self.addNote(self.note(command))))
 		kind := map[bool]string{true: "until", false: "while"}[command.Until]
-		command.Cond = append(self.statements(command.Cond), hiddenStep(loopTestName, number, quotedWord(kind)))
+		command.Cond = append(self.condition(command.Cond), hiddenStep(loopTestName, number, quotedWord(kind)))
 		command.Do = append(self.statements(command.Do), hiddenStep(loopBodyName, number))
 		inner := &syntax.Stmt{Position: statement.Position, Cmd: command}
 		statement.Cmd = block(inner, hiddenStep(loopEndName, number))
@@ -336,7 +349,7 @@ func (self *preparer) statement(statement *syntax.Stmt) (changed *syntax.Stmt, b
 		}
 		timed := []*syntax.Stmt{hiddenStep(clockName, place)}
 		if command.Stmt != nil {
-			timed = append(timed, self.one(command.Stmt))
+			timed = append(timed, self.around(command.Stmt, true)...)
 		}
 		statement.Cmd = block(append(timed, hiddenStep(timesName, place, quotedWord(form)))...)
 	case *syntax.CoprocClause:
@@ -668,7 +681,11 @@ func (self *preparer) foldedPattern(pattern *syntax.Word) *syntax.Word {
 
 func (self *preparer) binary(statement *syntax.Stmt, command *syntax.BinaryCmd) {
 	if command.Op == syntax.AndStmt || command.Op == syntax.OrStmt {
-		command.X, command.Y = self.one(command.X), self.one(command.Y)
+		outer := self.isIgnoring
+		self.isIgnoring = true
+		command.X = self.one(command.X)
+		self.isIgnoring = outer
+		command.Y = self.one(command.Y)
 		return
 	}
 	if command.Op == syntax.PipeAll {
@@ -722,8 +739,11 @@ func (self *preparer) element(statement *syntax.Stmt) *syntax.Stmt {
 	if inner, ok := statement.Cmd.(*syntax.BinaryCmd); ok && (inner.Op == syntax.Pipe || inner.Op == syntax.PipeAll) {
 		return self.one(statement)
 	}
-	alone := self.isAlone(statement)
+	alone, ends := self.isAlone(statement), self.mayEndShell(statement)
 	changed := self.one(statement)
+	if ends {
+		changed = self.ignoring([]*syntax.Stmt{changed})[0]
+	}
 	if alone {
 		return changed
 	}
@@ -747,6 +767,12 @@ func (self *preparer) isAlone(statement *syntax.Stmt) bool {
 	return self.isProgram(name) || builtinPrograms[name] != nil || name == "read" || name == "kill" || name == "wait"
 }
 
+// Whether a command that becomes a shell of its own may end it, which a program never does.
+func (self *preparer) mayEndShell(statement *syntax.Stmt) bool {
+	call, ok := statement.Cmd.(*syntax.CallExpr)
+	return !ok || 0 < len(call.Args) && !self.isProgram(call.Args[0].Lit())
+}
+
 func (self *preparer) function(statement *syntax.Stmt, command *syntax.FuncDecl) {
 	if command.Name == nil || command.Body == nil {
 		return
@@ -754,12 +780,12 @@ func (self *preparer) function(statement *syntax.Stmt, command *syntax.FuncDecl)
 	name := command.Name.Value
 	made := self.note(command)
 	number := self.addNote(made)
-	outer := self.inFunction
-	self.inFunction = true
+	outer, ignoring := self.inFunction, self.isIgnoring
+	self.inFunction, self.isIgnoring = true, false
 	printed := printFunction(name, command.Body)
 	made.text = printed
 	body := self.one(command.Body)
-	self.inFunction = outer
+	self.inFunction, self.isIgnoring = outer, ignoring
 	if self.uses.names || self.uses.traps {
 		body = &syntax.Stmt{Position: body.Position, Cmd: block(hiddenStep(callName, quotedWord(name), quotedWord(strconv.Itoa(number))), body, hiddenStep(returnName))}
 	}

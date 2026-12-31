@@ -131,6 +131,19 @@ func (self *script) hidden(ctx context.Context, made *note, name string, words [
 		self.pipeStatuses[words[0]][at] = handler.LastExitStatus
 		self.noteLock.Unlock()
 		return same
+	case keepStatusName:
+		if handler.LastExitStatus != 0 || handler.Env.Get(shellKeptName).String() != "" {
+			self.assign(ctx, shellKeptName, strconv.Itoa(handler.LastExitStatus))
+		}
+		return nil
+	case giveStatusName:
+		kept := handler.Env.Get(shellKeptName).String()
+		if kept == "" {
+			return same
+		}
+		self.assign(ctx, shellKeptName, "")
+		status, _ := strconv.Atoi(kept)
+		return statusError(status)
 	case pipelineName:
 		self.noteLock.Lock()
 		statuses := self.pipeStatuses[words[0]]
