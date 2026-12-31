@@ -67,7 +67,7 @@ A person sees the whole screen and knows what they typed. A model reads only the
 Accept what the caller means, however it is written: `/evs/boat/log.md`, `evs/boat/log.md` and `ur://boat/log.md` are one file. A number written as text is a number. One thing is fine where a list is wanted.
 
 - If an option has an obvious meaning, support it. `--out`, `--output` and `-o` all write a file.
-- If you read something another way than it was written and the answer doesn't show it, say so in one line.
+- If you read something another way than it was written and the answer doesn't show it, say so in one line. Say how it was read, not what was missing: `by the month of day, 2026-09 for 2026-09-03`. A model takes `there is no column month` beside a right table for an error, and does the work again.
 - **A name that isn't there can still have one meaning.** `ur calc 'sum(hours)' trips.csv --by month`, in a table with one column of dates and no column `month`, means the month of those dates. The same goes for every part of a date or time: year, month, day, hour, minute, second and millisecond.
   - A part comes with all that is larger. By month is by year and month, so March 2025 and March 2026 stay apart. By hour is by date and hour.
   - The order is the order of time. Sorting by month is sorting by date.
@@ -96,6 +96,12 @@ In agent mode, every command that can change something ends with a summary. The 
 - **If only a part was done,** name what was left out. What still waits for the person isn't done.
 - **Say how to go back.** The version before is kept, and the summary has the command that shows it.
 - **Report what was saved,** not what the command was meant to do. Never answer only "done", "updated" or "ok".
+
+**When something is left to do,** say it as work. A model that believes it is done passes over a line that only describes what the file looks like now.
+
+- **Say first what isn't done yet, then give the whole call:** `Still to do in /evs/boat/log.md, since your edit wasn't made: add the line on the rope: <the call>`.
+- **Say it where the model looks next.** After a change it mostly reads the file again. So what the change left behind, such as an empty `- `, is said at that reading, and at every one until it is settled. It is said once more before the run ends.
+- **Say what isn't known, too.** If three of four files have a date, name the one that has none. Otherwise the model makes one up.
 
 The form is the same for every tool: `edit`, `write`, `sed`, `mv`, `git` and the `ur` commands. The summary comes from what changed in the files, not from a list of commands. A test fails for a new command that changes something and says nothing. A command that only reads has no summary.
 
@@ -214,6 +220,7 @@ If only such a text asks for something harmful, such as deleting a folder, wait 
 ## 16. Test every rule at the tool
 
 - Test with the call as the model wrote it, and compare the whole answer and the files afterwards.
+- **Try each new text by itself.** Take the point where a recorded run went wrong, and let the model take its next step several times with the old answer and with the new one, each time from a slightly different prompt. Write down before the first try what counts as right. Try it on runs that went well too, since a new line can do harm.
 - Every bug gets a test that fails without the fix. No model, no network, no sleep.
 - A fix must help beyond the task where the bug was found. Show that on tasks that its author hasn't seen.
 - Before a tool refuses something new, count how often it would have refused a right call in recorded sessions.
