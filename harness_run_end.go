@@ -201,6 +201,7 @@ func (self *harnessAgent) endFacts(ctx context.Context, messages []*HarnessPiMes
 	if 0 <= at && strings.TrimSpace(answer) == "" && len(messages[at].ToolCalls()) == 0 {
 		facts = append(facts, &harnessEndFact{text: harnessEmptyFact + self.answeredTo() + " gets"})
 	}
+	facts = append(facts, harnessCountedDayFacts(answer, self.harness.timeZone().DayText(self.harness.clock.Now().UnixMilli()))...)
 	open := self.openFacts(ctx, answer)
 	facts = slices.Concat(facts, open.wrong, open.failed)
 	if unpushed := self.unpushed(ctx); len(unpushed) != 0 {
