@@ -1270,6 +1270,11 @@ func (self *evsState) save(ctx context.Context, changes *pending) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	repos := changes.repos()
+	if len(repos) == 0 {
+		// nobody is asked about nothing
+		return nil
+	}
 	replaced := func() (count int) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -1298,7 +1303,7 @@ func (self *evsState) save(ctx context.Context, changes *pending) error {
 		repoNames[repo] = name
 	}
 	errs := []error{}
-	for _, repo := range changes.repos() {
+	for _, repo := range repos {
 		if err := self.saveRepo(ctx, repo, repoNames[repo], changes); err != nil {
 			errs = append(errs, err)
 		}

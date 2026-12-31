@@ -70,7 +70,7 @@ func (self *transfer) prepare(ctx context.Context) error {
 		}
 		file.Close()
 	}
-	self.output = &output{run: run, operation: operation}
+	self.output = &output{run: run, operation: operation, ctx: ctx}
 	if err := self.openHeaderFile(ctx); err != nil {
 		return err
 	}
@@ -207,7 +207,7 @@ func (self *transfer) perform(ctx context.Context) Status {
 		}
 		if failure == nil && self.output.name != "" && self.output.file == nil && !self.report.isUnmet {
 			// an empty answer makes an empty file
-			if err := self.output.open(ctx); err != nil {
+			if err := self.output.open(); err != nil {
 				failure = &Failure{Status: StatusWrite, isSaid: true}
 			}
 		}
@@ -223,7 +223,7 @@ func (self *transfer) perform(ctx context.Context) Status {
 		if operation.retryWait == 0 {
 			usualWait = min(2*usualWait, run.args.Settings.RetryMostWait)
 		}
-		if err := self.output.restart(ctx); err != nil {
+		if err := self.output.restart(); err != nil {
 			run.fail("Failed to truncate file")
 			failure = &Failure{Status: StatusWrite, isSaid: true}
 			break
@@ -788,7 +788,7 @@ func (self *transfer) takeHeader(ctx context.Context, next *hop, answer *answerH
 					name = operation.outputDir + "/" + name
 				}
 				self.output.name, self.output.isHeaderNamed, self.output.awaitsName = name, true, false
-				if err := self.output.open(ctx); err != nil {
+				if err := self.output.open(); err != nil {
 					return failed(StatusWrite, "%s", statusTexts[StatusWrite])
 				}
 			}
@@ -802,7 +802,7 @@ func (self *transfer) takeHeader(ctx context.Context, next *hop, answer *answerH
 		return nil
 	}
 	byteCount := self.output.byteCount
-	err := self.output.write(ctx, []byte(line))
+	err := self.output.write([]byte(line))
 	self.output.byteCount = byteCount
 	return err
 }
@@ -926,7 +926,7 @@ func (self *transfer) copyBody(ctx context.Context, answer *answerHead, body *an
 			err = failed(StatusFileSize, "Maximum file size exceeded: one answer takes up to %s here, and what was written ends there. -r %d- gets what follows", shownSize(most), most)
 		}
 		if 0 < count {
-			if err := self.output.write(ctx, buffer[:count]); err != nil {
+			if err := self.output.write(buffer[:count]); err != nil {
 				return asFailure(err, StatusWrite)
 			}
 			written += int64(count)

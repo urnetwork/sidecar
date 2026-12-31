@@ -251,6 +251,20 @@ type fakeRun struct {
 	err    error
 }
 
+// A network whose files can't be had.
+type closedEvs struct{ *fakeEvs }
+
+func (self *closedEvs) Repos(context.Context) ([]*Repo, error) { return nil, errors.New("closed") }
+
+// A command that changed nothing asks for nothing when it ends, so one that uses no file of the network works where the
+// network's files can't be had.
+func TestNothingChangedAsksForNothing(t *testing.T) {
+	_, save := NewEvsFiles(&closedEvs{fakeEvs: newFakeEvs()}, DefaultSettings(), time.Now, nil).ForCommand()
+	if err := save(t.Context()); err != nil {
+		t.Error(err)
+	}
+}
+
 func runOver(t *testing.T, evs *fakeEvs, script string) *fakeRun {
 	t.Helper()
 	settings := bash.DefaultSettings()

@@ -15,6 +15,8 @@ import (
 type output struct {
 	run       *run
 	operation *operation
+	// Lasts until the file is closed, so longer than one try: files may keep nothing that is closed after its context.
+	ctx context.Context
 	// "" for the standard output.
 	name string
 	// The server named it.
@@ -30,7 +32,7 @@ type output struct {
 }
 
 // Makes the file, over one that is there but where an option keeps it. It says why it can't.
-func (self *output) open(ctx context.Context) error {
+func (self *output) open() error {
 	files := self.run.args.Files
 	flag := os.O_WRONLY | os.O_CREATE
 	switch self.operation.clobbers {
@@ -44,11 +46,11 @@ func (self *output) open(ctx context.Context) error {
 		flag |= os.O_TRUNC
 	}
 	name := self.name
-	file, err := files.Open(ctx, name, flag)
+	file, err := files.Open(self.ctx, name, flag)
 	if self.operation.clobbers == clobberNever {
 		for number := 1; number < self.run.args.Settings.NameCount && errors.Is(err, fs.ErrExist); number++ {
 			self.name = fmt.Sprintf("%s.%d", name, number)
-			file, err = files.Open(ctx, self.name, flag)
+			file, err = files.Open(self.ctx, self.name, flag)
 		}
 	}
 	if err != nil {
@@ -59,11 +61,11 @@ func (self *output) open(ctx context.Context) error {
 	return nil
 }
 
-func (self *output) write(ctx context.Context, data []byte) error {
+func (self *output) write(data []byte) error {
 	writer := io.Writer(self.run.args.Stdout)
 	if self.name != "" {
 		if self.file == nil {
-			if err := self.open(ctx); err != nil {
+			if err := self.open(); err != nil {
 				return failed(StatusWrite, "client returned ERROR on write of %d bytes", len(data))
 			}
 		}
@@ -102,7 +104,7 @@ func (self *output) close() error {
 
 // Begins again, for one more try: what was written goes. With -C the file goes on where it is, since only what is new of it
 // could be taken back.
-func (self *output) restart(ctx context.Context) error {
+func (self *output) restart() error {
 	if self.file == nil || self.byteCount == 0 {
 		return nil
 	}
@@ -110,7 +112,7 @@ func (self *output) restart(ctx context.Context) error {
 	if err := self.close(); err != nil {
 		return err
 	}
-	file, err := self.run.args.Files.Open(ctx, self.name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC)
+	file, err := self.run.args.Files.Open(self.ctx, self.name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC)
 	if err != nil {
 		return err
 	}
