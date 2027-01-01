@@ -8,7 +8,8 @@
 //	              from the workspace, without ./
 //	an address    ur://<network>/id:<id>, in url alone
 //	an id         lower-case with its dashes
-//	a time        RFC 3339 to the second in UTC, never a number of seconds or milliseconds
+//	a time        RFC 3339 to the second with its offset, that of the network's time zone, never a number of seconds or
+//	              milliseconds
 //	a size        a number of bytes in size
 
 package sidecartest
@@ -35,7 +36,7 @@ var toolFormPatterns = sync.OnceValue(func() map[string]*regexp.Regexp {
 		"digits":      `(^|[^0-9A-Za-z_./-])([0-9a-fA-F]{32})($|[^0-9A-Za-z_-])`,
 		"upper":       `(?i)(^|[^0-9a-z-])([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})($|[^0-9a-z-])`,
 		"clock":       `[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}[0-9:.]*(?:Z|[+-][0-9]{2}:?[0-9]{2})?`,
-		"time":        `^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$`,
+		"time":        `^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])$`,
 		"addressFile": `ur://[^/\s"]+/(?:id:)?[^/\s"]+/[^\s"]`,
 		"address":     `^ur://[^/\s"]+/[^\s"]+$`,
 		"url":         `^ur://[^/]+/id:` + toolFormUuid + `$`,
@@ -211,7 +212,7 @@ func toolFormText(text string, path string, report func(path string, what string
 	}
 	for _, clock := range patterns["clock"].FindAllString(text, -1) {
 		if !patterns["time"].MatchString(clock) {
-			report(path, "a time is RFC 3339 to the second in UTC: "+clock)
+			report(path, "a time is RFC 3339 to the second with its offset: "+clock)
 			break
 		}
 	}

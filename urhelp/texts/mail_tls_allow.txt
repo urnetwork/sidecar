@@ -6,8 +6,10 @@ alone. Allowing the same domain again replaces the end it had.
 
 Options:
   <domain>  what stands after the @ in the address, such as club.example
-  --until=<date>  the end, which has to be named: a date such as 2027-02-01, which
-      is its first moment in UTC, or a time such as 2027-02-01T12:00:00Z
+  --until=<date>  the required end. A date such as 2027-02-01 means the
+      start of that day in the network's zone, or this device's zone if the
+      network has none. Include an offset for a repeated hour. A time such as
+      2027-02-01T12:00:00Z names the same instant in every zone
 
 Examples:
   ur mail tls allow club.example --until=2027-02-01
@@ -16,5 +18,6 @@ Examples:
       until that hour
 
 See also:
+  ur timezone
   ur mail tls end
   ur approvals

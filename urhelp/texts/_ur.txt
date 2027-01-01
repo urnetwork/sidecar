@@ -22,7 +22,7 @@ The web, services and sharing:
   web-search fetch share socket connect connections disconnect assistants cloud
 
 Network and devices:
-  devices pair listeners ssh tun bridge tls acl directory admin team name
+  devices pair listeners ssh tun bridge tls acl directory admin team name timezone
 
 Account and plan:
   signup login logout account pro support takeout erase

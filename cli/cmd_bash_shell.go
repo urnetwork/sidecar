@@ -121,7 +121,7 @@ func (self *urCli) typeAt(ctx context.Context, place *urScriptPlace, terminal ur
 	cli.stdin = shell.input
 	cli.stdout, cli.stderr = &urShellOutput{editor: shell.editor, own: self.stdout}, &urShellOutput{editor: shell.editor, own: self.stderr}
 	cli.openTty = func() (urTty, error) { return shell.openTty(self.openTty) }
-	script, args := cli.scriptArgs(place)
+	script, args := cli.scriptArgs(ctx, place)
 	script.typed = true
 	args.BashSettings.SleepTimeout = settings.SleepTimeout
 	args.Columns = func() int {

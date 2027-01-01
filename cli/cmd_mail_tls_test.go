@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/timezone"
 )
 
 // A MailClient whose person allows domains, as a test sets it: what it answers, what holds, and what it was asked.
@@ -30,7 +31,7 @@ type testUrMailTlsClient struct {
 func (self *testUrMailTlsClient) AllowUnauthenticated(ctx context.Context, recipientDomain string, expireTime time.Time, origin sidecar.SidecarActOrigin) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.asked = append(self.asked, fmt.Sprintf("%s %s %d", recipientDomain, expireTime.UTC().Format(time.RFC3339), origin))
+	self.asked = append(self.asked, fmt.Sprintf("%s %s %d", recipientDomain, expireTime.UTC().Format(time.RFC3339Nano), origin))
 	if self.err != nil {
 		return self.err
 	}
@@ -86,19 +87,22 @@ func TestUrMailTlsAllowsOneDomainUntilADate(t *testing.T) {
 	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
 	tty := &testTty{lines: []string{"y", "y", "n"}}
 	cli.openTty = func() (urTty, error) { return tty, nil }
+	// This older daemon has no zone method. Make the fallback visible.
+	end := time.Date(2099, time.February, 1, 0, 0, 0, 0, timezone.DeviceLocation())
+	shown := end.Format(time.RFC3339)
 	command := []string{"ur", "mail", "tls", "allow", "outside.example", "--until=2099-02-01"}
 	if code := cli.main(t.Context(), command); code != urExitFailed || !strings.Contains(stdout.String(), sidecar.Id{0xa7}.String()) {
 		t.Fatalf("while it waits: exit %d: %q %q", code, stdout.String(), stderr.String())
 	}
-	if question := tty.written.String(); !strings.Contains(question, "outside.example") || !strings.Contains(question, "2099-02-01 00:00 UTC") {
+	if question := tty.written.String(); !strings.Contains(question, "outside.example") || !strings.Contains(question, shown) || !strings.Contains(question, "this device's own time zone") {
 		t.Errorf("the question: %q", question)
 	}
 	client.answer(nil)
 	stdout.Reset()
-	if code := cli.main(t.Context(), command); code != urExitOk || !strings.Contains(stdout.String(), "allowed until 2099-02-01 00:00 UTC") {
+	if code := cli.main(t.Context(), command); code != urExitOk || !strings.Contains(stdout.String(), "allowed until "+shown) {
 		t.Fatalf("after the approval: exit %d: %q %q", code, stdout.String(), stderr.String())
 	}
-	want := fmt.Sprintf("outside.example 2099-02-01T00:00:00Z %d", sidecar.SidecarActConfirmed)
+	want := fmt.Sprintf("outside.example %s %d", end.UTC().Format(time.RFC3339), sidecar.SidecarActConfirmed)
 	if asked := client.calls(); !slices.Equal(asked, []string{want, want}) {
 		t.Errorf("the core was asked %q", asked)
 	}
@@ -106,7 +110,7 @@ func TestUrMailTlsAllowsOneDomainUntilADate(t *testing.T) {
 		t.Errorf("a no: exit %d, the core was asked %q", code, client.calls())
 	}
 	stdout.Reset()
-	if code := cli.main(t.Context(), []string{"ur", "mail", "tls"}); code != urExitOk || !strings.Contains(stdout.String(), "outside.example  until 2099-02-01 00:00 UTC") {
+	if code := cli.main(t.Context(), []string{"ur", "mail", "tls"}); code != urExitOk || !strings.Contains(stdout.String(), "outside.example  until "+shown) {
 		t.Errorf("the list: exit %d: %q %q", code, stdout.String(), stderr.String())
 	}
 }
@@ -206,5 +210,91 @@ func TestUrMailTlsIsNoAgents(t *testing.T) {
 	}
 	if asked := client.calls(); len(asked) != 0 {
 		t.Errorf("the core was asked %q", asked)
+	}
+}
+
+// The command shows the exact deadline the caller confirms, including
+// the offset in effect at the start of the requested day.
+func TestUrMailTlsUsesTheNetworkClock(t *testing.T) {
+	client := &testUrMailTlsClient{}
+	stand := &testUrTimeZoneStand{reply: &urTimeZoneReply{Name: "America/Chicago", IsNetworks: true}}
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		for _, method := range append(stand.methods(), urMailTlsMethods(&testUrMailTlsTarget{client: client})...) {
+			if err := daemon.RegisterMethod(method); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	tty := &testTty{lines: []string{"y", "y", "y"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	for _, day := range []string{"2099-02-01", "2099-07-01", "2099-07-01T07:00:00.123+02:00"} {
+		if code := cli.main(t.Context(), []string{"ur", "mail", "tls", "allow", "outside.example", "--until=" + day}); code != urExitOk {
+			t.Fatalf("exit %d: %q", code, stderr.String())
+		}
+	}
+	want := []string{
+		fmt.Sprintf("outside.example 2099-02-01T06:00:00Z %d", sidecar.SidecarActConfirmed),
+		fmt.Sprintf("outside.example 2099-07-01T05:00:00Z %d", sidecar.SidecarActConfirmed),
+		fmt.Sprintf("outside.example 2099-07-01T05:00:00.123Z %d", sidecar.SidecarActConfirmed),
+	}
+	if !slices.Equal(client.calls(), want) {
+		t.Errorf("approved instants %v, want %v", client.calls(), want)
+	}
+	stdout.Reset()
+	if code := cli.main(t.Context(), []string{"ur", "mail", "tls"}); code != urExitOk {
+		t.Fatalf("list exit %d: %q", code, stderr.String())
+	}
+	for _, at := range []string{"2099-02-01T00:00:00-06:00", "2099-07-01T00:00:00-05:00", "2099-07-01T00:00:00.123-05:00"} {
+		if !strings.Contains(tty.written.String(), at) || !strings.Contains(stdout.String(), at) {
+			t.Errorf("missing %s in prompt or list: %q, %q", at, tty.written, stdout)
+		}
+	}
+}
+
+// Local input during a skipped or repeated hour needs an offset. An
+// explicit offset chooses its instant even when this device is elsewhere.
+func TestUrMailTlsClockChanges(t *testing.T) {
+	zone, err := timezone.Load("America/Chicago")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{"2026-03-08T02:30", "2026-11-01 01:15"} {
+		if _, err := urMailTlsUntil(text, zone); !errors.Is(err, timezone.ErrTimeOffset) {
+			t.Errorf("%s needs a choice of offset, got %v", text, err)
+		}
+	}
+	for input, want := range map[string]string{
+		"2026-03-08":                "2026-03-08T06:00:00Z",
+		"2026-03-09":                "2026-03-09T05:00:00Z",
+		"2026-03-08 03:15":          "2026-03-08T08:15:00Z",
+		"2026-11-01T01:15:00-05:00": "2026-11-01T06:15:00Z",
+		"2026-11-01T01:15:00-06:00": "2026-11-01T07:15:00Z",
+		"2026-11-01T00:00:00+09:00": "2026-10-31T15:00:00Z",
+	} {
+		at, err := urMailTlsUntil(input, zone)
+		if err != nil || at.UTC().Format(time.RFC3339) != want {
+			t.Errorf("%s: %v %v, want %s", input, at, err, want)
+		}
+	}
+	for _, text := range []string{"", "2026-02-29", "1798557120000", "soon"} {
+		if _, err := urMailTlsUntil(text, zone); !errors.Is(err, errUrMailTlsUntil) {
+			t.Errorf("invalid deadline %q: %v", text, err)
+		}
+	}
+}
+
+// Both cutoffs use the same network zone as the confirmed allowance.
+func TestUrMailReceiverHours(t *testing.T) {
+	clock := urMailClock(func() *sidecar.TimeZone { return (&urTimeZoneReply{Name: "America/Chicago", IsNetworks: true}).zone() })
+	at := time.Date(2026, 7, 9, 1, 0, 0, 0, time.UTC).UnixMilli()
+	for _, reply := range []*urMailStatusReply{
+		{Enabled: true, Serving: true, ReceiveEndTimeMillis: at},
+		{Enabled: true, Receiving: true, ServeTimeMillis: at},
+	} {
+		lines := formatUrMailStatus(clock, reply, "")
+		if !strings.Contains(strings.Join(lines, "\n"), "2026-07-08T20:00:00-05:00") {
+			t.Errorf("receiver hours %q", lines)
+		}
 	}
 }

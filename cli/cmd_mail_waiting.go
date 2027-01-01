@@ -115,8 +115,9 @@ func runUrMailWaiting(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	if urOptionBool(options, "--json") {
 		return printUrMailJson(cli, &sidecar.DaemonMailWaitingSendsReply{Sends: sends})
 	}
+	clock := cli.mailClock(ctx, network)
 	for _, send := range sends {
-		cli.printf("%s  %s  %s\n", send.SendId, urMailTime(uint64(max(send.CreateTimeMillis, 0))), urMailWaitingWords(send))
+		cli.printf("%s  %s  %s\n", send.SendId, clock.message(uint64(max(send.CreateTimeMillis, 0))), urMailWaitingWords(send))
 	}
 	if 0 < len(sends) {
 		cli.printf("ur mail cancel <send_id> takes one back\n")

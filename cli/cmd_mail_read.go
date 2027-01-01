@@ -122,19 +122,6 @@ func printUrMailJson(cli *urCli, value any) error {
 	return err
 }
 
-// The time in a list, which agents read too, as every tool writes it.
-func urMailListTime(millis uint64) string {
-	return sidecar.ToolMillisText(urMailMillisOf(millis))
-}
-
-// Milliseconds since the epoch in the person's own time, "" for none.
-func urMailTime(millis uint64) string {
-	if millis == 0 {
-		return ""
-	}
-	return time.UnixMilli(urMailMillisOf(millis)).Local().Format("2006-01-02 15:04")
-}
-
 // A message's line in a list: its id, when it came, whether it is unread, who sent it, its subject and where it came in.
 func urMailLine(id string, at string, state string, from string, subject string, address string) string {
 	if strings.TrimSpace(subject) == "" {
@@ -173,8 +160,9 @@ func runUrMailList(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if len(page.Messages)+len(page.Waiting) == 0 {
 		cli.printf("no messages\n")
 	}
+	clock := cli.mailClock(ctx, params.Network)
 	for _, message := range page.Waiting {
-		cli.printf("%s\n", urMailLine(message.Id, urMailListTime(message.TimeMillis), "waits", message.From, message.Subject, message.Address))
+		cli.printf("%s\n", urMailLine(message.Id, clock.message(message.TimeMillis), "waits", message.From, message.Subject, message.Address))
 	}
 	if 0 < len(page.Waiting) || page.WaitingMore {
 		more := ""
@@ -188,7 +176,7 @@ func runUrMailList(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		if !message.Seen {
 			state = "unread"
 		}
-		cli.printf("%s\n", urMailLine(message.Id, urMailListTime(message.TimeMillis), state, message.From, message.Subject, message.Address))
+		cli.printf("%s\n", urMailLine(message.Id, clock.message(message.TimeMillis), state, message.From, message.Subject, message.Address))
 	}
 	if page.Unreadable != 0 {
 		fmt.Fprintf(cli.stderr, "%d messages could not be read\n", page.Unreadable)
@@ -422,10 +410,11 @@ func runUrMailSearch(ctx context.Context, cli *urCli, options docopt.Opts) error
 	default:
 		cli.printf("no messages\n")
 	}
+	clock := cli.mailClock(ctx, params.Network)
 	for _, message := range reply.Messages {
 		at := message.Time
 		if sent, err := time.Parse(time.RFC3339, message.Time); err == nil {
-			at = sidecar.ToolTimeText(sent)
+			at = clock.text(sent.UnixMilli())
 		}
 		id := message.Id
 		if id == "" {

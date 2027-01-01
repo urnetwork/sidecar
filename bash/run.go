@@ -30,6 +30,7 @@ type shell struct {
 	host     string
 	now      func() time.Time
 	zone     *time.Location
+	ownZone  func() *time.Location
 	started  time.Time
 	// What ifconfig shows, nil for nothing.
 	interfaces func(ctx context.Context) ([]*Interface, error)

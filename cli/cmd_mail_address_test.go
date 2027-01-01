@@ -159,7 +159,7 @@ func TestUrMailEnableAfterTheNetworksOffNamesWhoTurnsItOn(t *testing.T) {
 		}
 	}
 	reply := urMailStatusReplyOf(status)
-	if line := formatUrMailStatus(reply, "")[0]; reply.TurnedOffTimeMillis != 1798156800000 || !strings.Contains(line, "off (an Owner or Admin turned it off") || strings.Contains(line, "on this device") {
+	if line := formatUrMailStatus(nil, reply, "")[0]; reply.TurnedOffTimeMillis != 1798156800000 || !strings.Contains(line, "off (an Owner or Admin turned it off") || strings.Contains(line, "on this device") {
 		t.Errorf("the status says %q", line)
 	}
 }

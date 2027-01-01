@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/bash"
@@ -203,6 +204,7 @@ func TestUrBashHere(t *testing.T) {
 	} {
 		daemon, socketPath := startTestScriptDaemon(t)
 		cli, stdout, stderr := newTestUrCli(socketPath)
+		cli.settings.ScriptZone = time.UTC
 		cli.settings.ScriptTemporary = t.TempDir()
 		cli.stdin = strings.NewReader(one.stdin)
 		code := cli.main(t.Context(), append([]string{"ur", "bash"}, one.args...))

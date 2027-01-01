@@ -116,7 +116,7 @@ type urScriptPlace struct {
 
 // Runs a script's text.
 func (self *urCli) runScript(ctx context.Context, place *urScriptPlace, script string) int {
-	session, args := self.scriptArgs(place)
+	session, args := self.scriptArgs(ctx, place)
 	status, err := urbash.Run(ctx, args, script)
 	if err != nil && ctx.Err() == nil {
 		fmt.Fprintf(self.stderr, "ur bash: %s\n", err)
@@ -126,11 +126,8 @@ func (self *urCli) runScript(ctx context.Context, place *urScriptPlace, script s
 }
 
 // The network's files, ur's commands and this command line's streams, as a script has them.
-func (self *urCli) scriptArgs(place *urScriptPlace) (*urScript, *urbash.Args) {
-	clock := self.settings.ScriptClock
-	if clock == nil {
-		clock = sidecar.RealClock{}
-	}
+func (self *urCli) scriptArgs(ctx context.Context, place *urScriptPlace) (*urScript, *urbash.Args) {
+	clock := self.scriptClock()
 	session := &urScript{cli: self, network: place.network, folder: place.folder}
 	evs := &scriptevs.Evs{
 		Network: place.network, Ask: self.confirmScriptChanges, Say: func(text string) { fmt.Fprintf(self.stderr, "bash: %s\n", text) },
@@ -150,7 +147,14 @@ func (self *urCli) scriptArgs(place *urScriptPlace) (*urScript, *urbash.Args) {
 	}
 	return session, &urbash.Args{
 		Evs: evs, Mail: &urScriptMail{cli: self, network: place.network}, Temporary: place.temporary, Dir: place.dir, Env: environment,
-		Commands: session.commands(), Missing: session.missing, Interfaces: session.interfaces, Now: clock.Now, Zone: cmp.Or(self.settings.ScriptZone, time.Local), BashSettings: settings,
+		Commands: session.commands(), Missing: session.missing, Interfaces: session.interfaces, Now: clock.Now, BashSettings: settings,
+		OwnZone: func() *time.Location {
+			zone, source := self.scriptZone(ctx, place.network)
+			if source != "" {
+				fmt.Fprintf(self.stderr, "bash: %s\n", source)
+			}
+			return zone
+		},
 		Name: place.name, Words: place.words, IsFile: place.isFile, Stdin: self.stdin, Stdout: self.stdout, Stderr: self.stderr,
 	}
 }

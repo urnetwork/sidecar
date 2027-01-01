@@ -82,6 +82,15 @@ type McpMailClient interface {
 
 var _ McpMailClient = (*sidecar.MailClient)(nil)
 
+// The selected network owns the time zone. Read it once per page so
+// a settings change cannot split the dates in a single answer.
+func (self *McpCall) mailZone() *sidecar.TimeZone {
+	if source, ok := self.Network.(interface{ TimeZone() *sidecar.TimeZone }); ok {
+		return source.TimeZone()
+	}
+	return nil
+}
+
 // One network as the mail tools read it.
 type McpMailNetwork interface {
 	McpToolNetwork
@@ -192,6 +201,7 @@ type mcpMailMessageOut struct {
 
 // mail_list's data, and ur://mail/{alias}'s.
 type mcpMailListOut struct {
+	TimeZone   string               `json:"time_zone,omitempty"`
 	Messages   []*mcpMailMessageOut `json:"messages"`
 	NextCursor string               `json:"next_cursor,omitempty"`
 	// Records the page read past that do not read, never shown.
@@ -250,10 +260,11 @@ type mcpMailAttachmentOut struct {
 
 // mail_read's data, and the message resource's.
 type mcpMailReadOut struct {
-	Id      string `json:"id"`
-	Repo    string `json:"repo"`
-	Address string `json:"address"`
-	Time    string `json:"time"`
+	TimeZone string `json:"time_zone,omitempty"`
+	Id       string `json:"id"`
+	Repo     string `json:"repo"`
+	Address  string `json:"address"`
+	Time     string `json:"time"`
 	// From, Sender, Reply-To, To, Cc, Subject, Date, Message-ID, In-Reply-To, References and
 	// Authentication-Results, in that order, each one line.
 	Headers []*mcpMailHeaderOut `json:"headers"`
@@ -676,7 +687,8 @@ func mcpMailPage(ctx context.Context, call *McpCall, page *sidecar.MailListPage,
 	case 0 < len(entries):
 		result.Member()
 	}
-	out := &mcpMailListOut{Messages: []*mcpMailMessageOut{}, Unreadable: page.Unreadable}
+	zone := call.mailZone()
+	out := &mcpMailListOut{TimeZone: zone.Text(), Messages: []*mcpMailMessageOut{}, Unreadable: page.Unreadable}
 	withholds := mcpMailWithholds(ctx, call)
 	for _, entry := range entries {
 		signIn := sidecar.MailSignInClassify(entry.Entry.GetFrom(), entry.Entry.GetSubject(), entry.Entry.GetSnippet(), entry.Entry.GetOneTimeCode())
@@ -684,7 +696,7 @@ func mcpMailPage(ctx context.Context, call *McpCall, page *sidecar.MailListPage,
 		if signIn.Class != sidecar.MailSignInNone && withholds {
 			shown.Entry = sidecar.MailSignInWithholdEntry(entry.Entry, signIn)
 		}
-		message := mcpMailMessageOf(call, &shown, result)
+		message := mcpMailMessageOf(call, &shown, result, zone)
 		message.SignIn = string(signIn.Class)
 		out.Messages = append(out.Messages, message)
 	}
@@ -717,13 +729,13 @@ func mcpMailPage(ctx context.Context, call *McpCall, page *sidecar.MailListPage,
 }
 
 // One message of a list, its sender's words fenced where it is outside mail. The run is tainted already where it is.
-func mcpMailMessageOf(call *McpCall, viewEntry *sidecar.MailViewEntry, result *McpResult) *mcpMailMessageOut {
+func mcpMailMessageOf(call *McpCall, viewEntry *sidecar.MailViewEntry, result *McpResult, zone *sidecar.TimeZone) *mcpMailMessageOut {
 	entry := viewEntry.Entry
 	messageId, _ := sidecar.IdFromBytes(entry.GetId())
 	out := &mcpMailMessageOut{
 		Id:              mcpMailIdText(sidecar.MailYearMonthOf(entry.GetTime()), messageId),
 		Repo:            call.evsPlaces().Repo(viewEntry.RepoId),
-		Time:            sidecar.ToolMillisText(int64(entry.GetTime())),
+		Time:            zone.MillisText(int64(entry.GetTime())),
 		Size:            entry.GetSize(),
 		AttachmentCount: len(entry.GetAttachments()),
 		Spam:            viewEntry.Spam,
@@ -817,11 +829,12 @@ func mcpMailReadWindow(ctx context.Context, call *McpCall, client McpMailClient,
 		agent = sidecar.MailSignInWithholdRead(agent, signIn)
 		read = agent.MailReadResult
 	}
-	out := &mcpMailReadOut{
+	zone := call.mailZone()
+	out := &mcpMailReadOut{TimeZone: zone.Text(),
 		Id:              mcpMailIdText(month, messageId),
 		Repo:            call.evsPlaces().Repo(read.RepoId),
 		Address:         words(read.Entry.GetAddress()),
-		Time:            sidecar.ToolMillisText(int64(read.Entry.GetTime())),
+		Time:            zone.MillisText(int64(read.Entry.GetTime())),
 		Headers:         []*mcpMailHeaderOut{},
 		Text:            words(agent.Window),
 		Start:           agent.Start,

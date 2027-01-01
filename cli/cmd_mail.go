@@ -240,10 +240,10 @@ type urMailTrashReply struct {
 }
 
 // The trash's lines of ur mail status, with what the person can do.
-func (self *urMailTrashReply) words() []string {
+func (self *urMailTrashReply) words(clock urMailClock) []string {
 	words := []string{}
 	if self.Left != "" {
-		line := "not emptied since " + urMailTime(uint64(max(self.SinceTimeMillis, 0))) + ": "
+		line := "not emptied since " + clock.message(uint64(max(self.SinceTimeMillis, 0))) + ": "
 		switch self.Left {
 		case sidecar.MailTrashLeftClock:
 			line += "this device's clock is ahead. Set it right, and the trash is emptied within minutes"
@@ -310,11 +310,11 @@ func (self *urMailStatusReply) waitingWords() string {
 }
 
 // Why mail to addresses outside the network doesn't go out, in one sentence, "" where it does.
-func (self *urMailStatusReply) outsideWords() string {
+func (self *urMailStatusReply) outsideWords(clock urMailClock) string {
 	if self.noProver() {
 		return urMailNoProver
 	}
-	return urMailInternetWords(self.Internet)
+	return urMailInternetWords(clock, self.Internet)
 }
 
 // Whether the network may mail the internet (§14.7, §21.7).
@@ -344,7 +344,7 @@ func urMailInternetReplyOf(standing *sidecar.AbuseStatus, now time.Time) *urMail
 }
 
 // When the network can mail the internet, in one sentence, "" where it can now.
-func urMailInternetWords(reply *urMailInternetReply) string {
+func urMailInternetWords(clock urMailClock, reply *urMailInternetReply) string {
 	const (
 		subject = "mail to addresses outside the network "
 		verify  = "once your account has a verified email address or phone number, or a payment"
@@ -353,9 +353,9 @@ func urMailInternetWords(reply *urMailInternetReply) string {
 	case reply == nil || reply.Allowed:
 		return ""
 	case reply.StartTimeMillis != 0 && !reply.Verified:
-		return subject + "can go out from " + urMailTime(uint64(reply.StartTimeMillis)) + ", " + verify
+		return subject + "can go out from " + clock.message(uint64(reply.StartTimeMillis)) + ", " + verify
 	case reply.StartTimeMillis != 0:
-		return subject + "can go out from " + urMailTime(uint64(reply.StartTimeMillis))
+		return subject + "can go out from " + clock.message(uint64(reply.StartTimeMillis))
 	case !reply.Verified:
 		return subject + "can go out " + verify
 	case reply.Standing == sidecar.AbuseStandingProbation:
@@ -666,7 +666,7 @@ func runUrMailCommand(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		if err := cli.callDaemon(ctx, urMethodMailStatus, &urNetworkParams{Network: network}, false, reply); err != nil {
 			return err
 		}
-		for _, line := range formatUrMailStatus(reply, urMailReceiverApproval(ctx, cli, reply)) {
+		for _, line := range formatUrMailStatus(cli.mailClock(ctx, network), reply, urMailReceiverApproval(ctx, cli, reply)) {
 			cli.printf("%s\n", line)
 		}
 		for _, line := range urMailIndexerNoticeSection(ctx, cli, network) {
@@ -705,7 +705,7 @@ func urMailReceiverApproval(ctx context.Context, cli *urCli, reply *urMailStatus
 }
 
 // The status as a person reads it. approveWhere is urMailReceiverApproval's.
-func formatUrMailStatus(reply *urMailStatusReply, approveWhere string) []string {
+func formatUrMailStatus(clock urMailClock, reply *urMailStatusReply, approveWhere string) []string {
 	lines := []string{}
 	state := "off"
 	if reply.Enabled {
@@ -749,11 +749,11 @@ func formatUrMailStatus(reply *urMailStatusReply, approveWhere string) []string 
 	case reply.Refused:
 		receiver = "refused: ur mail enable asks again"
 	case reply.Serving && reply.ReceiveEndTimeMillis != 0:
-		receiver = "receiving until " + time.UnixMilli(reply.ReceiveEndTimeMillis).UTC().Format(time.RFC3339) + ", as an admin's rule allows"
+		receiver = "receiving until " + clock.text(reply.ReceiveEndTimeMillis) + ", as an admin's rule allows"
 	case reply.Serving:
 		receiver = "receiving until mail is turned off here (ur mail disable)"
 	case reply.Receiving && reply.ServeTimeMillis != 0:
-		receiver = "starting: mail comes in from " + time.UnixMilli(reply.ServeTimeMillis).UTC().Format(time.RFC3339) + ", once this device's key is known everywhere; senders try again until then"
+		receiver = "starting: mail comes in from " + clock.text(reply.ServeTimeMillis) + ", once this device's key is known everywhere; senders try again until then"
 	case reply.Receiving:
 		receiver = "starting"
 	}
@@ -775,14 +775,14 @@ func formatUrMailStatus(reply *urMailStatusReply, approveWhere string) []string 
 		}
 		lines = append(lines, "sender:     "+sender)
 	}
-	if words := urMailInternetWords(reply.Internet); words != "" {
+	if words := urMailInternetWords(clock, reply.Internet); words != "" {
 		lines = append(lines, "internet:   "+words)
 	}
 	if words := urMailRulesWords(reply.Rules); words != "" {
 		lines = append(lines, "rules:      "+words)
 	}
 	if reply.Trash != nil {
-		for _, words := range reply.Trash.words() {
+		for _, words := range reply.Trash.words(clock) {
 			lines = append(lines, "trash:      "+words)
 		}
 	}
@@ -815,7 +815,7 @@ func printUrStatusMail(ctx context.Context, cli *urCli) {
 	if err := cli.callDaemon(ctx, urMethodMailStatus, &urNetworkParams{}, false, reply); err != nil || !reply.Enabled {
 		return
 	}
-	for _, line := range formatUrMailStatus(reply, urMailReceiverApproval(ctx, cli, reply)) {
+	for _, line := range formatUrMailStatus(cli.mailClock(ctx, ""), reply, urMailReceiverApproval(ctx, cli, reply)) {
 		cli.printf("%s\n", line)
 	}
 	if lines := urMailIndexerNoticeSection(ctx, cli, ""); len(lines) != 0 {

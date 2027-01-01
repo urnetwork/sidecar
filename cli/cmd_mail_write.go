@@ -316,7 +316,7 @@ func urMailQuoteOf(message *sidecar.MailInboxRead) string {
 			lines[i] = "> " + line
 		}
 	}
-	return sidecar.HarnessSanitizeLine("On "+urMailTime(message.TimeMillis)+", "+message.From+" wrote:") + "\n" + strings.Join(lines, "\n")
+	return sidecar.HarnessSanitizeLine("On "+urMailQuotedTime(message.TimeMillis)+", "+message.From+" wrote:") + "\n" + strings.Join(lines, "\n")
 }
 
 // The text the person writes: path's, "-" naming stdin, else stdin's.
@@ -440,7 +440,7 @@ func checkUrMailInternet(ctx context.Context, cli *urCli, draft *sidecar.DaemonM
 	if err := cli.callDaemon(ctx, urMethodMailStatus, &urNetworkParams{Network: draft.Network}, false, status); err != nil {
 		return ctx.Err()
 	}
-	words := status.outsideWords()
+	words := status.outsideWords(cli.mailClock(ctx, draft.Network))
 	if words == "" {
 		return nil
 	}
@@ -526,7 +526,7 @@ func sendUrMail(ctx context.Context, cli *urCli, scope *sidecar.MemberReviewScop
 		}
 		reply = next
 	}
-	err = printUrMailSent(ctx, cli, reply)
+	err = printUrMailSent(ctx, cli, draft.Network, reply)
 	outside := func(recipient *sidecar.DaemonMailOnApprovalRecipient) bool {
 		switch sidecar.MailSendOutcome(recipient.Outcome) {
 		case sidecar.MailSendInternetRefused, sidecar.MailSendInternetWaits, sidecar.MailSendQueued:
@@ -537,7 +537,7 @@ func sendUrMail(ctx context.Context, cli *urCli, scope *sidecar.MemberReviewScop
 	if reply.Send != nil && slices.ContainsFunc(reply.Send.Recipients, outside) {
 		status := &urMailStatusReply{}
 		if call(ctx, urMethodMailStatus, &urNetworkParams{Network: draft.Network}, false, status) == nil {
-			if words := status.outsideWords(); words != "" {
+			if words := status.outsideWords(cli.mailClock(ctx, draft.Network)); words != "" {
 				fmt.Fprintf(cli.stderr, "%s\n", words)
 			} else if words := status.waitingWords(); words != "" {
 				fmt.Fprintf(cli.stderr, "%s\n", words)
@@ -571,7 +571,7 @@ var urMailOutcomeWords = map[string]string{
 }
 
 // Prints how a send ended, a line for each recipient, and fails where one of them got nothing.
-func printUrMailSent(ctx context.Context, cli *urCli, reply *sidecar.DaemonMailOnApprovalReply) error {
+func printUrMailSent(ctx context.Context, cli *urCli, network string, reply *sidecar.DaemonMailOnApprovalReply) error {
 	if reply.Send == nil {
 		if reply.ApprovalId != nil {
 			cli.printf("approval pending: run %s, then send it again. ur keeps no copy of the text.\n", urApproveWhere(ctx, cli, *reply.ApprovalId))
@@ -592,7 +592,7 @@ func printUrMailSent(ctx context.Context, cli *urCli, reply *sidecar.DaemonMailO
 	}
 	switch {
 	case 0 < reply.Send.SentBeforeMillis:
-		cli.printf("not sent again: this same message was already sent on %s\n", urMailTime(uint64(reply.Send.SentBeforeMillis)))
+		cli.printf("not sent again: this same message was already sent on %s\n", cli.mailClock(ctx, network).text(reply.Send.SentBeforeMillis))
 	case len(reply.Send.Recipients) == 0:
 		cli.printf("sent\n")
 	}
@@ -644,5 +644,5 @@ func sendUrAgentMail(ctx context.Context, cli *urCli, draft *sidecar.DaemonMailD
 	for _, to := range reply.Recipients {
 		sent.Recipients = append(sent.Recipients, &sidecar.DaemonMailOnApprovalRecipient{Address: to.Address, Outcome: to.Outcome, Limit: to.Limit})
 	}
-	return printUrMailSent(ctx, cli, &sidecar.DaemonMailOnApprovalReply{Done: true, Send: sent})
+	return printUrMailSent(ctx, cli, draft.Network, &sidecar.DaemonMailOnApprovalReply{Done: true, Send: sent})
 }

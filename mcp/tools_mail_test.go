@@ -376,6 +376,7 @@ func (self *fakeMcpMailClient) hold(read *sidecar.MailReadResult) {
 
 // A tool network with the fake mail client, or an error in place of it.
 type fakeMcpMailNetwork struct {
+	zone *sidecar.TimeZone
 	*fakeMcpToolNetwork
 	mail    *fakeMcpMailClient
 	mailErr error
@@ -1279,5 +1280,31 @@ func TestMcpMailReadsNoted(t *testing.T) {
 		if !whole || !strings.HasSuffix(key, "/"+testMailIdOf(read)) {
 			t.Errorf("a read noted %q whole %v", key, whole)
 		}
+	}
+}
+
+// Use the caller's clock, just as the live network does.
+func (self *fakeMcpMailNetwork) TimeZone() *sidecar.TimeZone {
+	return self.zone
+}
+
+// A device fallback must identify itself. Listing and opening a
+// message must retain its sealed instant and original month key.
+func TestMailUsesDeviceTimeUntilTheNetworkHasAZone(t *testing.T) {
+	env := newTestMailToolEnv(t)
+	location := time.FixedZone("Asia/Kolkata", 19800)
+	env.mailNetwork.zone = &sidecar.TimeZone{Name: "Asia/Kolkata", Location: location}
+	entry, message := env.message(testMailAddress("ana"), "a plan", "a note", true)
+	env.mail.setPage("", entry)
+	conn := env.conn("2025-11-25")
+	page, _ := testMailData[mcpMailListOut](t, env.callTool(conn, "2025-11-25", "mail_list", map[string]any{}))
+	if len(page.Messages) != 1 || !strings.Contains(page.TimeZone, "this device's own") {
+		t.Fatal("missing device clock")
+	}
+	id := testMailIdOf(message)
+	read, _ := testMailData[mcpMailReadOut](t, env.callTool(conn, "2025-11-25", "mail_read", map[string]any{"id": id}))
+	want := time.UnixMilli(int64(entry.Entry.GetTime())).In(location).Format(time.RFC3339)
+	if page.Messages[0].Id != id || page.Messages[0].Time != want || read.Time != want || read.TimeZone != page.TimeZone {
+		t.Errorf("list and read times %q and %q, want %q in %q", page.Messages[0].Time, read.Time, want, page.TimeZone)
 	}
 }

@@ -28,6 +28,7 @@ import (
 	"github.com/docopt/docopt-go"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/timezone"
 )
 
 // The control methods ur mail tls calls.
@@ -55,7 +56,7 @@ var _ urMailTlsClient = (*sidecar.MailClient)(nil)
 var (
 	// The caller can't be told from a hosted Harness run's.
 	errUrMailTlsPersonOnly = errors.New("only a person allows a domain whose mail server can't be authenticated, never a program under a harness")
-	errUrMailTlsUntil      = errors.New("--until takes a date to come, as 2027-02-01, or an RFC 3339 time")
+	errUrMailTlsUntil      = errors.New("--until takes a future date or time in the network zone, or a time with an offset")
 	errUrMailTlsDomain     = errors.New("not a domain that mail goes to")
 	// with the core's own text, which an app reads
 	errUrMailTlsUsed = fmt.Errorf("%w: the approval for this domain and this time was used already, and the choice was ended since: name another --until", sidecar.ErrSmtpTlsAllowanceNotKept)
@@ -189,22 +190,21 @@ func urMailTlsMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	}
 }
 
-// The end a person typed: a date as its first moment in UTC, or an RFC 3339 time.
-func urMailTlsUntil(text string) (time.Time, error) {
+// A date ends the allowance at the start of that network day. A
+// supplied offset fixes the instant even across a clock change.
+func urMailTlsUntil(text string, zone *time.Location) (time.Time, error) {
 	text = strings.TrimSpace(text)
-	if at, err := time.Parse(time.DateOnly, text); err == nil {
-		return at, nil
+	if len(text) < len(time.DateOnly) || text[4] != '-' || text[7] != '-' {
+		return time.Time{}, errUrMailTlsUntil
 	}
-	at, err := time.Parse(time.RFC3339, text)
-	if err != nil {
+	at, err := timezone.Parse(text, false, zone)
+	if errors.Is(err, timezone.ErrTimeOffset) {
+		return time.Time{}, err
+	}
+	if err != nil || at.IsZero() {
 		return time.Time{}, errUrMailTlsUntil
 	}
 	return at, nil
-}
-
-// How ur writes an allowance's end.
-func urMailTlsEnd(untilMillis int64) string {
-	return time.UnixMilli(untilMillis).UTC().Format("2006-01-02 15:04 UTC")
 }
 
 func runUrMailTls(ctx context.Context, cli *urCli, options docopt.Opts) error {
@@ -213,6 +213,7 @@ func runUrMailTls(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		params.Domain = urOptionString(options, "<domain>")
 		return endUrMailTls(ctx, cli, params)
 	}
+	clock := cli.mailClock(ctx, params.Network)
 	if options["allow"] != true {
 		reply := &urMailTlsAllowedReply{}
 		if err := cli.callDaemon(ctx, urMethodMailTlsAllowed, params, true, reply); err != nil {
@@ -225,18 +226,18 @@ func runUrMailTls(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		for _, domain := range reply.Domains {
 			end := "with no end"
 			if domain.UntilMillis != 0 {
-				end = "until " + urMailTlsEnd(domain.UntilMillis)
+				end = "until " + clock.text(domain.UntilMillis)
 			}
 			cli.printf("%s  %s\n", domain.Domain, end)
 		}
 		return nil
 	}
-	until, err := urMailTlsUntil(urOptionString(options, "--until"))
+	until, err := urMailTlsUntil(urOptionString(options, "--until"), clock().Location)
 	if err != nil {
 		return err
 	}
 	params.Domain, params.UntilMillis = urOptionString(options, "<domain>"), until.UnixMilli()
-	end := urMailTlsEnd(params.UntilMillis)
+	end := clock.text(params.UntilMillis)
 	confirmed, err := confirmOnTty(cli, fmt.Sprintf("Send mail to %s through a mail server that can't be authenticated, until %s? An active URnetwork edge could read it.", params.Domain, end))
 	if err != nil {
 		return err

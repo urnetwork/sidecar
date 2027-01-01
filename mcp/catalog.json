@@ -10028,6 +10028,9 @@
           "data": {
             "type": "object",
             "properties": {
+              "time_zone": {
+                "type": "string"
+              },
               "messages": {
                 "type": [
                   "null",
@@ -10228,6 +10231,9 @@
           "data": {
             "type": "object",
             "properties": {
+              "time_zone": {
+                "type": "string"
+              },
               "id": {
                 "type": "string"
               },
