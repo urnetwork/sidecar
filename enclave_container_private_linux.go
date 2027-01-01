@@ -92,11 +92,7 @@ func enclavePrivatePipe(uid uint32, output bool) (theirs *os.File, ours *os.File
 // process of the daemon's was made on it (enclaveContainerStarter), so none ends with it.
 func enclavePrivateThread(work func() error) error {
 	done := make(chan error, 1)
-	go func() {
-		// never unlocked, so the thread ends here
-		runtime.LockOSThread()
-		done <- work()
-	}()
+	goOnEndingThread(func() { done <- work() })
 	return <-done
 }
 
