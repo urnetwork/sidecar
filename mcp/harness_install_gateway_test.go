@@ -341,12 +341,12 @@ func TestWideningEditReadsChanged(t *testing.T) {
 	}
 }
 
-// Cursor's gateway is refused because its cloud calls custom endpoints (Q-GW-2).
+// Cursor's gateway is refused because its own servers call custom endpoints (Q-GW-2).
 // A project install, a tier with no model the catalog gave and a model that calls no tools are refused;
 // and a gateway install without --default after one with it is refused rather than leaving the default unsealed.
 func TestCursorGatewayRefused(t *testing.T) {
 	err := HarnessGatewayRefusal(cursorHookHarness)
-	if !errors.Is(err, ErrHarnessGatewayRefused) || !strings.Contains(err.Error(), "cloud") {
+	if !errors.Is(err, ErrHarnessGatewayRefused) || !strings.Contains(err.Error(), "from its own servers") {
 		t.Errorf("cursor: %v", err)
 	}
 	if _, err := PlanHarnessInstall(func() *HarnessInstallArgs {

@@ -406,7 +406,7 @@ func TestGeminiInstallSays(t *testing.T) {
 	if HarnessExportsTelemetry(geminiHookHarness) || HarnessTelemetryNone(geminiHookHarness) == "" {
 		t.Errorf("the exporter: %t %q", HarnessExportsTelemetry(geminiHookHarness), HarnessTelemetryNone(geminiHookHarness))
 	}
-	if err := HarnessGatewayRefusal(geminiHookHarness); !errors.Is(err, ErrHarnessGatewayRefused) || !strings.Contains(err.Error(), "Q-GW-3") {
+	if err := HarnessGatewayRefusal(geminiHookHarness); !errors.Is(err, ErrHarnessGatewayRefused) || !strings.Contains(err.Error(), "Gemini CLI keeps its own models") {
 		t.Errorf("the gateway: %v", err)
 	}
 	// ur uninstall gemini --gateway: no gateway to take out, refused by the same answer before anything is read
@@ -417,7 +417,7 @@ func TestGeminiInstallSays(t *testing.T) {
 		StateDirectory: state,
 		UrPath:         testHarnessUrPath,
 		Ingest:         testGeminiIngest(),
-	}); !errors.Is(err, ErrHarnessGatewayRefused) || !strings.Contains(err.Error(), "Q-GW-3") {
+	}); !errors.Is(err, ErrHarnessGatewayRefused) || !strings.Contains(err.Error(), "Gemini CLI keeps its own models") {
 		t.Errorf("the uninstall: %v", err)
 	}
 	if entries, err := os.ReadDir(state); err != nil || len(entries) != 0 {
