@@ -400,6 +400,16 @@ type supportLogFile interface {
 	Truncate(byteCount int64) error
 }
 
+// A segment on disk, opened O_APPEND.
+type supportLogAppendFile struct {
+	*os.File
+}
+
+// See truncateAppendFile.
+func (self supportLogAppendFile) Truncate(byteCount int64) error {
+	return truncateAppendFile(self.File, byteCount)
+}
+
 // The ring's path for name.
 func (self *SupportLog) path(name string) string {
 	return filepath.Join(self.directory, name)
@@ -903,7 +913,7 @@ func (self *SupportLog) appendWithFileLock(now int64, records []byte) error {
 			return err
 		}
 		newest.byteCount = int64(len(supportLogSegmentMagic))
-		self.current = file
+		self.current = supportLogAppendFile{file}
 		self.segments = append(self.segments, newest)
 	}
 	if self.current == nil {
@@ -912,7 +922,7 @@ func (self *SupportLog) appendWithFileLock(now int64, records []byte) error {
 			newest.appendable = false
 			return err
 		}
-		self.current = file
+		self.current = supportLogAppendFile{file}
 	}
 	count, err := self.current.Write(records)
 	if err != nil {

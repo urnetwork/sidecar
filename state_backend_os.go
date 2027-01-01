@@ -506,7 +506,7 @@ func (self *osAppendFile) Size() (int64, error) {
 
 // ftruncate, after which O_APPEND writes land at the new end.
 func (self *osAppendFile) Truncate(byteCount int64) error {
-	if err := self.file.Truncate(byteCount); err != nil {
+	if err := truncateAppendFile(self.file, byteCount); err != nil {
 		return storeFault(err)
 	}
 	return nil

@@ -15,11 +15,13 @@
 //	api.<domain>, auth.<domain>               sidecartest's FakeApi, api's and the issuer's origins
 //	evs.<domain>, gkm.<domain>                evsservice's and gkmservice's engines on the Net's host, over the
 //	                                         fixture network's state (fixture.go), whose owner's vault holds a record
+//	sockets.<domain>                          404: the companion of a signed browser answers in its place
 //	127.0.0.1                                 /healthz, which a harness polls before it starts, and /fixture.json, the
 //	                                         fixture's ids, which a harness reads; no browser is proxied here
 //
 // Every service answers CORS for the key origin alone, with the lb's lists (warp's cors_origins block, SDK-M4-06), and
-// the key origin's CSP names exactly api, auth, evs and gkm in its connect-src, as production's does.
+// the key origin's CSP names exactly api, auth, evs, gkm and sockets in its connect-src, as production's does beside
+// dns and platform.
 //
 // The proxy takes CONNECT to those names at the TLS port and nothing else, so a browser's request for any other host,
 // its own updates included, is refused here and never leaves the machine.
@@ -75,13 +77,18 @@ var pagestackKeyOriginFiles = map[string]string{
 	"/v1/loader.js":    "text/javascript; charset=utf-8",
 	"/v1/worker.js":    "text/javascript; charset=utf-8",
 	"/v1/sidecar.wasm": "application/wasm",
+	// the programs that a member's page asks for once it needs them, where the harness staged them (stack.mjs)
+	"/v1/sidecar-store.wasm":  "application/wasm",
+	"/v1/sidecar-proof.wasm":  "application/wasm",
+	"/v1/sidecar-tuning.wasm": "application/wasm",
+	"/v1/sidecar-cloud.wasm":  "application/wasm",
 }
 
 // The fixture names under the domain: the page's two origins, the key origin, and the services the key origin's
 // connect-src lists, in its order.
 var (
 	pagestackPageNames    = []string{"ur", "other"}
-	pagestackServiceNames = []string{"api", "auth", "evs", "gkm"}
+	pagestackServiceNames = []string{"api", "auth", "evs", "gkm", "sockets"}
 )
 
 // The lb's CORS lists for a service whose cors_origins name an origin (warp's addCorsHeaders): what the page Worker
@@ -428,6 +435,9 @@ func (self *pagestackHandler) ServeHTTP(writer http.ResponseWriter, request *htt
 		self.serveService(writer, request, self.evs)
 	case "gkm." + domain:
 		self.serveService(writer, request, self.gkm)
+	case "sockets." + domain:
+		// no fixture network has one here. The companion of a signed browser answers in its place (member-fixture.mjs)
+		self.serveService(writer, request, http.NotFoundHandler())
 	case "127.0.0.1":
 		self.serveHarness(writer, request)
 	default:
@@ -483,7 +493,7 @@ func (self *pagestackHandler) servePage(writer http.ResponseWriter, request *htt
 	writer.Write(content)
 }
 
-// The key origin's four files and nothing else, each answer with its CSP.
+// The key origin's files and nothing else, each answer with its CSP.
 func (self *pagestackHandler) serveKeyOrigin(writer http.ResponseWriter, request *http.Request) {
 	writer.Header().Set("Content-Security-Policy", self.csp)
 	writer.Header().Set("Referrer-Policy", "no-referrer")
@@ -508,7 +518,7 @@ func (self *pagestackHandler) serveKeyOrigin(writer http.ResponseWriter, request
 }
 
 // A service, with CORS for the key origin alone, as the lb's cors_origins give it to api, auth, evs and gkm
-// (SDK-M4-06): a preflight from the key origin answers 204 with the lb's lists, and an answer to it carries its
+// (SDK-M4-06), and sockets its own browser_origins: a preflight from the key origin answers 204 with the lb's lists, and an answer to it carries its
 // origin; any other origin, or none, gets no CORS header, so a browser refuses that page the answer.
 func (self *pagestackHandler) serveService(writer http.ResponseWriter, request *http.Request, service http.Handler) {
 	if request.Header.Get("Origin") == self.keyOrigin {
