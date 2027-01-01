@@ -20,7 +20,7 @@ The suite runs in Linux containers on the Mac that builds it, and some tests can
 **The pass on build 1029** (server `e507ad502`, sidecar `3282334b8`, sdk `6bb30d1ea`, 2026-12-27 05:18 to 10:23, by the start of its first and last row) ran the user rows of the schedule in Linux containers on the Mac that builds them, once each and without planned faults. Of 1,341 rows, 1,328 passed, 10 failed, 0 were skipped and 3 did not run. Of the 623 planned tests, 589 passed on every row they have, 9 have a failed row, 0 passed on some rows and lack a result on others, 2 have no row that ran, and 23 cannot pass here: their own test has no row, for the reason in INTEGRATION.md's section 11, whatever their further tests did. 25 tests of those that passed also have a part that is not scheduled, named there. The live legs did not run.
 <!-- /pass -->
 
-That pass was before the join: its plan still held the ten GPLAN cases, none of which could pass here, that owner decision 1599 took out on 2026-12-27.
+That pass still included the ten GPLAN cases. They could not run here and were [retired on 2026-12-27](DESIGN-COMPUTE.md#46-google-ai-plans).
 
 A planned test has passed when all its rows have, those of its further tests among them. The numbers are the cases' own: START's 5 is [START-5](INTEGRATION.md#start-5).
 

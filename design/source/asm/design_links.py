@@ -85,4 +85,5 @@ if __name__ == '__main__':
     check(Path(sys.argv[1]).resolve(), {
         'DESIGN.md': main,
         'DESIGN-DEFER.md': main.with_name('DESIGN-DEFER.md'),
+        'DESIGN-COMPUTE.md': main.with_name('DESIGN-COMPUTE.md'),
     })
