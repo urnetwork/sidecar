@@ -1,4 +1,4 @@
-sidecar 1dc18fbd13dbe5dd1482d53330466fb2ae56fe14
+sidecar 9b01d6641861a415ff9f28875cd3519fe63787f6
 connect f494b5a6fbc4149d76683fffa491d485e67fe1ba
 operator-core ec21a17f123a83bdf375b83dcd8ac6bdb7661bfc
 glog 8d898acaf992ec91702bcc8ced1faed760f4fed7
