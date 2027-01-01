@@ -34,7 +34,7 @@ func TestInstallOffersTheTunHelperAndPutsItLast(t *testing.T) {
 	settings := filepath.Join(home, ".claude.json")
 	run := mac.run
 	mac.run = func(ctx context.Context, argv []string, input []byte) error {
-		if _, err := os.Stat(settings); argv[0] == "sudo" && err != nil {
+		if _, err := os.Stat(settings); filepath.Base(argv[0]) == "sudo" && err != nil {
 			t.Errorf("sudo ran before Claude Code's files were written: %q", argv)
 		}
 		return run(ctx, argv, input)
@@ -44,7 +44,7 @@ func TestInstallOffersTheTunHelperAndPutsItLast(t *testing.T) {
 	}
 	for _, words := range []string{
 		"This computer\n", testTunHelperChecked, "all internet traffic of this computer, other accounts' too",
-		"sudo asks for your password then, and runs:\nsudo mkdir -p ", "sudo launchctl bootstrap system ",
+		"sudo asks for your password then, and runs:\n/usr/bin/sudo /usr/bin/mkdir -p ", "/usr/bin/sudo /usr/bin/launchctl bootstrap system ",
 		"Write these changes to 1 harness's files, seal them and install ur tun's helper?", "ur tun's helper: installed.",
 	} {
 		if !strings.Contains(said(), words) {
@@ -155,7 +155,7 @@ func TestUninstallAndDoctorSeeTheTunHelper(t *testing.T) {
 	note := func(finding urDoctorFinding) bool { return finding.note && !finding.failure }
 	failure := func(finding urDoctorFinding) bool { return finding.failure }
 	see(note, "isn't installed. Run ur tun helper install.")
-	if err := runUrTunHelperStepsAs(t.Context(), mac, []string{"sudo"}, testTunHelperSteps(t, mac)); err != nil {
+	if err := runUrTunHelperStepsAs(t.Context(), mac, false, testTunHelperSteps(t, mac)); err != nil {
 		t.Fatal(err)
 	}
 	see(func(finding urDoctorFinding) bool { return !finding.note && !finding.failure }, "all internet traffic with it where that is turned on")

@@ -62,6 +62,9 @@ func urTunHelperCall(socketPath string, open bool, timeout time.Duration) (*net.
 		if err == nil && open && device == nil {
 			err = errors.New("no descriptor came with it")
 		}
+		if err == nil && open && welcome.Build < tunhelper.OldestBuild {
+			err = errUrTunHelperOld
+		}
 		if err != nil {
 			device.Close()
 			return nil, nil, err
@@ -70,7 +73,7 @@ func urTunHelperCall(socketPath string, open bool, timeout time.Duration) (*net.
 	}()
 	if err != nil {
 		conn.Close()
-		if err == errUrTunHelperNotOurs {
+		if err == errUrTunHelperNotOurs || err == errUrTunHelperOld {
 			return nil, nil, nil, err
 		}
 		return nil, nil, nil, fmt.Errorf("ur's tunnel helper did not answer: %w", err)

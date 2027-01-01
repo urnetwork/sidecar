@@ -6,8 +6,10 @@
 //
 //	interfaces  its unicast addresses, both families: rule 0 reads them all as this device's own (D-BRIDGE-19), and the
 //	            export carves the IPv4 ones
-//	gateways    its gateways
+//	gateways    its gateways, which are those of default routes
 //	resolvers   its DNS servers
+//
+// bridge_local.go says which gateways and resolvers count in the network's own ranges.
 //
 // The watch is IP Helper's change notifications for unicast addresses, routes and interfaces of both families, each a
 // change; a resolver that changes with none of those is the tun's LocalPollInterval's to see. A second one hears of routes
@@ -27,31 +29,24 @@ import (
 
 // This host's addresses: every adapter's but name's, its gateways and its resolvers, but exclude, sorted with no
 // repeats.
-func (self *urTunWindowsSystem) LocalAddresses(name string, exclude []netip.Addr) ([]netip.Addr, error) {
+func (self *urTunWindowsSystem) LocalAddresses(name string, own []netip.Prefix, exclude []netip.Addr) ([]netip.Addr, urTunLocalLoss, error) {
 	adapters, err := self.ipHelper.Adapters()
 	if err != nil {
-		return nil, err
+		return nil, urTunLocalLoss{}, err
 	}
-	addresses := []netip.Addr{}
-	add := func(address netip.Addr) {
-		address = address.Unmap().WithZone("")
-		if address.IsValid() && !address.IsUnspecified() && !slices.Contains(exclude, address) &&
-			!slices.Contains(addresses, address) {
-			addresses = append(addresses, address)
-		}
-	}
+	local := newUrTunLocal(own, exclude)
 	for _, adapter := range adapters {
 		if adapter.name == name {
 			continue
 		}
-		for _, held := range [][]netip.Addr{adapter.addresses, adapter.gateways, adapter.resolvers} {
-			for _, address := range held {
-				add(address)
-			}
+		for _, held := range adapter.addresses {
+			local.addOwn(adapter.luid, held.Addr(), held.Bits())
+		}
+		for _, address := range slices.Concat(adapter.gateways, adapter.resolvers) {
+			local.addNamed(address, local.joined[adapter.luid])
 		}
 	}
-	slices.SortFunc(addresses, netip.Addr.Compare)
-	return addresses, nil
+	return local.sorted(), urTunLocalLoss{}, nil
 }
 
 // One watch's changed, held where IP Helper's callback finds it by its token's address, which the heap does not move.

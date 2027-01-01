@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -18,8 +19,6 @@ const (
 	systemName = "Linux"
 	// a tun's packet has struct virtio_net_hdr in front, as the helper opens it
 	headerByteCount = 10
-	// Names belong to a link, so each account's tunnel has its own.
-	namesOfEach = true
 )
 
 // Nothing is left for the kernel to do.
@@ -29,15 +28,25 @@ func bind(fd int, index int, ipv6 bool) error {
 	return unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_BINDTOIFINDEX, index)
 }
 
-func pingOnce(host string) *exec.Cmd { return exec.Command("ping", "-n", "-c", "1", "-W", "10", host) }
-func pingIpv6(host string) *exec.Cmd { return exec.Command("ping", "-n", "-6", "-c", "3", host) }
+func pingOnce(host string) *exec.Cmd { return system("ping", "-n", "-c", "1", "-W", "10", host) }
+func pingIpv6(host string) *exec.Cmd { return system("ping", "-n", "-6", "-c", "3", host) }
+
+// A program of the system's, by its full path: distributions keep it in different folders.
+func system(name string, args ...string) *exec.Cmd {
+	for _, folder := range []string{"/usr/bin/", "/bin/", "/usr/sbin/"} {
+		if _, err := os.Stat(folder + name); err == nil {
+			return exec.Command(folder+name, args...)
+		}
+	}
+	return exec.Command("/sbin/"+name, args...)
+}
 
 // The names go with the link.
 func nameLeft() error { return nil }
 
 // The interface by which the computer reaches host now, "" for none.
 func wayTo(host string) string {
-	output, _ := exec.Command("ip", "-o", "route", "get", host).Output()
+	output, _ := system("ip", "-o", "route", "get", host).Output()
 	_, rest, _ := strings.Cut(string(output), " dev ")
 	name, _, _ := strings.Cut(rest, " ")
 	return name
@@ -51,7 +60,7 @@ func tryRefused(args []string) error {
 // it, which must not.
 func (self *tunnel) namesGo() (string, error) {
 	asks := func(name string, wait time.Duration) bool {
-		asking := exec.Command("resolvectl", "query", "--cache=no", name)
+		asking := system("resolvectl", "query", "--cache=no", name)
 		if asking.Start() != nil {
 			return false
 		}

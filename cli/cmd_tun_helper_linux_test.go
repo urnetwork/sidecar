@@ -40,12 +40,15 @@ func newTestTunHelperLinux(t *testing.T) *testTunHelperLinux {
 	}
 	self := &testTunHelperLinux{}
 	self.urTunHelperLinux = &urTunHelperLinux{
+		tools:       testSystemToolsAt(),
 		uid:         1000,
 		root:        root,
 		administers: func() bool { return true },
 		executable:  func() (string, error) { return filepath.Join(root, "ur", "ur"), nil },
 		build:       func() (int, error) { return tunhelper.Build, nil },
-		run:         self.do,
+		run: func(ctx context.Context, argv []string, input []byte) error {
+			return self.do(ctx, testSystemToolNames(t, argv), input)
+		},
 	}
 	return self
 }
@@ -81,7 +84,7 @@ func (self *testTunHelperLinux) all(t *testing.T, steps []*urTunHelperStep, err 
 		t.Fatal(err)
 	}
 	self.ran = nil
-	return runUrTunHelperStepsAs(context.Background(), self.urTunHelperLinux, []string{"sudo"}, steps)
+	return runUrTunHelperStepsAs(context.Background(), self.urTunHelperLinux, false, steps)
 }
 
 func TestTunHelperLinuxInstallsAndRemoves(t *testing.T) {
@@ -129,6 +132,27 @@ func TestTunHelperLinuxInstallsAndRemoves(t *testing.T) {
 	}
 	if _, err := os.Lstat(place.program()); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the program: %v", err)
+	}
+}
+
+// Every step of the helper's on Linux, and what it asks systemd, with a planted program of each name first on PATH.
+func TestNoPathChoosesWhatTheHelpersStepsRun(t *testing.T) {
+	for silent, want := range map[bool]string{false: "sudo systemctl enable ", true: "sudo -n systemctl enable "} {
+		tools := newTestSystemTools(t, "linux", testSystemToolDoes{"sudo": testSudo, "systemctl": "exit 0", "install": "", "tee": "", "chmod": "", "mv": "", "rm": ""})
+		root := newTestTunHelperLinux(t).root
+		place, err := newUrTunHelperLinux("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		linux := place.(*urTunHelperLinux)
+		linux.root, linux.executable = root, func() (string, error) { return filepath.Join(root, "ur", "ur"), nil }
+		if _, err := linux.unitProperties(t.Context(), linux.socket()); err != nil {
+			t.Error(err)
+		}
+		tools.runHelperSteps(linux, silent)
+		if ran := tools.require(); !slices.ContainsFunc(ran, func(line string) bool { return strings.HasPrefix(line, want) }) {
+			t.Errorf("no %q among %q", want, ran)
+		}
 	}
 }
 

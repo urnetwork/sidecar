@@ -30,7 +30,9 @@ const (
 	// The protocol of this file. Every later helper and every later ur speak it too, so either end may be older.
 	Protocol = 1
 	// This helper's number, one more with each change to it, so that ur knows an older one.
-	Build = 3
+	Build = 4
+	// The oldest helper that knows which ranges are the network's own. ur opens no tunnel by an older one.
+	OldestBuild = 4
 	// The tunnel's MTU, connect's.
 	Mtu = 1280
 
@@ -40,8 +42,10 @@ const (
 	// a device's 8, the translator's, and the one that ur gives the tunnel where a family has none
 	addressMaxCount = 10
 	routeMaxCount   = 1024
-	zoneMaxCount    = 8
-	keepMaxCount    = 256
+	// each network's block, the one that it replaces, and the translator's range
+	ownMaxCount  = 32
+	zoneMaxCount = 8
+	keepMaxCount = 256
 )
 
 // Why default traffic is not on the tunnel, in Done. Once it is on, a default route that goes away is no reason: a computer
@@ -92,6 +96,8 @@ type Set struct {
 	Addresses []netip.Addr `json:"addresses"`
 	// What goes into the tunnel.
 	Routes []netip.Prefix `json:"routes"`
+	// The ranges in which the network's own devices have their addresses (own.go).
+	Own []netip.Prefix `json:"own,omitempty"`
 	// Whose names Resolver answers.
 	Zones    []string   `json:"zones"`
 	Resolver netip.Addr `json:"resolver"`
@@ -125,7 +131,8 @@ type Refusal struct {
 
 // Set's answer.
 type Done struct {
-	// How many routes were left to another interface that has them.
+	// How many routes were left to another interface that has them, whole or in part. On macOS also how many of the local
+	// network's lead nowhere, since their router's address is in the tunnel.
 	LeftCount int `json:"left_count"`
 	// How many changes the system refused. The next Set tries them again.
 	FailedCount int `json:"failed_count"`
@@ -182,6 +189,25 @@ func PartOfDefault(to netip.Prefix) bool {
 	return 0 < to.Bits() && to.Bits() < 8 && !to.Addr().IsMulticast() && !privateSpace6.Contains(to.Addr())
 }
 
+// The two halves of a range, which win over it, or a single address itself.
+func Halves(to netip.Prefix) []netip.Prefix {
+	if to.IsSingleIP() {
+		return []netip.Prefix{to}
+	}
+	upper := to.Addr().AsSlice()
+	upper[to.Bits()/8] |= 0x80 >> (to.Bits() % 8)
+	second, _ := netip.AddrFromSlice(upper)
+	return []netip.Prefix{netip.PrefixFrom(to.Addr(), to.Bits()+1), netip.PrefixFrom(second, to.Bits()+1)}
+}
+
+func covered(ranges []netip.Prefix, to netip.Prefix) bool {
+	return slices.ContainsFunc(ranges, func(one netip.Prefix) bool { return contains(one, to) })
+}
+
+func contains(wide netip.Prefix, to netip.Prefix) bool {
+	return wide.Bits() <= to.Bits() && wide.Contains(to.Addr())
+}
+
 // Whether the tunnel may have address: a private one.
 func AddressAllowed(address netip.Addr) bool {
 	return slices.ContainsFunc(privateSpace, func(space netip.Prefix) bool { return space.Contains(address) })
@@ -229,7 +255,9 @@ func (self *Set) Check() error {
 		return errors.New("a resolver that is not private")
 	case slices.ContainsFunc(self.Addresses, func(address netip.Addr) bool { return !AddressAllowed(address) }):
 		return errors.New("an address that is not private")
-	case slices.ContainsFunc(self.Routes, func(route netip.Prefix) bool { return !RouteAllowed(route) }):
+	case ownMaxCount < len(self.Own):
+		return errors.New("too many ranges of the network's own")
+	case slices.ContainsFunc(slices.Concat(self.Routes, self.Own), func(route netip.Prefix) bool { return !RouteAllowed(route) }):
 		return errors.New("a route out of bounds")
 	case slices.ContainsFunc(self.Zones, func(zone string) bool { return !ZoneAllowed(zone) }):
 		return errors.New("a zone out of bounds")

@@ -23,6 +23,10 @@
 # folder to copy to another computer. With all behind it, it asks nothing and does every part but 5. The network then goes
 # and comes back by the command in TRY_NETWORK, which gets the word off and then the word on, and without one 4 is left out.
 set -eu
+# the system's own programs, and Go by its folder: no other runs as root, or gets the password
+go=$(go env GOROOT 2> /dev/null || true)
+PATH=/usr/bin:/bin:/usr/sbin:/sbin${go:+:$go/bin}
+export PATH
 case "${1:-}" in "" | all | undo) ;; *) echo "It takes all, undo or nothing."; exit 2 ;; esac
 [ "$(uname)" = Linux ] && [ -d /run/systemd/system ] || { echo "This is for a Linux that systemd runs."; exit 1; }
 [ "$(id -u)" != 0 ] || { echo "Run it as yourself. It asks sudo for the steps that need root."; exit 1; }

@@ -308,11 +308,22 @@ func TestBridgeEgressRuleFourIsTheAllowAllWithoutADocument(t *testing.T) {
 	document.expectDeny("untagged under a document", egressTestFlow(egressTestUntagged, connect.IpProtocolTcp, lan))
 }
 
-// Rule 5: loopback, link-local, multicast and unspecified destinations are denied once rule 4 does not pass them.
+// What is for a group or for every host of the link is denied in every network, one without a document too: an exit takes
+// answers from the address alone that a packet went to, so none would arrive.
+func TestBridgeEgressDeniesWhatIsForManyHosts(t *testing.T) {
+	for _, posture := range []device.PostureState{device.PostureEnforcingDocument, device.PostureEnforcingNoDocument} {
+		test := newEgressTest(t, device.BridgePolicyProfileHost, posture, egressTestFixture())
+		for _, to := range []string{"224.0.0.5:80", "239.255.255.250:1900", "255.255.255.255:9", "[ff02::fb]:5353", "[::ffff:224.0.0.5]:80"} {
+			test.expectDeny(to, egressTestFlow(egressTestUntagged, connect.IpProtocolUdp, to))
+		}
+	}
+}
+
+// Rule 5: loopback, link-local and unspecified destinations are denied once rule 4 does not pass them.
 func TestBridgeEgressRuleFiveDeniesLoopbackAndLinkLocal(t *testing.T) {
 	document := newEgressTest(t, device.BridgePolicyProfileHost, device.PostureEnforcingDocument, egressTestFixture())
 	noDocument := newEgressTest(t, device.BridgePolicyProfileHost, device.PostureEnforcingNoDocument, egressTestFixture())
-	for _, to := range []string{"127.0.0.9:80", "169.254.1.1:80", "224.0.0.5:80", "[fe80::1]:80", "[::1]:80"} {
+	for _, to := range []string{"127.0.0.9:80", "169.254.1.1:80", "[fe80::1]:80", "[::1]:80"} {
 		document.expectDeny(to, egressTestFlow(egressTestUntagged, connect.IpProtocolTcp, to))
 		noDocument.expectPass(to, egressTestFlow(egressTestUntagged, connect.IpProtocolTcp, to),
 			egressTestTag(egressTestUntagged, []byte{device.BridgeRuleAllowAll}))

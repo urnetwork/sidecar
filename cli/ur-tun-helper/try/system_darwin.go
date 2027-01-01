@@ -16,8 +16,6 @@ const (
 	systemName = "macOS"
 	// a utun's packet has its family in front
 	headerByteCount = 4
-	// A name has one file in /etc/resolver, which the first account's tunnel has.
-	namesOfEach = false
 )
 
 // The family stays as it came.
