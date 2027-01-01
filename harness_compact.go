@@ -338,7 +338,7 @@ func (self *harnessAgent) compactByEntry(ctx context.Context, nodes []*harnessCo
 		defer self.stateLock.Unlock()
 		return self.leafNodeId
 	}()
-	entryId = NewHarnessPiEntryId()
+	entryId = self.entryIds.next()
 	if firstKept == "" {
 		// a retain-none compaction names itself, as Pi's does
 		firstKept = entryId
@@ -396,7 +396,7 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 	if trial != nil || mode == harnessAdvisoryDelivery || mode == harnessAdvisoryJudge {
 		leaf = systemNodeId
 	}
-	request := NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), leaf, self.harness.clock.Now(),
+	request := NewHarnessPiCustomMessageEntry(self.entryIds.next(), leaf, self.harness.clock.Now(),
 		harnessCompactionCustomType, instruction, false)
 	marks, err := self.run.Marks()
 	if err != nil {
@@ -616,7 +616,7 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 			}
 			self.emitResponseUsage(model, &harnessResponseUsage{Call: usage, RunNanoUsd: total, Billing: harnessMeterBilling(selection.Entry)}, meter)
 		}
-		ent := NewHarnessPiUsageEntry(NewHarnessPiEntryId(), inputNodeId, self.harness.clock.Now(),
+		ent := NewHarnessPiUsageEntry(self.entryIds.next(), inputNodeId, self.harness.clock.Now(),
 			usageKind, "", model, harnessPiUsageOf(usage))
 		ent.object.set(harnessResponseUsageMember, usage)
 		// a stopped call's context has ended, and what it cost is kept all the same, as its answer is below
@@ -633,7 +633,7 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 		answered := err == nil && failure == nil && text.Len() != 0
 		receipt.cut = !answered
 		if answered {
-			answer := NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), inputNodeId, self.harness.clock.Now(),
+			answer := NewHarnessPiCustomMessageEntry(self.entryIds.next(), inputNodeId, self.harness.clock.Now(),
 				harnessCompactionCustomType, text.String(), false)
 			if journalErr := journal(context.WithValue(context.WithoutCancel(ctx), harnessTurnAppendKey{}, receipt), answer); journalErr != nil {
 				answered = false
@@ -660,7 +660,7 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 		if err := trial.finish(self, text.String()); err != nil {
 			return "", err
 		}
-		receipt := NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), inputNodeId, self.harness.clock.Now(), "ur-program-refine", trial.receipt, false)
+		receipt := NewHarnessPiCustomMessageEntry(self.entryIds.next(), inputNodeId, self.harness.clock.Now(), "ur-program-refine", trial.receipt, false)
 		if err := journal(ctx, receipt); err != nil {
 			return "", err
 		}

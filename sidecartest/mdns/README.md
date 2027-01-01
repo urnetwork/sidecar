@@ -26,7 +26,18 @@ To also check config rereads on the same running proxy, use the bounded two-minu
 
 This profile keeps the daemon, proxy, TUN and service input in place across two native one-minute polls. Writing `enable-reflector=yes` must produce the daemon reason, disable the TUN's mDNS setting in private systemd-resolved and suppress replies to captured IPv4 and IPv6 questions. Writing `enable-reflector=no` must restore that link setting, fresh announcements and both families' legacy and ordinary multicast socket replies.
 
-The optional workspace argument locates the `sidecar`, `connect`, `operator-core`, `glog` and `gvisor` Git repositories. It defaults to the parent of this Sidecar checkout. Each Git repository must contain the commit listed in [source-pins.txt](source-pins.txt). The runner archives those commits into fresh scratch, inserts the checksummed test sources, and builds offline with the local Go toolchain and populated module cache. Go 1.27.4 was used for qualification. The packet test uses the kernel's IPv4 and IPv6 TUN support.
+Use the optional workspace argument to find the six sibling Git checkouts listed in [source-pins.txt](source-pins.txt). It defaults to the parent of this checkout. Packet and watch profiles use the same candidate. The launcher archives each commit into scratch and builds the CLI with its own test sources, Go 1.27.5, and a populated offline module cache. The packet test uses the kernel's IPv4 and IPv6 TUN support.
+
+On Linux, `make check` runs `make check-mdns` to compare the source lists, checksums and package names in this checkout. To verify the pinned sources, compile the tests, check the selectors and run just the decoder without creating a network namespace, run both commands below.
+
+```sh
+./sidecartest/mdns/run.sh --build-only
+./sidecartest/mdns/run.sh --build-only --watch-lifecycle
+```
+
+When the candidate changes, update the source list and compile its CLI tests with CGO disabled before refreshing the two manifests. Recheck both lists against the archived candidate. Collect fresh receipts from all five native profiles before recording qualification.
+
+To reproduce the earlier qualification, export the whole Sidecar tree at `e05822d1c0122374732f11d122f68fd0a5836187` to a separate directory. Use its launcher, its manifests, the original Go 1.27.4 toolchain and an explicit workspace containing its pinned revisions. Keep those receipts separate.
 
 Use an executable scratch filesystem outside `/run`, selected by `TMPDIR` if needed. The private namespace replaces `/run` with its own filesystem. The namespace phase requires the Linux TUN clone device, noninteractive sudo, util-linux mount and namespace tools, iproute2, D-Bus and systemd-resolved with `resolvectl`. The launcher runs the decoder check before starting the bounded private network, mount, PID and UTS namespaces. The namespace has its own resolver files and bus and creates only the loopback and veth fixtures before Sidecar opens the TUN.
 
@@ -42,7 +53,7 @@ The watch profile enrolls two devices in the signed fixture network. A fixture g
 
 Each resolved address carries application traffic to a TCP port and a QUIC port chosen by the fixture service. The daemon mints child clients and signs window delegations. The private fixture supplies the contract issuer and verifies an issued delegated data contract. QUIC verifies the fixture's TLS certificate and uses a 1200-byte Initial payload on the 1280-byte TUN. Separate UDP exchanges check both addresses with 16-byte and 1200-byte payloads.
 
-The same OS browse verifies withdrawal after unshare and after a signed policy change. An independent service stays visible through both. The watch profile uses [its own source pins](watch-source-pins.txt) and writes `watch-evidence.sha256` after a pass.
+The same OS browse verifies withdrawal after unshare and after a signed policy change. An independent service stays visible through both. The watch profile writes `watch-evidence.sha256` after a pass.
 
 ```sh
 ./sidecartest/mdns/run.sh --watch-peer-loss

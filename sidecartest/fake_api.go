@@ -173,6 +173,7 @@ type FakeApi struct {
 	mailEnabledTimes map[sidecar.Id]int64
 	// networks whose posted statements go to another api's log (RouteConfigDelta)
 	configDeltaRoutes map[sidecar.Id]fakeApiConfigDeltaRoute
+	leaves            *LeaveAttempts
 	// each network's log on its way here (fake_api_log_move.go)
 	logMoves    map[sidecar.Id]*fakeApiLogMove
 	logMoveGate func(step string, after bool) bool

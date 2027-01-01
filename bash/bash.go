@@ -67,6 +67,8 @@ type Args struct {
 	// The time date and touch take, and the zone they write it in. Nil for the system's.
 	Now  func() time.Time
 	Zone *time.Location
+	// Look up the caller's zone only when a command needs it.
+	OwnZone func() *time.Location
 	// Nil is empty.
 	Stdin  io.Reader
 	Stdout io.Writer
@@ -127,6 +129,7 @@ func newShell(args *Args) *shell {
 		host:       cmp.Or(args.Host, "ur"),
 		now:        args.Now,
 		zone:       args.Zone,
+		ownZone:    args.OwnZone,
 		builtins:   args.Builtins,
 		columns:    args.Columns,
 		crashed:    args.Crashed,

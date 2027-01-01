@@ -312,6 +312,11 @@ func computeStageFirstInterval(env operator.Env, ctx context.Context, tx operato
 	if update.RowsAffected != 1 {
 		return fmt.Errorf("%w: the original interval changed during transfer", ErrComputeOpArgs)
 	}
+	if accounts := ComputeAgentAccounts(); accounts != nil {
+		if err := accounts.TransferInTx(ctx, tx, source, &newOp); err != nil {
+			return err
+		}
+	}
 	swapped, err := computeProjectionIntervalTransfer(env, ctx, settings, source.NetworkId, transfer, computeProjectionIntervalSwapScript, previous)
 	if err == nil && !swapped {
 		return errComputeFirstIntervalHeld

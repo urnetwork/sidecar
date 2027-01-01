@@ -60,8 +60,8 @@ func harnessModelChangeStrength(entry *HarnessPiEntry) HarnessStrength {
 }
 
 // A model_change entry naming the strength the run started with.
-func newHarnessStrengthChangeEntry(parentId string, now time.Time, change *HarnessPiModelChange, strength HarnessStrength) *HarnessPiEntry {
-	entry := NewHarnessPiModelChangeEntry(NewHarnessPiEntryId(), parentId, now, change)
+func newHarnessStrengthChangeEntry(id string, parentId string, now time.Time, change *HarnessPiModelChange, strength HarnessStrength) *HarnessPiEntry {
+	entry := NewHarnessPiModelChangeEntry(id, parentId, now, change)
 	entry.object.set(harnessModelChangeStrengthMember, string(strength.effective()))
 	return entry
 }
@@ -127,7 +127,7 @@ func (self *harnessAgent) changeSelection(ctx context.Context, selection *InferC
 	if budget := harnessToolBudget(settings, selection.Entry); !(strength == HarnessStrengthStrong && tools.small) && tokens > budget {
 		return harnessSelectionRefusal(selection, "the run's tools and skill take %d tokens, past the model's tool budget of %d", tokens, budget)
 	}
-	change := newHarnessStrengthChangeEntry(leaf, self.harness.clock.Now(), &HarnessPiModelChange{
+	change := newHarnessStrengthChangeEntry(self.entryIds.next(), leaf, self.harness.clock.Now(), &HarnessPiModelChange{
 		Provider: selection.Entry.Provider, ModelId: selection.Name, PreviousModelId: previous, ChangedBy: changedBy,
 	}, strength)
 	cacheBreak := InferCacheBreakModelChange
@@ -170,7 +170,7 @@ func (self *harnessAgent) newStrengthPatch(parentId string) *HarnessPiEntry {
 		return slices.Clone(self.strengthPatchSections)
 	}()
 	now := self.harness.clock.Now()
-	return NewHarnessPiMessageEntry(NewHarnessPiEntryId(), parentId, now, NewHarnessPiSystemMessage(sections, nil, now.UnixMilli()))
+	return NewHarnessPiMessageEntry(self.entryIds.next(), parentId, now, NewHarnessPiSystemMessage(sections, nil, now.UnixMilli()))
 }
 
 // The strength a reopened run is in: its path's newest model_change's, strong where none names one.

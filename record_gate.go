@@ -203,7 +203,7 @@ func (self *ApprovalGate) Authorize(ctx context.Context, action *SidecarAction, 
 	if outsideAssistantAsks(ctx) {
 		action.asksPerson = true
 	}
-	if approvalAsksSessionYes(stored.Action) {
+	if approvalAsksSessionYes(stored.Action) || agentMailAction(stored.Action) {
 		// a yes that holds for the rest of the session is the person's own (record_approval_session.go)
 		action.asksPerson = true
 	}

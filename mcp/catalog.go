@@ -15,8 +15,7 @@
 // compute tool registered and still listed passes, and the review phase prunes the list. Every registered tool is held
 // to its row, listed or not. A registered evs or search tool that reports nothing to McpGuard fails it as well
 // (mcpCatalogGuarded), since §16.6's repo rows judge only what a tool reports, and so does a tool whose uses differ from
-// its row: mail_send takes uses and every other tool none (owner decision 613), so an agent asks for a template
-// through mail_send alone and every other O tool files one use.
+// its row. The agent cannot request multiple uses. The person alone chooses the scope of a mail approval.
 //
 // Safe for concurrent use; registration happens before serving.
 
@@ -201,9 +200,8 @@ var mcpCatalogDesign = []mcpCatalogDesignTool{
 	{name: "evs_delete", tier: McpTierWrite, mayAct: true, owner: "MCP-M3-13"},
 	{name: "mail_list", tier: McpTierRead, owner: "MCP-M7-01"},
 	{name: "mail_read", tier: McpTierRead, owner: "MCP-M7-01"},
-	// mail_send(..., uses?): the one tool an agent asks for a template by (owner decision 613), its handler handing
-	// McpUses to MailSendArgs.Uses
-	{name: "mail_send", tier: McpTierWrite, mayAct: true, multiUse: true, owner: "MCP-M7-01"},
+	// A person, never a tool argument, chooses whether the first mail approval holds for this session.
+	{name: "mail_send", tier: McpTierWrite, mayAct: true, owner: "MCP-M7-01"},
 	{name: "mail_aliases", tier: McpTierRead, owner: "MCP-M7-01"},
 	{name: "mail_alias_create", tier: McpTierOutward, owner: "MCP-M7-01"},
 	{name: "mail_alias_delete", tier: McpTierOutward, owner: "MCP-M7-01"},
@@ -359,7 +357,7 @@ func checkMcpCatalogAgainst(catalog *McpCatalog, designTable []mcpCatalogDesignT
 		case design.multiUse && !tool.multiUse:
 			errs = append(errs, fmt.Sprintf("%s takes no uses, which §16.5 gives it (owner decision 613; McpToolSpec.MultiUse)", design.name))
 		case !design.multiUse && tool.multiUse:
-			errs = append(errs, fmt.Sprintf("%s takes uses, which §16.5 gives mail_send alone (owner decision 613)", design.name))
+			errs = append(errs, fmt.Sprintf("%s takes uses beyond its catalog row", design.name))
 		}
 	}
 	for name := range registered {

@@ -3,6 +3,14 @@
 set -euo pipefail
 umask 077
 
+stage=run
+case ${1:-} in
+    --check-inputs | --build-only)
+        stage=${1#--}
+        shift
+        ;;
+esac
+
 profile=packets
 sandbox_timeout=140s
 source_pins=source-pins.txt
@@ -20,7 +28,6 @@ case ${1:-} in
         if [[ $profile == watch-partition ]]; then
             sandbox_timeout=240s
         fi
-        source_pins=watch-source-pins.txt
         checksums=watch.sha256
         test_sources=(
             cli/daemon_config_test.go
@@ -31,13 +38,36 @@ case ${1:-} in
         shift
         ;;
 esac
-if [[ $# -gt 1 || ${1:-} == -* || $(id -u) == 0 ]]; then
-    echo 'usage from an ordinary user: sidecartest/mdns/run.sh [--reflector-poll | --watch-lifecycle | --watch-peer-loss | --watch-partition] [workspace]' >&2
+if [[ $# -gt 1 || ${1:-} == -* || ( $stage == run && $(id -u) == 0 ) ]]; then
+    echo 'usage from an ordinary user: sidecartest/mdns/run.sh [--check-inputs | --build-only] [--reflector-poll | --watch-lifecycle | --watch-peer-loss | --watch-partition] [workspace]' >&2
     exit 2
 fi
 
 fixture=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 repo=$(cd -- "$fixture/../.." && pwd -P)
+# Check the exact list, including the paths, against both this checkout and
+# the archived candidate. No test files are copied over the candidate.
+check_inputs() {
+    local source=$1 controls=$2 file package
+    (
+        cd -- "$source"
+        sha256sum "${test_sources[@]}"
+        cd -- "$controls"
+        sha256sum sidecartest/mdns/private.sh "sidecartest/mdns/$source_pins"
+    ) | diff -u "$controls/sidecartest/mdns/$checksums" -
+    for file in cli/bridge_discovery_app.go "${test_sources[@]}"; do
+        package=${file%%/*}
+        if ! grep -qx "package $package" "$source/$file"; then
+            printf 'Expected package %s in %s\n' "$package" "$file" >&2
+            exit 1
+        fi
+    done
+}
+
+check_inputs "$repo" "$repo"
+if [[ $stage == check-inputs ]]; then
+    exit 0
+fi
 workspace=$(cd -- "${1:-$repo/..}" && pwd -P)
 scratch=$(cd -- "${TMPDIR:-/tmp}" && pwd -P)
 if [[ $scratch == /run || $scratch == /run/* ]]; then
@@ -69,12 +99,8 @@ trap 'rm -rf -- "$inputs" "$source_tree"; rm -f -- "$receipt/cli.test"' EXIT
 mkdir "$inputs"
 (
     cd -- "$repo"
-    tar -cf - "${test_sources[@]}" sidecartest/mdns/private.sh "sidecartest/mdns/$source_pins" "sidecartest/mdns/$checksums"
+    tar -cf - sidecartest/mdns/private.sh "sidecartest/mdns/$source_pins" "sidecartest/mdns/$checksums"
 ) | tar -xf - -C "$inputs"
-(
-    cd -- "$inputs"
-    sha256sum -c "sidecartest/mdns/$checksums"
-)
 if [[ $profile != watch-* ]]; then
     for name in lo mdns-lan mdns-peer ur-mdns; do
         touch "$receipt/$name.pcap"
@@ -99,22 +125,12 @@ if ! materialize_sources > "$receipt/source.log" 2>&1; then
     exit 1
 fi
 test -f "$source_tree/sidecar/cli/go.mod"
-for source in "${test_sources[@]}"; do
-    if [[ $source == cli/daemon_config_test.go ]]; then
-        (
-            cd -- "$source_tree/sidecar"
-            sha256sum -c --status <<< 'bbcd520f2b1edbc89355d58b1d9d72186c7f8d77ee8f541d909ae76dc6989ce6  cli/daemon_config_test.go'
-        )
-    else
-        test ! -e "$source_tree/sidecar/$source"
-    fi
-    install -m 0644 "$inputs/$source" "$source_tree/sidecar/$source"
-done
+check_inputs "$source_tree/sidecar" "$inputs"
 if ! (
     cd -- "$source_tree/sidecar/cli" &&
     env GOENV=off GOWORK=off GOFLAGS= GOPROXY=off GOPRIVATE= GONOPROXY= GOSUMDB=off \
         GOVCS='*:off' GOTOOLCHAIN=local CGO_ENABLED=0 \
-        go test -c -p 2 -o "$receipt/cli.test" .
+        go test -c -mod=readonly -trimpath -p 2 -o "$receipt/cli.test" .
 ) > "$receipt/build.log" 2>&1; then
     cat "$receipt/build.log" >&2
     exit 1
@@ -124,6 +140,18 @@ decoder=TestLinuxMdnsCaptureUsesUdpLength
 "$receipt/cli.test" -test.count=1 -test.timeout=8s -test.v \
     -test.run="^$decoder$" > "$receipt/decoder.log" 2>&1
 require_pass "$decoder" "$receipt/decoder.log"
+
+if [[ $stage == build-only ]]; then
+    "$receipt/cli.test" -test.list '^TestLinuxDiscovery' > "$receipt/tests.txt"
+    for name in TestLinuxDiscoveryProxyPacketsStayOnPrivateTun \
+        TestLinuxDiscoveryWatchLifecycleOnPrivateTun \
+        TestLinuxDiscoveryWatchWithdrawsAfterPeerLoss \
+        TestLinuxDiscoveryWatchWithdrawsDuringPeerPartition; do
+        grep -Fx "$name" "$receipt/tests.txt"
+    done
+    echo "Build and decoder passed. No native profile ran."
+    exit 0
+fi
 
 namespaces=()
 for namespace in net mnt pid uts; do

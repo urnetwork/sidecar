@@ -49,7 +49,7 @@ func TestSupportLogSegmentOnDiskIsCut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var segment supportLogFile = supportLogAppendFile{opened}
+	var segment supportLogFile = supportLogAppendFile{File: opened}
 	defer segment.Close()
 	if _, err := segment.Write([]byte("record|torn")); err != nil {
 		t.Fatal(err)

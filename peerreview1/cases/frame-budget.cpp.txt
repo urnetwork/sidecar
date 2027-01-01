@@ -1,0 +1,64 @@
+// Timing model for linux 58597c3476c5, app/tests/ComputeBarTest.cpp, lines 55–66.
+// Compile as C++17 with assertions enabled. There is no display or sleeping.
+// Only the GLib timer and frame clock are simulated. They add their costs to
+// a counter. All durations below are milliseconds.
+#include <cassert>
+#include <cstdio>
+#include <functional>
+
+int budget = 0;
+int draw_cost = 0;
+int checks = 0;
+int rounds = 0;
+constexpr int TRUE = 1;
+
+namespace Glib {
+struct Timer {
+  template <typename F> void connect_once(F fn, unsigned delay) {
+    budget += delay;
+    fn();
+  }
+};
+Timer signal_timeout() { return {}; }
+}  // namespace Glib
+
+void g_main_context_iteration(void*, int) { assert(false); }
+
+namespace urnw::testing {
+void DrawFrames(int count) {
+  assert(count == 4);
+  ++rounds;
+  budget += draw_cost;
+}
+}  // namespace urnw::testing
+
+void Settle(unsigned millis = 300) {
+  bool isOver = false;
+  Glib::signal_timeout().connect_once([&isOver] { isOver = true; }, millis);
+  while (!isOver) g_main_context_iteration(nullptr, TRUE);
+  urnw::testing::DrawFrames(4);
+}
+
+// Settles until something holds, for 10 seconds at most: a busy computer opens a page late.
+bool SettleUntil(const std::function<bool()>& holds) {
+  for (int waited = 0; waited < 100 && !holds(); ++waited) Settle(100);
+  return holds();
+}
+
+int main() {
+  for (int delay : {0, 64, 1200, 10000}) {
+    budget = checks = rounds = 0;
+    draw_cost = delay;
+    const bool found = SettleUntil([] {
+      ++checks;
+      return false;
+    });
+    std::printf("draw cost %d ms, checks %d, iterations %d, wait budget %d ms, found %d\n",
+                delay, checks, rounds, budget, int(found));
+    assert(!found && checks == 101 && rounds == 100);
+    assert(budget == 100 * (100 + delay));
+  }
+  budget = rounds = 0;
+  assert(SettleUntil([] { return true; }));
+  assert(budget == 0 && rounds == 0);
+}

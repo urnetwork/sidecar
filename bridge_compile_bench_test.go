@@ -26,6 +26,8 @@ func newTestBridgeCompileBenchNet(b *testing.B, deviceCount int) *testBridgeComp
 		hostBits := uint32(256 + i/250*256 + i%250 + 1)
 		self.mustPost(device, bridge.SignedType_SIGNED_BRIDGE_ADDRESS, self.bridgeAddress(device, testBridgeIpv4(100, 80, byte(hostBits>>8), byte(hostBits))))
 		self.bind(device, 1)
+		// The view reads the live head. Only replay tests need the earlier snapshots.
+		clear(self.statesAt)
 		if i == 0 {
 			self.host = device
 		}

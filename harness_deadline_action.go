@@ -277,7 +277,7 @@ func (self *harnessAgent) recordTimedPark(view HarnessParkedCall) error {
 	if err != nil {
 		return err
 	}
-	entry := NewHarnessPiCustomEntry(NewHarnessPiEntryId(), leaf, self.harness.clock.Now(), harnessTimedParkEntry, data)
+	entry := NewHarnessPiCustomEntry(self.entryIds.next(), leaf, self.harness.clock.Now(), harnessTimedParkEntry, data)
 	return self.appendJournalNode(self.lifeCtx, entry, nil, false, "", nil)
 }
 

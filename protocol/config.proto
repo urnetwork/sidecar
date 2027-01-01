@@ -311,6 +311,14 @@ message ServiceSettings {
                                        //   policy's `roles` (§8.5) with RoleRights (§7.5)
   GoAppsMode go_apps = 14;             // on (CO-201)
   DirectLinksMode direct_links = 15;   // on (D-PROTO-10)
+  NetworkTimeZone time_zone = 16;      // none until a device sets it (CO-265); no server ever learns it
+}
+
+// The time zone that a person and a model read and write times in, one for the whole network (CO-265). It rides heads
+// only and compiles into no row, so it stays ciphertext to every server.
+message NetworkTimeZone {
+  string name = 1;                     // an IANA name, such as America/Chicago
+  int64 set_at_ms = 2;                 // since when, by the clock of the device that set it
 }
 
 enum VersioningMode {

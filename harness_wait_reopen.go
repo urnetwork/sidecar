@@ -113,7 +113,7 @@ func (self *harnessParkedCalls) keep(entry *harnessParkedCall, view HarnessParke
 	}
 	data, err := json.Marshal(record)
 	if err == nil {
-		journaled := NewHarnessPiCustomEntry(NewHarnessPiEntryId(), entry.askedAt, self.harness.clock.Now(), harnessParkedCallEntry, data)
+		journaled := NewHarnessPiCustomEntry(agent.entryIds.next(), entry.askedAt, self.harness.clock.Now(), harnessParkedCallEntry, data)
 		err = agent.appendJournalNode(agent.lifeCtx, journaled, nil, false, "", nil)
 	}
 	if err == nil {

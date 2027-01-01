@@ -515,7 +515,7 @@ func (self *harnessAgent) journalReading(ctx context.Context, reading *harnessRe
 	self.stateLock.Lock()
 	leaf := self.leafNodeId
 	self.stateLock.Unlock()
-	entry := NewHarnessPiCustomEntry(NewHarnessPiEntryId(), leaf, self.harness.clock.Now(), harnessDeadlineEntry, data)
+	entry := NewHarnessPiCustomEntry(self.entryIds.next(), leaf, self.harness.clock.Now(), harnessDeadlineEntry, data)
 	return self.appendJournalNode(ctx, entry, nil, false, "", nil)
 }
 

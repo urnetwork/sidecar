@@ -48,6 +48,8 @@ import (
 const (
 	// One yes for several uses.
 	StandingApprovalTemplate StandingApprovalKind = "template"
+	// An explicit choice for future mail in a single connected session.
+	StandingApprovalMailSession StandingApprovalKind = "mail_session"
 	// "Always finish work in this repository".
 	StandingApprovalFinish StandingApprovalKind = "always_finish"
 	// A device's listener on a name.
@@ -265,6 +267,9 @@ func standingApprovalListedKind(action *protocol.CanonicalAction) (StandingAppro
 	if action == nil {
 		return "", false
 	}
+	if agentMailSessionOffered(action) {
+		return StandingApprovalMailSession, true
+	}
 	if action.GetScope() {
 		return StandingApprovalTemplate, true
 	}
@@ -469,7 +474,7 @@ func standingApprovalDescribe(approval *StandingApproval, fact *standingApproval
 		if plan, err := readThreadFinishAction(device); err == nil {
 			approval.Name = plan.Items[0].Repository
 		}
-	case StandingApprovalTemplate:
+	case StandingApprovalTemplate, StandingApprovalMailSession:
 		approval.Action = approvalKindName(SidecarActionKind(action.GetKind()))
 		approval.Name = cmp.Or(action.GetHost(), action.GetDnsName(), action.GetPath(), action.GetAlias())
 	case StandingApprovalExpose, StandingApprovalEgress, StandingApprovalGroupAddress, StandingApprovalSpendingLimit, StandingApprovalMailServer:
@@ -517,10 +522,21 @@ func (self *StandingApprovals) templates(ctx context.Context, facts []*standingA
 	memberId, standingErr := self.standing()
 	approvals := []*StandingApproval{}
 	for _, fact := range facts {
-		if fact.kind == StandingApprovalTemplate && fact.unjudged {
+		if fact.kind != StandingApprovalTemplate && fact.kind != StandingApprovalMailSession {
+			continue
+		}
+		if fact.unjudged {
 			return nil, ErrStandingApprovalUnread
 		}
-		if fact.kind != StandingApprovalTemplate || !fact.stands() || fact.usesLeft() == 0 || fact.decision.Decision.GetNotAfterMillis() <= nowMs {
+		if fact.kind == StandingApprovalMailSession {
+			if fact.stands() && (fact.usedMs != 0 || fact.decision.Decision.GetNotAfterMillis() > nowMs) {
+				approval := fact.approval(standingApprovalId(fact.kind, fact.key))
+				approval.ApproverEnds = standingErr == nil && recordIdOf(fact.decision.Decision.GetApproverMemberId()) != memberId
+				approvals = append(approvals, approval)
+			}
+			continue
+		}
+		if !fact.stands() || fact.usesLeft() == 0 || fact.decision.Decision.GetNotAfterMillis() <= nowMs {
 			continue
 		}
 		approval := fact.approval(standingApprovalId(fact.kind, fact.key))

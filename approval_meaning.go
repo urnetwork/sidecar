@@ -299,8 +299,8 @@ func approvalMeaningNotes(request *StoredApprovalRequest, detail *protocol.Canon
 	switch kind := SidecarActionKind(action.GetKind()); kind {
 	case SidecarActionMail:
 		add(ApprovalNoteDoesSendMail, request.Request.GetVersion() == approvalRequestVersion3)
-		// a template's yes approves no recipient for later (MailApprovedRecipients.Record)
-		add(ApprovalNoteDoesMailAgain, request.Request.GetVersion() == approvalRequestVersion3 && !action.GetScope())
+		// Templates and complete agent drafts approve no recipient for later.
+		add(ApprovalNoteDoesMailAgain, request.Request.GetVersion() == approvalRequestVersion3 && !action.GetScope() && !agentMailAction(action))
 	case SidecarActionAliasCreate:
 		add(ApprovalNoteDoesCreateAddress, request.Request.GetVersion() == approvalRequestVersion3)
 	case SidecarActionMailUnsubscribe:

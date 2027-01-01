@@ -48,16 +48,23 @@ func newUrTunHelperSystem(settings *urTunSettings, log sidecar.Logger) urTunSyst
 	}
 }
 
-// Opens the tunnel by the daemon's own right, or by the helper. The system names it either way.
+// Use the same helper for every full tunnel. A privileged daemon can
+// still connect just its own devices when the helper is absent.
 func (self *urTunHelperSystem) Open(name string, mtu int) (urTunInterface, error) {
-	if self.privileged() {
-		return self.urTunDarwinSystem.Open(name, mtu)
-	}
 	if mtu != tunhelper.Mtu {
 		return nil, fmt.Errorf("ur's tunnel helper opens a tunnel of MTU %d, not %d", tunhelper.Mtu, mtu)
 	}
 	conn, welcome, file, err := urTunHelperCall(self.socketPath, true, self.settings.PlatformTimeout)
 	if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ECONNREFUSED) {
+		if self.privileged() {
+			opened, openErr := self.urTunDarwinSystem.Open(name, mtu)
+			if openErr != nil {
+				return nil, openErr
+			}
+			direct := opened.(*urTunDarwinInterface)
+			direct.deviceOnly = true
+			return direct, nil
+		}
 		return nil, &urTunPrivilegeError{text: urTunDarwinPrivilegeText}
 	}
 	if err != nil {
@@ -82,6 +89,7 @@ func (self *urTunHelperSystem) Open(name string, mtu int) (urTunInterface, error
 		}
 	}()
 	return newUrTunHelperInterface(&urTunHelperHost{
+		build:    welcome.Build,
 		settings: self.settings,
 		name:     "macOS",
 		defaultInterfaces: func(string) (uint32, uint32, error) {

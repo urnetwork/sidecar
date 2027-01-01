@@ -349,8 +349,8 @@ func (self *harnessAgent) admitToolsLoad(ctx context.Context, selection *InferCa
 		return nil
 	}
 	now := self.harness.clock.Now()
-	startId := NewHarnessPiEntryId()
-	patches := harnessPiSystemEntries(startId, sections, harnessPiSystemToolRuns(sections, tools, settings.SystemToolByteCount), now)
+	startId := self.entryIds.next()
+	patches := harnessPiSystemEntries(self.entryIds.next, startId, sections, harnessPiSystemToolRuns(sections, tools, settings.SystemToolByteCount), now)
 	tailId := patches[len(patches)-1].Id()
 	tail, err := json.Marshal(tailId)
 	if err != nil {

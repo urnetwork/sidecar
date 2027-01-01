@@ -37,7 +37,8 @@ type ProfileArgs struct {
 	AuthorizationServer string
 	Verifier            TokenVerifier
 	// `ur mcp`'s catalog server, over streamable HTTP.
-	Mcp http.Handler
+	Mcp          http.Handler
+	InlineCredit func(*Session, http.Handler) http.Handler
 	// The room's SSH host key, which the attestation document states.
 	SshHostKey []byte
 	// The daemon's clock.
@@ -75,8 +76,9 @@ func NewProfile(args *ProfileArgs) (*Profile, error) {
 			NetworkId: args.NetworkId, EnclaveId: args.EnclaveId, Incarnation: args.Incarnation, TlsKey: key,
 			SshHostKey: args.SshHostKey,
 		},
-		Mcp: args.Mcp,
-		Now: args.Now,
+		Mcp:          args.Mcp,
+		InlineCredit: args.InlineCredit,
+		Now:          args.Now,
 	})
 	return &Profile{Name: name, Resource: resource, TlsKey: key, Endpoint: endpoint}, nil
 }

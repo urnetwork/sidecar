@@ -1,0 +1,20 @@
+ur timezone: show or change the time zone of your network
+
+Shows which clock mail and scripts use. Where the network has no time zone
+yet, ur uses this device's own zone and says so. An Owner or Admin can give
+the network a time zone from an online device. ur asks before changing it
+for all devices. The change keeps the instant of every existing deadline.
+
+Options:
+  <name>  a place such as America/Chicago or Europe/Berlin
+  --network=<network>  the network to ask or change
+
+Examples:
+  ur timezone
+      see whose time zone is in use
+  ur timezone America/Chicago
+      use the clock in Chicago, including its seasonal changes
+
+See also:
+  ur mail
+  ur bash

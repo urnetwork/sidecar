@@ -117,7 +117,7 @@ func (self *harnessAgent) recordStep(ctx context.Context, receipt *harnessStepRe
 	self.stateLock.Lock()
 	leaf := self.leafNodeId
 	self.stateLock.Unlock()
-	entry := NewHarnessPiCustomEntry(NewHarnessPiEntryId(), leaf, self.harness.clock.Now(), harnessStepEntry, data)
+	entry := NewHarnessPiCustomEntry(self.entryIds.next(), leaf, self.harness.clock.Now(), harnessStepEntry, data)
 	if err := self.journalWith(ctx, entry, nil, false, ""); err != nil {
 		return err
 	}
@@ -361,7 +361,7 @@ func (self *harnessAgent) deliverGraphReminder(ctx context.Context, messages *[]
 	self.stateLock.Unlock()
 	now := self.harness.clock.Now()
 	const kind = harnessGraphReminderCustomType
-	entry := NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), leaf, now, kind, text, false)
+	entry := NewHarnessPiCustomMessageEntry(self.entryIds.next(), leaf, now, kind, text, false)
 	untrusted := self.run.Tainted()
 	if err := self.journalWith(ctx, entry, nil, untrusted, "work plan"); err != nil {
 		self.harness.log.Warningf("[harness]a graph reminder was not journaled: %v", err)

@@ -410,6 +410,10 @@ func (self *FakeApi) handleConfigDelta(writer http.ResponseWriter, request *http
 	if !self.readJson(writer, request, args) {
 		return
 	}
+	accepted := false
+	if finish := self.leaveAttempt(request.Context(), args.Signed, sidecar.Id{}); finish != nil {
+		defer func() { finish(accepted) }()
+	}
 	if route := self.configDeltaRoute(client.networkId); route != nil {
 		// the network's log is another api's (RouteConfigDelta), which judges the statement and its signer itself
 		pin, err := route(request.Context(), args.Signed)
@@ -417,6 +421,7 @@ func (self *FakeApi) handleConfigDelta(writer http.ResponseWriter, request *http
 			fakeApiAppendFailure(writer, err)
 			return
 		}
+		accepted = true
 		fakeApiWriteJson(writer, http.StatusOK, fakeApiPinJson(pin))
 		return
 	}
@@ -438,6 +443,7 @@ func (self *FakeApi) handleConfigDelta(writer http.ResponseWriter, request *http
 		fakeApiAppendFailure(writer, err)
 		return
 	}
+	accepted = true
 	fakeApiWriteJson(writer, http.StatusOK, fakeApiPinJson(pin))
 }
 

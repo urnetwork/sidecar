@@ -182,6 +182,10 @@ func (self *harnessAgent) forgetRun() {
 
 // Journals a node of the agent's run, durable when it returns.
 func (self *harnessAgent) appendNode(ctx context.Context, node *HarnessJournalNode) error {
+	// A caller may supply an existing entry, whose id must stay as recorded.
+	if node != nil && node.Entry != nil {
+		self.entryIds.reserve(node.Entry.Id())
+	}
 	err := self.harness.journal.Journal(ctx, node)
 	forgotten := func() bool {
 		self.stateLock.Lock()

@@ -57,9 +57,11 @@ type TokenClaims struct {
 	Subject   string
 	NetworkId string
 	ClientId  string
-	Audience  []string
-	Scopes    []string
-	Expiry    time.Time
+	// The signed agent key claim, if this is a key-backed session.
+	ApiKeyId string
+	Audience []string
+	Scopes   []string
+	Expiry   time.Time
 }
 
 // Verifies a bearer token's signature, issuer and expiry.
@@ -79,7 +81,9 @@ type Session struct {
 	NetworkId string
 	Subject   string
 	ClientId  string
-	Scopes    []string
+	// The signed agent key claim, if this is a key-backed session.
+	ApiKeyId string
+	Scopes   []string
 	// relayed by the plain front, which reads every message: no birth and
 	// no recovery code on it
 	Fronted bool
@@ -111,6 +115,9 @@ type EndpointConfig struct {
 	Evidence            EvidenceSource
 	// `ur mcp` over streamable HTTP, the catalog's server
 	Mcp http.Handler
+	// A host with a credit ledger serves paid work here, after the token
+	// verifier has established the network and client.
+	InlineCredit func(*Session, http.Handler) http.Handler
 	// the daemon's clock
 	Now func() time.Time
 }
@@ -186,10 +193,15 @@ func NewEndpoint(config *EndpointConfig) http.Handler {
 			NetworkId: claims.NetworkId,
 			Subject:   claims.Subject,
 			ClientId:  claims.ClientId,
+			ApiKeyId:  claims.ApiKeyId,
 			Scopes:    slices.Clone(claims.Scopes),
 			Fronted:   r.Header.Get(PlainFrontHeader) != "",
 		}
-		config.Mcp.ServeHTTP(w, r.WithContext(WithSession(r.Context(), session)))
+		handler := config.Mcp
+		if config.InlineCredit != nil {
+			handler = config.InlineCredit(session, handler)
+		}
+		handler.ServeHTTP(w, r.WithContext(WithSession(r.Context(), session)))
 	})
 	return mux
 }

@@ -1537,7 +1537,7 @@ func (self *harnessAgent) journalAside(message *HarnessPiMessage, receipt *harne
 		defer self.stateLock.Unlock()
 		return self.leafNodeId
 	}()
-	entry := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), leaf, self.harness.clock.Now(), message)
+	entry := NewHarnessPiMessageEntry(self.entryIds.next(), leaf, self.harness.clock.Now(), message)
 	marks, err := self.run.Marks()
 	if err != nil {
 		marks = harnessMarkAll

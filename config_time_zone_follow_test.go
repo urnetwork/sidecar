@@ -1,0 +1,200 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// How existing devices agree on a zone when the setting first arrives.
+
+package sidecar_test
+
+import (
+	"context"
+	"sync"
+	"testing"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+	"github.com/urnetwork/sidecar/sidecartest"
+)
+
+// A network from before the setting, with devices of its Owner's and of a member's whose hosts say their own zones, in ur
+// daemon's shape.
+type testTimeZoneWorld struct {
+	*configFollowWorld
+	network *sidecartest.AdmissionNet
+	// runs before each push of a head
+	push func(ctx context.Context) error
+}
+
+// A network with devices in different zones and a shared settings head.
+func newTestTimeZoneWorld(t *testing.T) *testTimeZoneWorld {
+	t.Helper()
+	world := &testTimeZoneWorld{configFollowWorld: newConfigFollowWorld(t, 1, func() *sidecar.SidecarConfigFollowerSettings {
+		settings := sidecar.DefaultSidecarConfigFollowerSettings()
+		settings.TrustFirstUse = true
+		settings.TimeZoneDelayMax = 1
+		return settings
+	})}
+	world.network = world.networks[0]
+	world.wrapHeads = func(running *sidecar.Sidecar, heads sidecar.ConfigHeadReader) sidecar.ConfigHeadReader {
+		ref := &testOwedRef{ConfigHeadRef: &testBlockFollowHeads{ConfigHeadReader: heads, world: world.configFollowWorld, running: running}}
+		ref.meets(nil, world.push)
+		return &testCarryConfirmedHeads{ConfigHeadReader: heads, ref: ref}
+	}
+	return world
+}
+
+// A device of memberId's that is set to zone, standing.
+func (self *testTimeZoneWorld) device(name string, zone string, memberId sidecar.Id) (*sidecar.Sidecar, *sidecar.ConfigClient) {
+	self.t.Helper()
+	instance, err := self.net.StartInstance(name, &sidecartest.TestInstanceArgs{Start: self.follow, Settings: func() *sidecar.SidecarSettings {
+		settings := sidecar.DefaultSidecarSettings()
+		settings.DeviceTimeZone = func() string { return zone }
+		return settings
+	}})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	self.t.Cleanup(instance.Close)
+	running, err := instance.AddSidecarIn(self.network.NetworkId(), nil)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	self.network.AdmitSidecar(self.network.Owner(), running.Identity(), memberId, 0)
+	return running, self.standing(running, self.network)
+}
+
+// The test network sends no push notices. Wait for either writer to apply the
+// zone, then give both devices the position that actually reached the log.
+func (self *testTimeZoneWorld) agree(clients ...*sidecar.ConfigClient) {
+	self.t.Helper()
+	ctx, cancel := context.WithTimeout(self.ctx, configFollowTestTimeout)
+	defer cancel()
+	changed := make(chan struct{}, 1)
+	for _, client := range clients {
+		defer client.AddEntryCallback(func(*sidecar.SidecarAuthorityEntry) {
+			select {
+			case changed <- struct{}{}:
+			default:
+			}
+		})()
+	}
+	for {
+		for _, client := range clients {
+			state := client.State()
+			if settings, known := state.HeadSettings(); known && settings.GetTimeZone() != nil {
+				for _, device := range clients {
+					if _, err := device.WaitFor(ctx, state.Pin().GetVersion()); err != nil {
+						self.t.Fatalf("the time zone did not reach both devices: %v", err)
+					}
+				}
+				return
+			}
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			self.t.Fatalf("no head with a time zone: %v", ctx.Err())
+		}
+	}
+}
+
+// Two devices of the Owner's, set to different zones, meet a network without one at the same time: both push a head
+// before either has landed. One zone stands, and both devices have it.
+func TestTwoDevicesGiveANetworkOneTimeZone(t *testing.T) {
+	world := newTestTimeZoneWorld(t)
+	together, count, lock := make(chan struct{}), 0, sync.Mutex{}
+	world.push = func(ctx context.Context) error {
+		lock.Lock()
+		if count += 1; count == 2 {
+			close(together)
+		}
+		lock.Unlock()
+		select {
+		case <-together:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	owner := world.network.Owner().MemberId
+	laptop, laptopClient := world.device("laptop", "America/Chicago", owner)
+	desk, deskClient := world.device("desk", "Europe/Berlin", owner)
+	world.agree(laptopClient, deskClient)
+	one, two := laptop.TimeZone(), desk.TimeZone()
+	if !one.IsNetworks || !two.IsNetworks || one.Name != two.Name || !one.Since.Equal(two.Since) || one.Name != "America/Chicago" && one.Name != "Europe/Berlin" {
+		t.Fatalf("the laptop has %+v, the desk %+v", one, two)
+	}
+
+	// a person's change is every device's, and goes on being so while the others look again
+	world.network.Sync()
+	other := "Europe/Berlin"
+	if one.Name == other {
+		other = "America/Chicago"
+	}
+	ctx, cancel := context.WithTimeout(world.ctx, configFollowTestTimeout)
+	defer cancel()
+	before := laptopClient.Pin().GetVersion()
+	if err := laptop.SetTimeZone(ctx, other, sidecar.SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	if after := laptopClient.Pin().GetVersion(); after <= before {
+		t.Fatalf("the change is in no base: %d, then %d", before, after)
+	}
+	if _, err := deskClient.WaitFor(ctx, laptopClient.Pin().GetVersion()); err != nil {
+		t.Fatal(err)
+	}
+	if one, two := laptop.TimeZone(), desk.TimeZone(); one.Name != other || two.Name != other || !two.IsNetworks {
+		t.Errorf("after the change the laptop has %+v, the desk %+v", one, two)
+	}
+	// the zone that it has already is no new head
+	before = laptopClient.Pin().GetVersion()
+	if err := laptop.SetTimeZone(ctx, other, sidecar.SidecarActConfirmed); err != nil || laptopClient.Pin().GetVersion() != before {
+		t.Errorf("the same zone again: %v, %d after %d", err, laptopClient.Pin().GetVersion(), before)
+	}
+}
+
+// A member's device gives the network nothing, nor does an Owner's that says UTC. The first Owner's device that is set to
+// a place does, whenever it comes.
+func TestTheFirstOwnersDeviceWithAPlaceGivesTheTimeZone(t *testing.T) {
+	world := newTestTimeZoneWorld(t)
+	member := world.network.AdmitMember(world.network.Owner(), "Ines", bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	owner := world.network.Owner().MemberId
+	phone, phoneClient := world.device("phone", "Europe/Lisbon", member)
+	server, _ := world.device("server", "UTC", owner)
+	if zone := phone.TimeZone(); zone.IsNetworks || zone.Name != "Europe/Lisbon" {
+		t.Errorf("the member's phone has %+v", zone)
+	}
+	if zone := server.TimeZone(); zone.IsNetworks || zone.Name != "UTC" {
+		t.Errorf("the server has %+v", zone)
+	}
+	laptop, laptopClient := world.device("laptop", "America/Chicago", owner)
+	world.agree(laptopClient, phoneClient)
+	for name, running := range map[string]*sidecar.Sidecar{"the laptop": laptop, "the member's phone": phone} {
+		if zone := running.TimeZone(); !zone.IsNetworks || zone.Name != "America/Chicago" || zone.Since.IsZero() {
+			t.Errorf("%s has %+v", name, zone)
+		}
+	}
+}
+
+// A first set-up that is cut short and finished in another zone keeps the zone that its sealed head has: the rows and the
+// push that the network begins with are those of the first run.
+func TestAFirstSetUpKeepsItsTimeZone(t *testing.T) {
+	for _, landed := range []bool{false, true} {
+		world := newTestAclWriterWorld(t)
+		setUp := &testFirstSetUp{world: world, seams: &testBootstrapSeams{t: t, world: world}, secrets: testFirstDraftSecrets{}, timeZone: "America/Chicago"}
+		cut := sidecar.ConfigBasePublisher(testBootstrapLostPublisher{})
+		if landed {
+			cut = testBootstrapDeafPublisher{ConfigBasePublisher: world.publisher()}
+		}
+		if _, err := setUp.run(cut); err == nil {
+			t.Fatal("a set-up whose base 1 got no answer ended")
+		}
+		setUp.timeZone = "Europe/Berlin"
+		result, err := setUp.run(world.publisher())
+		if err != nil || !result.Won || len(setUp.sealed) != 1 {
+			t.Fatalf("landed %t: %d pushes sealed, %v", landed, len(setUp.sealed), err)
+		}
+		setUp.stands(t, result, sidecar.AuthFeaturesImplemented()&sidecar.AuthFeaturesFirstHeadForTest)
+		if settings, known := result.State.HeadSettings(); !known || settings.GetTimeZone().GetName() != "America/Chicago" || settings.GetTimeZone().GetSetAtMs() == 0 {
+			t.Errorf("landed %t: the network begins with %v", landed, settings.GetTimeZone())
+		}
+	}
+}

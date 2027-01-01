@@ -202,7 +202,7 @@ func (self *harnessAgent) writePaidSearch(ctx context.Context, mark *harnessPaid
 	if err != nil {
 		return err
 	}
-	entry := NewHarnessPiCustomEntry(NewHarnessPiEntryId(), self.turnPoint().leaf, self.harness.clock.Now(), harnessPaidSearchEntry, data)
+	entry := NewHarnessPiCustomEntry(self.entryIds.next(), self.turnPoint().leaf, self.harness.clock.Now(), harnessPaidSearchEntry, data)
 	return self.appendJournalNode(ctx, entry, nil, false, "", nil)
 }
 

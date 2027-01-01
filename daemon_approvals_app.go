@@ -69,7 +69,8 @@ type DaemonApprovalsAppItem struct {
 	// The action's kind as record.proto names it.
 	Kind string `json:"kind,omitempty"`
 	// A multi-use template.
-	Template bool `json:"template,omitempty"`
+	Template    bool `json:"template,omitempty"`
+	MailSession bool `json:"mail_session,omitempty"`
 	// How many distinct actions the request asks the approval to cover, which an approval signs as shown (QD-1010): 1
 	// for any action but a template; 0, left out, for a request shown refused or a template whose request names none.
 	Uses uint32 `json:"uses,omitempty"`
@@ -232,6 +233,7 @@ func DaemonApprovalsAppMethodsWith(presence func() PresenceProvider) []*DaemonMe
 							replyItem.Delivery = item.Delivery
 						}
 						replyItem.Template = item.Render.Template
+						replyItem.MailSession = item.Render.MailSession
 						replyItem.Uses = item.Render.Uses
 						replyItem.Text = item.Render.Text()
 						replyItem.Page = item.Render.Page()

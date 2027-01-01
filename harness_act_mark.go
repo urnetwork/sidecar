@@ -879,12 +879,12 @@ func harnessIsActEntry(entry *HarnessPiEntry) bool {
 }
 
 // The entry that mark is, beside the node of parentKey.
-func newHarnessActEntry(mark *harnessActMark, parentKey string, at time.Time) (*HarnessPiEntry, error) {
+func newHarnessActEntry(id string, mark *harnessActMark, parentKey string, at time.Time) (*HarnessPiEntry, error) {
 	data, err := json.Marshal(mark)
 	if err != nil {
 		return nil, err
 	}
-	return NewHarnessPiCustomEntry(NewHarnessPiEntryId(), parentKey, at, harnessActEntry, data), nil
+	return NewHarnessPiCustomEntry(id, parentKey, at, harnessActEntry, data), nil
 }
 
 // Says on message which calls' results it brings, beside its own call's.
@@ -1522,7 +1522,7 @@ func (self *harnessActStep) close(ctx context.Context, mark *harnessActMark) {
 // Appends the mark to the run's journal and gives back the time the record holds for it.
 func (self *harnessActStep) write(ctx context.Context, mark *harnessActMark) (time.Time, error) {
 	mark.Run, mark.Agent = self.run.runId, self.run.agentId
-	entry, err := newHarnessActEntry(mark, self.agent.turnPoint().leaf, self.run.harness.clock.Now())
+	entry, err := newHarnessActEntry(self.agent.entryIds.next(), mark, self.agent.turnPoint().leaf, self.run.harness.clock.Now())
 	if err != nil {
 		return time.Time{}, err
 	}

@@ -204,7 +204,7 @@ func (self *harnessAgent) recordChildRefusals() error {
 	if err != nil {
 		return err
 	}
-	entry := NewHarnessPiCustomEntry(NewHarnessPiEntryId(), leaf, self.harness.clock.Now(), harnessRefusalEntry, data)
+	entry := NewHarnessPiCustomEntry(self.entryIds.next(), leaf, self.harness.clock.Now(), harnessRefusalEntry, data)
 	return self.appendJournalNode(self.lifeCtx, entry, nil, false, "", nil)
 }
 

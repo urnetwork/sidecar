@@ -120,7 +120,7 @@ func (self *harnessAgent) recordHumanInput(ctx context.Context, input *HarnessHu
 	if err != nil {
 		return err
 	}
-	entry := NewHarnessPiCustomEntry(NewHarnessPiEntryId(), self.turnPoint().leaf, input.At, string(HarnessEventHumanInput), data)
+	entry := NewHarnessPiCustomEntry(self.entryIds.next(), self.turnPoint().leaf, input.At, string(HarnessEventHumanInput), data)
 	if err := self.appendJournalNode(ctx, entry, nil, false, "", nil); err != nil {
 		return err
 	}

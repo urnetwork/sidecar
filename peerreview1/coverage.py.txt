@@ -1,0 +1,96 @@
+"""Check recorded tree digests and look up the file review methods with local Git."""
+import argparse
+import collections
+import hashlib
+import itertools
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+
+def read_methods(encoded):
+    for run in encoded.split():
+        if re.fullmatch(r"[a-zA-Z][1-9][0-9]*", run) is None:
+            raise ValueError("invalid review-method run")
+        yield from itertools.repeat(run[0], int(run[1:]))
+
+
+def tree(root, record):
+    sha = record["commit"]
+    repo = record["repo"]
+    if not re.fullmatch("[a-z0-9_-]+", repo) or not re.fullmatch("[0-9a-f]{40}", sha):
+        raise ValueError("invalid repository or commit")
+    env = os.environ.copy()
+    for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+        env.pop(k, None)
+    env.update(GIT_NO_LAZY_FETCH="1", GIT_TERMINAL_PROMPT="0", GIT_NO_REPLACE_OBJECTS="1")
+    output = subprocess.check_output(
+        ["git", "-C", str(root / repo), "ls-tree", "-rz", sha], env=env,
+        stderr=subprocess.DEVNULL,
+    )
+    if hashlib.sha256(output).hexdigest() != record["tree_sha256"]:
+        raise ValueError("tree digest differs")
+    entries = output.split(b"\0")
+    if entries.pop() or len(entries) != record["entries"]:
+        raise ValueError("entry count differs")
+    return entries
+
+
+def main():
+    here = Path(__file__).resolve().parent
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, default=here.parent.parent,
+                        help="directory of sibling repositories")
+    parser.add_argument("--repo", help="one repository name")
+    parser.add_argument("--survey", choices=("first", "latest", "all"), default="all",
+                        help="restrict lookup to one recorded survey")
+    parser.add_argument("--ref", help="recorded ref or commit prefix")
+    parser.add_argument("--file", help="exact repository-relative path, requires --repo")
+    args = parser.parse_args()
+    if args.file and not args.repo:
+        parser.error("--file requires --repo")
+    errors = hits = trees = entries = 0
+    counts = collections.Counter()
+    with (here / "coverage.jsonl").open(encoding="utf-8") as stream:
+        for line in stream:
+            row = json.loads(line)
+            if args.repo and row["repo"] != args.repo:
+                continue
+            names = set()
+            if args.survey in ("first", "all"):
+                names.update(row["refs"])
+            if args.survey in ("latest", "all"):
+                names.update(row["latest_refs"])
+            if not names:
+                continue
+            if args.ref and args.ref not in names and not row["commit"].startswith(args.ref):
+                continue
+            key = row["repo"] + "@" + row["commit"][:12]
+            try:
+                roster = tree(args.root, row)
+                methods = list(read_methods(row["methods"]))
+                if len(methods) != len(roster):
+                    raise ValueError("method count differs")
+                trees += 1
+                entries += len(roster)
+                counts.update(methods)
+                if args.file:
+                    for raw, method in zip(roster, methods):
+                        if raw.partition(b"\t")[2] == os.fsencode(args.file):
+                            hits += 1
+                            print(key, method)
+            except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+                errors += 1
+                reason = str(exc) if isinstance(exc, ValueError) else "snapshot unavailable locally"
+                print(key, reason, file=sys.stderr)
+    print("Verified", trees, "trees and", entries, "entries including repeats")
+    if not args.file:
+        print("Methods", " ".join(f"{k}={v}" for k, v in sorted(counts.items())))
+    return int(errors > 0 or trees == 0 or bool(args.file and not hits))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

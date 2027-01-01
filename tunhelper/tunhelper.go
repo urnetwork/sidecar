@@ -30,9 +30,11 @@ const (
 	// The protocol of this file. Every later helper and every later ur speak it too, so either end may be older.
 	Protocol = 1
 	// This helper's number, one more with each change to it, so that ur knows an older one.
-	Build = 4
+	Build = 5
 	// The oldest helper that knows which ranges are the network's own. ur opens no tunnel by an older one.
 	OldestBuild = 4
+	// The first build that accepts tunnel_dns and covers ordinary names.
+	BuildTunnelDns = 5
 	// The tunnel's MTU, connect's.
 	Mtu = 1280
 
@@ -103,7 +105,9 @@ type Set struct {
 	Resolver netip.Addr `json:"resolver"`
 	// Whether all other traffic of the computer goes into the tunnel too.
 	DefaultTraffic bool `json:"default_traffic"`
-	// Addresses that keep the computer's own way then, its resolvers above all.
+	// A daemon that sends ordinary names through the tunnel. Older helpers reject the new field.
+	TunnelDns bool `json:"tunnel_dns,omitempty"`
+	// Read for older daemons. A host address no longer grants an exception.
 	Keep []netip.Addr `json:"keep"`
 	// Linux alone: whether the system's resolver searches for hosts on the tunnel's link (17.7.1).
 	Mdns bool `json:"mdns,omitempty"`

@@ -418,3 +418,70 @@ func FuzzBridgeResolver(f *testing.F) {
 		}
 	})
 }
+
+// Carry ordinary dns with default traffic. Losing the destination
+// cannot turn a failed tunnel query into a host-side lookup.
+func TestBridgeResolverFollowsDefault(t *testing.T) {
+	test := newResolverTest(t, true, nil)
+	answer := func(query []byte) []byte {
+		response := bytes.Clone(query)
+		binary.BigEndian.PutUint16(response[2:4], 0x8180)
+		return response
+	}
+	test.setUpstream(nil, answer)
+	var calls atomic.Int32
+	set := test.resolver.SetTunnelResolver
+	set(func(ctx context.Context, query []byte) ([]byte, error) {
+		calls.Add(1)
+		return answer(query), nil
+	})
+	for i, name := range []string{"laptop.acme.ur.example", "public.example", "public.example"} {
+		test.send(resolverTestUdp(40110, resolverTestQuery(uint16(310+i), name, []uint16{1, 1, 28}[i])))
+		got := resolverTestReadAnswer(t, resolverTestReply(t, test.next(), 17)[8:])
+		if got.id != uint16(310+i) || got.flags&15 != 0 {
+			t.Fatal("answer lost")
+		}
+	}
+	if calls.Load() != 2 || len(test.upstreamQueries()) != 0 {
+		t.Fatal("ordinary DNS left the tunnel or private DNS reached an upstream")
+	}
+	set(func(context.Context, []byte) ([]byte, error) { return nil, errors.New("no exit") })
+	test.send(resolverTestUdp(40110, resolverTestQuery(314, "public.example", 28)))
+	if got := resolverTestReadAnswer(t, resolverTestReply(t, test.next(), 17)[8:]); got.flags&15 != 2 || len(test.upstreamQueries()) != 0 {
+		t.Fatal("used the host without an exit")
+	}
+	set(nil)
+	test.send(resolverTestUdp(40110, resolverTestQuery(315, "public.example", 1)))
+	if got := resolverTestReadAnswer(t, resolverTestReply(t, test.next(), 17)[8:]); got.flags != 0x8180 || len(test.upstreamQueries()) != 1 {
+		t.Fatal("lost split DNS")
+	}
+}
+
+// Block the first host query until the tunnel takes over. The second
+// query stays in the queue and must never start on either new path.
+func TestBridgeResolverChangesDuringLookup(t *testing.T) {
+	test := newResolverTest(t, true, func(settings *device.BridgeSettings) {
+		settings.ResolverWorkerCount = 1
+		settings.ResolverQueueCount = 2
+	})
+	hold := make(chan struct{})
+	defer close(hold)
+	test.setUpstream(hold, nil)
+	test.send(resolverTestUdp(40110, resolverTestQuery(91, "one.example", 1)))
+	<-test.upstreamTaken
+	test.send(resolverTestUdp(40110, resolverTestQuery(92, "two.example", 1)))
+	var called atomic.Bool
+	test.resolver.SetTunnelResolver(func(context.Context, []byte) ([]byte, error) {
+		called.Store(true)
+		return nil, errors.New("queued query restarted")
+	})
+	for range 2 {
+		answer := resolverTestReadAnswer(t, resolverTestReply(t, test.next(), 17)[8:])
+		if answer.flags&15 != 2 {
+			t.Fatal("stale answer")
+		}
+	}
+	if len(test.upstreamQueries()) != 1 || called.Load() {
+		t.Fatal("queued query left the device")
+	}
+}

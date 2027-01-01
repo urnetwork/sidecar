@@ -459,19 +459,25 @@ func (self *mailRemoteCall) sendMail(ctx context.Context, args *MailSendArgs) (*
 		// as here (MailClient.Send): a template with no run would serve every send that names none
 		return nil, fmt.Errorf("%w: uses asked by no run", ErrMailSendInvalid)
 	}
-	if err := self.client.checkDraftFiles(args); err != nil {
-		return nil, err
+	agent := args.ConnectedHarness || args.agentAsksEach
+	if !agent {
+		if err := self.client.checkDraftFiles(args); err != nil {
+			return nil, err
+		}
 	}
 	tainted := args.Action.RunId != nil && binding.RunTainted != nil && binding.RunTainted(*args.Action.RunId)
 	if err := self.awayError(); err != nil {
 		return nil, err
 	}
 	// the files go first: nothing is asked of the gate for a message whose files don't get there
-	if err := self.sendFiles(ctx, args.DraftId, args.Files); err != nil {
-		return nil, err
+	if !agent {
+		if err := self.sendFiles(ctx, args.DraftId, args.Files); err != nil {
+			return nil, err
+		}
 	}
-	request := mailRemoteSendRequestOf(mailSendCopyArgs(args))
-	if !outside && !tainted {
+	args = mailSendCopyArgs(args)
+	request := mailRemoteSendRequestOf(args)
+	if !outside && !tainted && !args.ConnectedHarness && !args.agentAsksEach {
 		// to members alone, untainted: W, at once, as it is locally (§15.10's step 1)
 		answer, err := self.act(ctx, MailRemoteCallSend, request)
 		if err != nil {
@@ -548,12 +554,28 @@ func (self *mailRemoteCall) gatedSend(ctx context.Context, binding *MailBinding,
 	if !from.Zone.OfNetwork(row) {
 		return nil, ErrMailSendFromRefused
 	}
-	plan := &mailSendPlan{row: row, fromAddress: from.LocalPart + "@" + fromDomain, recipients: recipients}
+	plan := &mailSendPlan{binding: binding, row: row, fromAddress: from.LocalPart + "@" + fromDomain, recipients: recipients}
+	effect.recipients, effect.outside = plan.recipients, plan.outsideRecipients()
+	if args.ConnectedHarness || args.agentAsksEach {
+		ask, err := self.client.prepareAgentMail(ctx, plan, args)
+		if err != nil {
+			return nil, err
+		}
+		effect.agentSend = args.agentSend
+		if !ask {
+			if !args.agentSend.stands(ctx, self.client, plan, args) {
+				return nil, ErrSidecarGateDenied
+			}
+			if _, err := effect.Run(ctx, nil); err != nil {
+				return nil, err
+			}
+			return effect.answer(), nil
+		}
+	}
 	stored, err := mailSendAction(args, plan, settings)
 	if err != nil {
 		return nil, err
 	}
-	effect.recipients, effect.outside = plan.recipients, plan.outsideRecipients()
 	self.client.registerRemoteLookups(binding.Gate)
 	action := &SidecarAction{
 		Kind:      SidecarActionMail,
@@ -567,6 +589,10 @@ func (self *mailRemoteCall) gatedSend(ctx context.Context, binding *MailBinding,
 		mayAsk:    mailSendMayAsk(binding, plan),
 		// as gatedSend's
 		asksPerson: 0 < args.AgainMillis && !personStartsKind(ctx, SidecarActionMail),
+	}
+	if args.agentSend != nil {
+		action.SessionYes = args.agentSend
+		action.asksPerson = true
 	}
 	if 1 < args.Uses {
 		template, err := NewMailTemplateAction(plan.fromAddress, plan.recipients)
@@ -615,9 +641,10 @@ type mailRemoteProve func(receiverId Id, effectKey []byte, notAfter time.Time, r
 // send or file_sent, its answer kept for gatedSend; for file_sent, prove proves the reply's message. Safe for
 // concurrent use.
 type mailRemoteSendEffect struct {
-	call    *mailRemoteCall
-	name    string
-	request *mailRemoteSendRequest
+	agentSend *mailAgentSend
+	call      *mailRemoteCall
+	name      string
+	request   *mailRemoteSendRequest
 	// The approved recipients, and those of them outside the network, in envelope order.
 	recipients []string
 	outside    []string
@@ -635,6 +662,11 @@ func (self *mailRemoteSendEffect) Run(ctx context.Context, effectKey []byte) ([]
 	if len(effectKey) == 0 {
 		// a standing grant's use, which keeps no key of the gate's: a fresh one names the send's entry
 		effectKey = mailSendStandingEffectKey()
+	}
+	if self.agentSend != nil {
+		if err := self.agentSend.check(ctx, self.call.client, false); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrSidecarEffectNotDone, err)
+		}
 	}
 	notAfter := mailSendApprovalNotAfter(ctx)
 	request := *self.request
@@ -677,6 +709,9 @@ func (self *mailRemoteSendEffect) Run(ctx context.Context, effectKey []byte) ([]
 		self.result = result
 	}()
 	if result.SendId != (Id{}) && (len(result.EffectKey) != 0 || len(result.Delivered()) != 0) {
+		if self.agentSend != nil {
+			self.agentSend.done(ctx, self.call.client)
+		}
 		return result.SendId.Bytes(), nil
 	}
 	return nil, nil

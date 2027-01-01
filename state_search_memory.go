@@ -116,6 +116,9 @@ func (self *searchMemoryWriter) Commit() error {
 	return nil
 }
 
+// The committed buffer's size before Close, exactly what List reports.
+func (self *searchMemoryWriter) committedByteCount() int64 { return int64(self.buffer.Len()) }
+
 // Drops what Commit did not take. Safe to call again.
 func (self *searchMemoryWriter) Close() error {
 	self.done = true

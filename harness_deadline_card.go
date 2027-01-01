@@ -146,7 +146,7 @@ func (self *harnessAgent) recordPass(ctx context.Context, result HarnessPassResu
 	self.stateLock.Lock()
 	leaf := self.leafNodeId
 	self.stateLock.Unlock()
-	entry := NewHarnessPiCustomEntry(NewHarnessPiEntryId(), leaf, result.At, harnessPassResultEntry, data)
+	entry := NewHarnessPiCustomEntry(self.entryIds.next(), leaf, result.At, harnessPassResultEntry, data)
 	if err := self.appendJournalNode(ctx, entry, nil, false, "", nil); err != nil {
 		return err
 	}

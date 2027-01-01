@@ -277,7 +277,7 @@ func (self *harnessAgent) journalThreadContext(ctx context.Context, text string,
 		defer self.stateLock.Unlock()
 		return self.leafNodeId
 	}()
-	entry := NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), leaf, self.harness.clock.Now(), "ur-harness-threads-here", text, false)
+	entry := NewHarnessPiCustomMessageEntry(self.entryIds.next(), leaf, self.harness.clock.Now(), "ur-harness-threads-here", text, false)
 	tokens := self.entryTokens(entry)
 	if budget <= tokens {
 		return nil

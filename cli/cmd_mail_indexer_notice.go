@@ -73,7 +73,7 @@ func urMailIndexerNoticeMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 }
 
 // The notice as a person reads it at now.
-func urMailIndexerNoticeLines(notice *sidecar.EnclaveIndexerNotice, now time.Time) []string {
+func urMailIndexerNoticeLines(clock urMailClock, notice *sidecar.EnclaveIndexerNotice, now time.Time) []string {
 	lines := []string{"a cloud computer receives this network's mail", notice.MailAccess}
 	who := "it was set up"
 	switch {
@@ -85,17 +85,17 @@ func urMailIndexerNoticeLines(notice *sidecar.EnclaveIndexerNotice, now time.Tim
 	if notice.SignerDevice != "" {
 		who += " on " + sidecar.HarnessSanitizeLine(notice.SignerDevice)
 	}
-	lines = append(lines, who+", "+urMailTime(uint64(notice.Designated.UnixMilli())))
+	lines = append(lines, who+", "+clock.message(uint64(notice.Designated.UnixMilli())))
 	switch {
 	case notice.Receiving:
 		lines = append(lines, "it receives everybody's new mail now")
 	case now.Before(notice.ReadAt):
-		lines = append(lines, "it receives everybody's new mail from "+urMailTime(uint64(notice.ReadAt.UnixMilli())))
+		lines = append(lines, "it receives everybody's new mail from "+clock.message(uint64(notice.ReadAt.UnixMilli())))
 	}
 	if notice.Answered.IsZero() {
 		lines = append(lines, "it hasn't answered this device yet")
 	} else {
-		lines = append(lines, "it last answered this device "+urMailTime(uint64(notice.Answered.UnixMilli())))
+		lines = append(lines, "it last answered this device "+clock.message(uint64(notice.Answered.UnixMilli())))
 	}
 	switch notice.SavedMail {
 	case sidecar.EnclaveSavedMailShared:
@@ -123,7 +123,7 @@ func runUrMailIndexerNotice(ctx context.Context, cli *urCli, network string) err
 		cli.printf("no cloud computer receives this network's mail\n")
 		return nil
 	}
-	for _, line := range urMailIndexerNoticeLines(reply.Notice, time.Now()) {
+	for _, line := range urMailIndexerNoticeLines(cli.mailClock(ctx, network), reply.Notice, time.Now()) {
 		cli.printf("%s\n", line)
 	}
 	return nil
@@ -136,5 +136,5 @@ func urMailIndexerNoticeSection(ctx context.Context, cli *urCli, network string)
 	if err := cli.callDaemon(ctx, urMailIndexerNoticeMethod, &urMailIndexerNoticeParams{Network: network}, false, reply); err != nil || reply.Notice == nil {
 		return nil
 	}
-	return urMailIndexerNoticeLines(reply.Notice, time.Now())
+	return urMailIndexerNoticeLines(cli.mailClock(ctx, network), reply.Notice, time.Now())
 }

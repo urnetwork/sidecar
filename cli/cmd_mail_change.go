@@ -230,6 +230,7 @@ func runUrMailBlocked(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	if len(result.History.Entries) == 0 {
 		cli.printf("no sender is blocked\n")
 	}
+	clock := cli.mailClock(ctx, urOptionString(options, "--network"))
 	for _, entry := range result.History.Entries {
 		if entry.Card == nil {
 			continue
@@ -248,7 +249,7 @@ func runUrMailBlocked(ctx context.Context, cli *urCli, options docopt.Opts) erro
 			}
 		}
 		cli.printf("%s\n", sidecar.HarnessSanitizeLine(fmt.Sprintf("%s  %s  (%s): %s",
-			urMailTime(uint64(max(entry.Time, 0))), urMailBlockName(entry.Card), entry.Card.Key, words)))
+			clock.message(uint64(max(entry.Time, 0))), urMailBlockName(entry.Card), entry.Card.Key, words)))
 	}
 	return nil
 }

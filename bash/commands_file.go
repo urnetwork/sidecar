@@ -731,6 +731,11 @@ func truncate(ctx context.Context, call *Call) int {
 func (self *Call) zone() *time.Location {
 	name := self.Env("TZ")
 	if name == "" {
+		if self.shell.ownZone != nil {
+			if zone := self.shell.ownZone(); zone != nil {
+				return zone
+			}
+		}
 		return self.shell.zone
 	}
 	return namedZone(name)

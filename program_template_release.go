@@ -15,6 +15,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // The manifest and archives travel inside the release's signature boundary.
@@ -50,7 +51,7 @@ func templateReleaseFiles() fs.FS {
 
 // Reads only entries whose actual bytes match the release. A damaged archive cannot hide its peers.
 func readTemplateRelease(files fs.FS) []*Program {
-	manifest, err := fs.ReadFile(templateReleaseFiles(), "programtemplates/manifest.json")
+	manifest, err := fs.ReadFile(files, "programtemplates/manifest.json")
 	var entries []ProgramTemplateRow
 	if err != nil || json.Unmarshal(manifest, &entries) != nil {
 		return nil
@@ -76,11 +77,25 @@ func readTemplateRelease(files fs.FS) []*Program {
 	return programs
 }
 
-// Looks up a fresh definition. Imports, installs and updates never edit shared data.
+// Validate the immutable embedded bundle once. Test releases can be
+// exchanged at runtime and always read their own manifest and files.
+var embeddedTemplates = sync.OnceValue(func() []*Program {
+	return readTemplateRelease(templateRelease)
+})
+
+// Only readers that never edit a definition may use this slice.
+func templateDefinitions() []*Program {
+	if source := templateReleaseStandIn.Load(); source != nil {
+		return readTemplateRelease(source.files)
+	}
+	return embeddedTemplates()
+}
+
+// Imports, installs and updates receive independent choices and checks.
 func releaseTemplate(id string) *Program {
-	for _, program := range readTemplateRelease(templateReleaseFiles()) {
+	for _, program := range templateDefinitions() {
 		if program.Template.Id == id {
-			return program
+			return program.clone()
 		}
 	}
 	return nil
@@ -89,7 +104,7 @@ func releaseTemplate(id string) *Program {
 // Returns the release's display order and versioned contents for all surfaces.
 func ProgramTemplates() []ProgramTemplateRow {
 	rows := []ProgramTemplateRow{}
-	for _, program := range readTemplateRelease(templateReleaseFiles()) {
+	for _, program := range templateDefinitions() {
 		template := program.Template
 		row := ProgramTemplateRow{Id: template.Id, Version: template.Version, Sha256: template.Sha256, Name: program.Name, Summary: program.Description, Trigger: template.Trigger, Task: template.Task,
 			Drafts: template.Id == "evals", Tests: templateReleaseTests(template.Id, template.Sha256)}

@@ -22,7 +22,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"os/user"
 	"path/filepath"
 	"slices"
@@ -42,11 +41,6 @@ const (
 	urTunHelperUnitFolder = "/Library/LaunchDaemons"
 	urTunHelperLogFolder  = "/var/log"
 )
-
-// What codesign holds a program of ours to, by its identifier.
-func urTunHelperRequirement(identifier string) string {
-	return `=identifier "` + identifier + `" and anchor apple generic and certificate leaf[subject.OU] = "6BGU69Q742"`
-}
 
 // The plist: the program, the person's number, their socket and the log. 384 is 0600, since a plist has no octal. At
 // most 8 run at once, so that no program of the person's starts root's without end. launchd.plist(5) doesn't have that
@@ -88,9 +82,6 @@ const urTunHelperPlist = `<?xml version="1.0" encoding="UTF-8"?>
 </dict>
 </plist>
 `
-
-// Only positive evidence of a local build permits the broader caller policy.
-var errUrTunHelperLocalBuild = errors.New("local build of ur")
 
 // The helper on this Mac for one person.
 type urTunHelperMac struct {
@@ -155,37 +146,15 @@ func urTunHelperMacRun(tools *urSystemTools) func(ctx context.Context, argv []st
 		if err != nil {
 			return err
 		}
+		if argv[0] == "codesign" {
+			return verifyUrTunHelper(ctx, command.Path, argv[1:])
+		}
 		command.Stdin = bytes.NewReader(input)
 		if filepath.Base(argv[0]) == "sudo" {
 			// what goes wrong as root is the person's to read. The questions ur asks for itself aren't
 			command.Stderr = os.Stderr
 		}
-		err = command.Run()
-		var exit *exec.ExitError
-		if argv[0] != "codesign" || !errors.As(err, &exit) || exit.ExitCode() <= 0 || argv[len(argv)-2] != urTunHelperRequirement("network.ur.cli") {
-			return err
-		}
-		// Distinguish unsigned and valid ad-hoc builds from a damaged release or an unavailable verifier.
-		path := argv[len(argv)-1]
-		display, displayErr := tools.command(ctx, []string{"codesign", "--display", "--verbose=2", path})
-		if displayErr != nil {
-			return displayErr
-		}
-		output, displayErr := display.CombinedOutput()
-		if displayErr == nil && slices.Contains(strings.Split(string(output), "\n"), "Signature=adhoc") {
-			verify, verifyErr := tools.command(ctx, []string{"codesign", "--verify", "--strict", path})
-			if verifyErr == nil {
-				verifyErr = verify.Run()
-			}
-			if verifyErr != nil {
-				return verifyErr
-			}
-			return errUrTunHelperLocalBuild
-		}
-		if errors.As(displayErr, &exit) && exit.ExitCode() == 1 && strings.TrimSpace(string(output)) == path+": code object is not signed at all" {
-			return errUrTunHelperLocalBuild
-		}
-		return err
+		return command.Run()
 	}
 }
 

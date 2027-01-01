@@ -56,7 +56,7 @@ func (self *harnessAgent) journalFileEdit(ctx context.Context, link *protocol.Fi
 	self.stateLock.Lock()
 	leaf := self.leafNodeId
 	self.stateLock.Unlock()
-	entry := NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), leaf, now, "file_edit", fileSavedText(link, base.link.GetVersion(), now, summary)+"\n"+diff, false)
+	entry := NewHarnessPiCustomMessageEntry(self.entryIds.next(), leaf, now, "file_edit", fileSavedText(link, base.link.GetVersion(), now, summary)+"\n"+diff, false)
 	marks, err := self.run.Marks()
 	if err != nil {
 		return err

@@ -383,6 +383,8 @@ type testRevokeWaits struct {
 	waitLock sync.Mutex
 	function func()
 	set      chan time.Duration
+	// Where set, hold registration of the first retry until the test fires it.
+	firstRetryFired <-chan struct{}
 }
 
 func (self *testRevokeWaits) AfterFunc(timeout time.Duration, function func()) func() bool {
@@ -392,6 +394,9 @@ func (self *testRevokeWaits) AfterFunc(timeout time.Duration, function func()) f
 		self.function = function
 	}()
 	self.set <- timeout
+	if timeout == deviceRevokeAnswerRetry && self.firstRetryFired != nil {
+		<-self.firstRetryFired
+	}
 	return func() bool { return true }
 }
 
@@ -434,9 +439,15 @@ func TestRevokeWakesTheRecordForItsNextLook(t *testing.T) {
 		}
 	}
 	isWoken()
+	// The first retry expires before AfterFunc returns. Its callback must
+	// wake the writer asynchronously. Leave the later registration free.
+	fired := make(chan struct{})
+	waits.firstRetryFired = fired
+	release := sync.OnceFunc(func() { close(fired) })
+	defer release()
 	world.sidecar.noteRevokeAnswer(0)
 	for _, want := range []time.Duration{0, deviceRevokeAnswerRetry, 2 * deviceRevokeAnswerRetry} {
-		if wait := <-waits.set; wait != want {
+		if wait := testAwait(t, waits.set, "scheduled retry"); wait != want {
 			t.Fatalf("the next look comes after %s, not %s", wait, want)
 		}
 		if isWoken() {
@@ -444,13 +455,14 @@ func TestRevokeWakesTheRecordForItsNextLook(t *testing.T) {
 		}
 		world.clock.advance(want)
 		waits.fire()
-		if !isWoken() {
-			t.Fatalf("nothing wakes the record after %s", want)
+		if want == deviceRevokeAnswerRetry {
+			release()
 		}
+		testAwait(t, record.writer.wake, "record wake after "+want.String())
 		// the removal hasn't landed, so another look is due
 		world.sidecar.stepRevokeAnswers(t.Context())
 	}
-	<-waits.set
+	testAwait(t, waits.set, "next retry")
 }
 
 // The passes leave an answer alone while the removal it belongs to is being signed, which says itself what came of it.

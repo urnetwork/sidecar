@@ -104,8 +104,12 @@ func (self *standingApprovalFact) readDecisions(entries []*RecordReadEntry, stat
 			protocol.ApprovalVerdict(decision.Decision.GetDecision()) != protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE {
 			continue
 		}
+		if self.kind == StandingApprovalMailSession && (!approvalPersonDecision(decision) ||
+			!slices.Equal(decision.Decision.GetSelected(), []uint32{0}) || self.request.Request.GetTainted()) {
+			continue
+		}
 		counts := states != nil && approvalVerifyDecision(decision, states, requesterId) == nil
-		if !counts && self.kind == StandingApprovalTemplate {
+		if !counts && (self.kind == StandingApprovalTemplate || self.kind == StandingApprovalMailSession) {
 			self.unjudged = states == nil
 			continue
 		}
@@ -132,7 +136,7 @@ func (self *standingApprovalFact) readCancels(entries []*RecordReadEntry, states
 		if self.closed {
 			return
 		}
-		if self.kind == StandingApprovalTemplate {
+		if self.kind == StandingApprovalMailSession || self.kind == StandingApprovalTemplate {
 			if self.decision == nil {
 				return
 			}
@@ -160,7 +164,7 @@ func standingFactKey(kind StandingApprovalKind, request *StoredApprovalRequest) 
 		if use, err := parseGitRepositoryUse(request.Action.Action.GetDeviceAction()); err == nil {
 			return use.Repository
 		}
-	case StandingApprovalTemplate, StandingApprovalFinish, StandingApprovalAssistant:
+	case StandingApprovalTemplate, StandingApprovalFinish, StandingApprovalAssistant, StandingApprovalMailSession:
 		return request.ApprovalId().String()
 	case StandingApprovalExpose, StandingApprovalEgress, StandingApprovalGroupAddress, StandingApprovalSpendingLimit, StandingApprovalMailServer:
 		return standingApprovalStartKey(kind, request)

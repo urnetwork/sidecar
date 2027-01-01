@@ -50,12 +50,12 @@ const (
 	host     = "host." + zone
 	hostSays = "100.127.255.9"
 
-	// hosts of the internet: one that nobody has, one that keeps the computer's own way, and one more that answers
-	nobody  = "203.0.113.1"
-	nobody6 = "2001:db8::1"
-	kept    = "1.1.1.1"
-	public  = "8.8.8.8"
-	public6 = "2001:4860:4860::8888"
+	// A test destination, a host resolver from a previous build and a public endpoint.
+	nobody         = "203.0.113.1"
+	nobody6        = "2001:db8::1"
+	formerResolver = "1.1.1.1"
+	public         = "8.8.8.8"
+	public6        = "2001:4860:4860::8888"
 
 	timeout = 40 * time.Second
 	// how long the internet traffic is taken at most, whatever happens
@@ -239,10 +239,12 @@ func (self *tunnel) set(internet bool) (*tunhelper.Done, error) {
 		Zones:          []string{zone},
 		Resolver:       netip.MustParseAddr(other),
 		DefaultTraffic: internet,
+		TunnelDns:      internet,
 	}
 	if internet {
 		wanted.Addresses = append(wanted.Addresses, netip.MustParseAddr(own6))
-		wanted.Keep = []netip.Addr{netip.MustParseAddr(kept)}
+		// The previous build sent this list. It must have no effect on the route.
+		wanted.Keep = []netip.Addr{netip.MustParseAddr(formerResolver)}
 	}
 	return self.ask(wanted)
 }
@@ -288,7 +290,7 @@ func on() string {
 		for _, row := range table.Rows() {
 			raw := (*windows.RawSockaddrInet4)(unsafe.Pointer(&row.DestinationPrefix.Prefix))
 			to := netip.PrefixFrom(netip.AddrFrom4(raw.Addr), int(row.DestinationPrefix.PrefixLength)).String()
-			if slices.Contains([]string{"0.0.0.0/1", "128.0.0.0/1", kept + "/32", subnet}, to) {
+			if slices.Contains([]string{"0.0.0.0/1", "128.0.0.0/1", formerResolver + "/32", subnet}, to) {
 				parts = append(parts, "the route "+to)
 			}
 		}
@@ -653,10 +655,9 @@ func tryInternet(args []string) error {
 	if err := opened.takeInternet(); err != nil {
 		return err
 	}
-	for host, inTunnel := range map[string]bool{nobody: true, nobody6: true, kept: false} {
-		// of two networks that are equally near, Windows takes one and the helper may take the other
-		if way := wayTo(host); (way == opened.name) != inTunnel || way == "" {
-			return fmt.Errorf("%s goes by %q, and the tunnel is %q", host, way, opened.name)
+	for _, address := range []string{nobody, nobody6, formerResolver} {
+		if way := wayTo(address); way != opened.name {
+			return fmt.Errorf("%s goes by %q, and the tunnel is %q", address, way, opened.name)
 		}
 	}
 	if err := opened.ping(nobody); err != nil {
@@ -672,13 +673,10 @@ func tryInternet(args []string) error {
 	}
 	ping.Process.Kill()
 	say("so did IPv6, " + map[bool]string{true: "which this network has", false: "though this network gives none"}[before6 != ""])
-	if err := reach(kept, ""); err != nil {
-		return fmt.Errorf("an address that keeps its own way: %w", err)
-	}
 	if err := reach(public, before); err != nil {
 		return fmt.Errorf("a socket that is bound to %s, as ur's own are: %w", before, err)
 	}
-	say("an address that keeps its own way, and IPv4 sockets bound as ur's own are, went round the tunnel")
+	say("IPv4 sockets bound to the network still used it directly")
 	if reaches6 {
 		if err := reach(public6, before6); err != nil {
 			return fmt.Errorf("an IPv6 socket that is bound to %s, as ur's own are: %w", before6, err)
@@ -754,24 +752,22 @@ func tryAgain(args []string) error {
 			return errors.New("the network wasn't back in time")
 		}
 	}
-	fmt.Printf("       the way round is by %q now, before ur asks again\n", wayTo(kept))
+	fmt.Printf("       the route to the former resolver is by %q now, before ur asks again\n", wayTo(formerResolver))
 	// a network that comes back takes a while to have its default route
 	for deadline := time.Now().Add(internetTimeout); ; time.Sleep(time.Second) {
 		done, err := opened.set(true)
 		if err != nil {
 			return err
 		}
-		if done.DefaultTraffic == tunhelper.DefaultOn && wayTo(nobody) == opened.name && wayTo(nobody6) == opened.name && wayTo(kept) != opened.name {
-			if err = reach(kept, ""); err == nil {
-				break
-			}
+		if done.DefaultTraffic == tunhelper.DefaultOn && wayTo(nobody) == opened.name && wayTo(nobody6) == opened.name && wayTo(formerResolver) == opened.name && done.Names {
+			break
 		}
 		if deadline.Before(time.Now()) {
-			return fmt.Errorf("on the network that is there now: %+v, %v, %s. The internet goes by %q and %q, what keeps its own way by %q",
-				*done, err, done.Why(), wayTo(nobody), wayTo(nobody6), wayTo(kept))
+			return fmt.Errorf("on the network that is there now: %+v, %v, %s. The internet goes by %q and %q, the former resolver by %q",
+				*done, err, done.Why(), wayTo(nobody), wayTo(nobody6), wayTo(formerResolver))
 		}
 	}
-	say("the same tunnel carries the internet traffic again, and what keeps its own way has the new one")
+	say("the same tunnel carries internet traffic and the former resolver after the network change")
 	if err := allInside(); err != nil {
 		return err
 	}

@@ -474,7 +474,7 @@ func harnessRenderBenchmarkSession(b *testing.B, nodeCount int, compacted bool, 
 	at := time.UnixMilli(1_800_000_000_000)
 	keys := []string{}
 	add := func(build func(id string, parentId string) *HarnessPiEntry) {
-		entry := build(NewHarnessPiEntryId(), args.InputNodeId)
+		entry := build(fmt.Sprintf("%08x", len(keys)+1), args.InputNodeId)
 		encoded, err := entry.Json()
 		if err != nil {
 			b.Fatal(err)

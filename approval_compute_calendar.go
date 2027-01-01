@@ -611,6 +611,10 @@ func approvalCalendarRender(ctx context.Context, targets ApprovalCalendarTargets
 // index past the action's events.
 func approvalDecisionSelected(request *StoredApprovalRequest, decision *SidecarRequestDecision) ([]uint32, error) {
 	action := request.Action.Action
+	if agentMailSessionOffered(action) && decision.Decision == SidecarDecisionApprove &&
+		len(decision.Selected) == 1 && decision.Selected[0] == 0 {
+		return []uint32{0}, nil
+	}
 	calendar := SidecarActionKind(action.GetKind()) == SidecarActionCalendarWrite
 	if decision.Selected != nil && (!calendar || decision.Decision != SidecarDecisionApprove) {
 		return nil, fmt.Errorf("%w: a selection on a %s of kind %d", ErrApprovalSelected, decision.Decision, action.GetKind())

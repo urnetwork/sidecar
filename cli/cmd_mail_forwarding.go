@@ -108,16 +108,16 @@ func runUrMailForwarding(ctx context.Context, cli *urCli, options docopt.Opts) e
 		return nil
 	case sidecar.MailForwardActionSet:
 		if status.Code != nil {
-			cli.printf("a code went to %s: ur mail forwarding code <code> takes it until %s\n", sidecar.HarnessSanitizeLine(status.Code.Address), urMailTime(uint64(status.Code.ExpiresMillis)))
+			cli.printf("a code went to %s: ur mail forwarding code <code> takes it until %s\n", sidecar.HarnessSanitizeLine(status.Code.Address), cli.mailClock(ctx, request.Network).message(uint64(status.Code.ExpiresMillis)))
 			return nil
 		}
 	}
-	printUrMailForwarding(cli, status)
+	printUrMailForwarding(cli, cli.mailClock(ctx, request.Network), status)
 	return nil
 }
 
 // What stands, for a person.
-func printUrMailForwarding(cli *urCli, status *sidecar.MailForwardStatus) {
+func printUrMailForwarding(cli *urCli, clock urMailClock, status *sidecar.MailForwardStatus) {
 	if status.Address == "" {
 		cli.printf("forwarding: off\n")
 	} else {
@@ -134,7 +134,7 @@ func printUrMailForwarding(cli *urCli, status *sidecar.MailForwardStatus) {
 		}
 	}
 	if status.Code != nil {
-		cli.printf("a code waits for %s until %s\n", sidecar.HarnessSanitizeLine(status.Code.Address), urMailTime(uint64(status.Code.ExpiresMillis)))
+		cli.printf("a code waits for %s until %s\n", sidecar.HarnessSanitizeLine(status.Code.Address), clock.message(uint64(status.Code.ExpiresMillis)))
 	}
 	for _, source := range status.Sources {
 		state := "off"

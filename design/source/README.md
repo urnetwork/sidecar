@@ -17,14 +17,14 @@ Between 2026-12-06 and 2026-12-21 changes went as entries into [DESIGN-SECOND-PA
 | `OUTLINE.md` | The original outline: section codes, scope boundaries, and the word budgets that G0's density rule replaced on 2026-11-04. |
 | `asm/` | The assembler, the validator and their data (below). |
 | `defer/00-INTRO.md`, `defer/02-TRUST.md` … `defer/23-PHASE.md` | [DESIGN-DEFER.md](../../DESIGN-DEFER.md)'s sources: its opening, and each section's deferred decisions, one entry each, in a file named as the section's is (owner decision 587; "DESIGN-DEFER.md", below). |
-| `build.sh` | Rebuilds DESIGN.md and DESIGN-DEFER.md and validates them. |
+| `build.sh` | Assembles DESIGN.md and DESIGN-DEFER.md, refreshes the register counts in DESIGN-COMPUTE.md and checks local links. |
 
 ## Build
 
 ```sh
-design/source/build.sh                    # rebuild DESIGN.md and DESIGN-DEFER.md at the repo root, then validate them
-design/source/build.sh /tmp/d/DESIGN.md   # build elsewhere, DESIGN-DEFER.md beside it, without touching either
-design/source/build.sh --check            # change nothing, and fail where the two at the repo root aren't what these sources make
+design/source/build.sh                    # rebuild the documents and refresh the compute totals
+design/source/build.sh /tmp/d/DESIGN.md   # write all three files together outside this checkout
+design/source/build.sh --check            # compare all three files with a fresh build
 ```
 
 It needs only `python3`; it was built and checked with Python 3.13. The steps, all run from `asm/`:
@@ -35,6 +35,9 @@ It needs only `python3`; it was built and checked with Python 3.13. The steps, a
 4. `assemble10.py` writes DESIGN.md: the front matter, the owner decisions by number, the contents, §1-§23, and Appendices A-H.
 5. `defer10.py` writes DESIGN-DEFER.md beside DESIGN.md from `defer/` and checks it against the sections, with its summary in `v7/defer.json`. The build stops here, before the validator, when an entry or a pointer is wrong.
 6. `validate10.py` writes `v7/validate.json`, with a summary in `v7/validate_stdout.txt`. Its `defer` key repeats step 5's counts.
+
+7. `compute_registers.py` matches Appendix A and B entries to the decisions and questions in DESIGN-COMPUTE.md. Edit the rows in that file directly. The build updates only their totals.
+8. `design_links.py` checks relative references across the design set, including Markdown headings, HTML anchors and line numbers. It lists unavailable sibling repositories. With a server checkout, `--check` also compares INTEGRATION.md to that server's schedule.
 
 `v7/` is the working-directory name the scripts expect; the name is historical. Every file the build writes is git-ignored.
 

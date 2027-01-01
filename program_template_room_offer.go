@@ -304,7 +304,7 @@ func (self *templateRoomProvider) templateModel(ctx context.Context, task string
 // The release's own paths, whose text a review shows beside what it writes.
 var templateReleasePaths = sync.OnceValue(func() map[string]bool {
 	paths := map[string]bool{}
-	for _, program := range readTemplateRelease(templateRelease) {
+	for _, program := range embeddedTemplates() {
 		for _, file := range program.Template.Install {
 			paths[file.Path] = true
 		}
@@ -441,7 +441,7 @@ func templateRevision(offer *ProgramTemplateOffer, runner *templateRunner, host 
 	if runner != nil {
 		basis.EnclaveId, basis.Incarnation = runner.target.EnclaveId, runner.target.Incarnation
 	}
-	for _, program := range readTemplateRelease(templateRelease) {
+	for _, program := range embeddedTemplates() {
 		basis.Releases[program.Template.Id] = program.Template.Sha256
 	}
 	raw, err := programCanonicalJson(&basis)

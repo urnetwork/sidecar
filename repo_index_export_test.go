@@ -80,17 +80,16 @@ func RepoIndexWaitsForTest(err error) bool {
 // The units the journal holds.
 func (self *RepoIndexForTest) UnitCount(t *testing.T) int {
 	t.Helper()
-	self.host.stateLock.Lock()
-	defer self.host.stateLock.Unlock()
-	repo, err := self.host.repoWithLock(self.repoId)
+	var count int
+	err := self.host.withRepo(self.repoId, func(repo *repoIndexRepo, opened bool) error {
+		units, err := repo.journal.units()
+		count = len(units)
+		return err
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	units, err := repo.journal.units()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return len(units)
+	return count
 }
 
 // One pass of the schedule.

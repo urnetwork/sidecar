@@ -98,7 +98,7 @@ func (self *harnessAgent) journalOpeningText(ctx context.Context, text string) e
 		defer self.stateLock.Unlock()
 		return self.leafNodeId
 	}()
-	entry := NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), leaf, self.harness.clock.Now(), harnessOpeningCustomType, text, false)
+	entry := NewHarnessPiCustomMessageEntry(self.entryIds.next(), leaf, self.harness.clock.Now(), harnessOpeningCustomType, text, false)
 	if err := self.journalWith(ctx, entry, nil, false, ""); err != nil {
 		return err
 	}
@@ -344,7 +344,9 @@ func (self *harnessAgent) planCompaction(nodes []*harnessContextNode, lead *harn
 		marks = harnessMarkAll
 	}
 	runId := self.run.Id()
-	nextId := harnessContextEditIds(func(id string) bool { return journal.holdsKey(runId, id) })
+	nextId := harnessContextEditIds(func(id string) bool {
+		return journal.holdsKey(runId, id) || !self.entryIds.reserve(id)
+	})
 	branch, err := planHarnessCompactionBranch(path, system, nodes[lead.pinned].entry.Id(), firstKept, summary, self.run.Tainted(), marks,
 		self.harness.clock.Now(), nextId)
 	if err != nil {

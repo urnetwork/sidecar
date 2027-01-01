@@ -11,7 +11,7 @@
   "inputs": [],
   "template": {
     "id": "evals",
-    "version": "1.0",
+    "version": "1.1",
     "sha256": "",
     "goal": "Measure rules and skills against the same tasks without them.",
     "why": "A rule can add cost without improving the result.",

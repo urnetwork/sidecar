@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"slices"
 	"strings"
 	"time"
 )
@@ -78,7 +79,17 @@ func setResolved(socketPath string, index int, zones []string, resolver netip.Ad
 		return err
 	}
 	// a resolved that doesn't have these two yet sends the names here all the same
-	call("SetLinkDefaultRoute", "ib", func(body *busWire) { body.number(0) })
+	full := slices.Contains(zones, ".")
+	err = call("SetLinkDefaultRoute", "ib", func(body *busWire) {
+		if full {
+			body.number(1)
+		} else {
+			body.number(0)
+		}
+	})
+	if full && err != nil {
+		return err
+	}
 	search()
 	return nil
 }

@@ -1,0 +1,136 @@
+package bash
+
+import (
+	"bufio"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"hash/crc32"
+	"io"
+	"testing"
+	"time"
+)
+
+func reviewZip(t testing.TB, name string, comment int) []byte {
+	t.Helper()
+	var raw bytes.Buffer
+	zw := gzip.NewWriter(&raw)
+	zw.Name = name
+	zw.Comment = string(bytes.Repeat([]byte{'x'}, comment))
+	if _, err := io.WriteString(zw, "sunrise\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return raw.Bytes()
+}
+
+type reviewArchive struct {
+	Files
+	limit int
+}
+type reviewInput struct {
+	File
+	left int
+}
+
+var errReviewRead = errors.New("reader interrupted at member boundary")
+
+func (f *reviewInput) Read(b []byte) (int, error) {
+	if f.left == 0 {
+		return 0, errReviewRead
+	}
+	n, err := f.File.Read(b[:min(len(b), f.left)])
+	f.left -= n
+	return n, err
+}
+
+func (f reviewArchive) Open(ctx context.Context, p string, flags int) (File, error) {
+	file, err := f.Files.Open(ctx, p, flags)
+	if err == nil && p == "/tmp/a.gz" && flags == readOnly {
+		return &reviewInput{file, f.limit}, nil
+	}
+	return file, err
+}
+
+func TestReviewMemberBoundary(t *testing.T) {
+	first := reviewZip(t, "a", 0)
+	raw := append(first[:len(first):len(first)], reviewZip(t, "b", 0)...)
+	check, stderr, _ := archiveRun(t, DefaultSettings(), map[string][]byte{"/tmp/in/a.gz": raw}, "gunzip -c a.gz")
+	if check != "sunrise\nsunrise\n" || stderr != "" {
+		t.Fatalf("clean input %q, %q", check, stderr)
+	}
+	files := NewMemoryFiles(DefaultSettings(), time.Now)
+	if err := files.Mkdir(t.Context(), "/tmp"); err != nil {
+		t.Fatal(err)
+	}
+	w, err := files.Open(t.Context(), "/tmp/a.gz", writeNew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = w.Write(raw); err != nil {
+		t.Fatal(err)
+	}
+	if err = w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	_, stderr, status, err := reachRun(t, reviewArchive{files, len(first)}, nil, "gunzip a.gz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, orig := files.Stat(t.Context(), "/tmp/a.gz")
+	fi, out := files.Stat(t.Context(), "/tmp/a")
+	var size int64
+	if out == nil {
+		size = fi.Size()
+	}
+	if status == 0 || orig != nil || out == nil {
+		t.Errorf("gunzip status %d stderr %q original %v output %v (%d of %d bytes)", status, stderr, orig, out, size, len(check))
+	}
+}
+
+func TestReviewHeaderCheck(t *testing.T) {
+	raw := reviewZip(t, "", 0)
+	raw[3] |= 2
+	withCRC := binary.LittleEndian.AppendUint16(append([]byte(nil), raw[:10]...), uint16(crc32.ChecksumIEEE(raw[:10])))
+	withCRC = append(withCRC, raw[10:]...)
+	for _, tc := range []struct {
+		delta byte
+		want  string
+	}{{0, "0\n"}, {1, "1\n"}} {
+		data := bytes.Clone(withCRC)
+		data[10] ^= tc.delta
+		out, stderr, _ := archiveRun(t, DefaultSettings(), map[string][]byte{"/tmp/in/a.gz": data}, "gzip -t a.gz; echo $?")
+		if out != tc.want {
+			t.Errorf("checksum changed %v status %q want %q stderr %q", tc.delta != 0, out, tc.want, stderr)
+		}
+	}
+}
+
+func TestReviewRestoreSameName(t *testing.T) {
+	raw := reviewZip(t, "a.gz", 0)
+	out, stderr, files := archiveRun(t, DefaultSettings(), map[string][]byte{"/tmp/in/a.gz": raw}, "gunzip -fN a.gz; echo $?")
+	_, err := files.Stat(t.Context(), "/tmp/in/a.gz")
+	if err != nil {
+		t.Errorf("gunzip -fN status %q stderr %q original and destination %v", out, stderr, err)
+	}
+}
+
+func BenchmarkReviewGzipComment(b *testing.B) {
+	for _, n := range []int{256, 1024, 4096, 8192} {
+		data := reviewZip(b, "a", n)
+		b.Run(fmt.Sprintf("bytes_%d", n), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				head, err := readGzipHead(bufio.NewReader(bytes.NewReader(data)))
+				if err != nil || len(head.bytes) != n+13 {
+					b.Fatal(err, len(head.bytes))
+				}
+			}
+		})
+	}
+}

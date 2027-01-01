@@ -65,7 +65,7 @@ func (self *testOldRunWorld) mark(mark *harnessActMark) {
 	self.t.Helper()
 	self.arrive(func(parentKey string, at time.Time) *HarnessPiEntry {
 		mark.Run, mark.Agent = self.oldId, self.oldId
-		entry, err := newHarnessActEntry(mark, parentKey, at)
+		entry, err := newHarnessActEntry(NewHarnessPiEntryId(), mark, parentKey, at)
 		if err != nil {
 			self.t.Fatal(err)
 		}

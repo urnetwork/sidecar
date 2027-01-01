@@ -483,6 +483,8 @@ func (self *DaemonNetworkError) Error() string {
 // One session's view of its caller: its hello and, read once and fixed for the session, its project's `.ur`. Used by
 // its session's goroutine only.
 type daemonSession struct {
+	// The shell's own file parts, bounded by the mail settings and forgotten at disconnect.
+	mailUpload  daemonMailUpload
 	hello       *DaemonHello
 	projectRead bool
 	project     *SidecarProject

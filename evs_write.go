@@ -395,6 +395,13 @@ func (self *EvsRepo) writePaths(ctx context.Context, args *EvsWritePathsArgs, ex
 	return result, nil
 }
 
+// Report contention on a shared directory or index, excluding changes
+// to a path in the write. Before repeating a split write, callers must
+// also check that none of its earlier pushes committed.
+func IsEvsWriteOvertaken(err error) bool {
+	return evsWriteOvertaken(err)
+}
+
 // Whether err ended a write that the ref's other writers overtook each time it was planned: an index file or a parent
 // directory moved under every plan, and none of the paths the write names. Nothing of it was taken and nothing refused,
 // so a caller that can't go on without the write makes it once more.

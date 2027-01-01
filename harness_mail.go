@@ -105,6 +105,8 @@ type HarnessMailToolsArgs struct {
 	MailboxId func() (Id, error)
 	// What the answers call a message's repo; nil calls each by its id.
 	Places func(ctx context.Context) *EvsPlaces
+	// The clock for the answer. A test without one uses UTC.
+	Zone func() *TimeZone
 }
 
 // See the file header.
@@ -114,6 +116,7 @@ type HarnessMailTools struct {
 	signInMail func(ctx context.Context) HarnessSignInMail
 	mailboxId  func() (Id, error)
 	places     func(ctx context.Context) *EvsPlaces
+	zone       func() *TimeZone
 
 	stateLock sync.Mutex
 	// each run's reads, the oldest run first in order
@@ -170,7 +173,11 @@ func NewHarnessMailTools(args *HarnessMailToolsArgs) (*HarnessMailTools, error) 
 	if places == nil {
 		places = func(ctx context.Context) *EvsPlaces { return NewEvsPlaces(&EvsPlacesArgs{}) }
 	}
-	return &HarnessMailTools{settings: settings, mail: args.Mail, signInMail: signInMail, mailboxId: mailboxId, places: places,
+	zone := args.Zone
+	if zone == nil {
+		zone = func() *TimeZone { return nil }
+	}
+	return &HarnessMailTools{settings: settings, mail: args.Mail, signInMail: signInMail, mailboxId: mailboxId, places: places, zone: zone,
 		runIdReads: map[Id]*harnessMailRun{}}, nil
 }
 
@@ -190,6 +197,7 @@ func newSidecarHarnessMailTools(sidecar *Sidecar) (*HarnessMailTools, error) {
 	return NewHarnessMailTools(&HarnessMailToolsArgs{
 		Settings: settings,
 		Mail:     sidecar.Mail,
+		Zone:     sidecar.TimeZone,
 		Places: func(ctx context.Context) *EvsPlaces {
 			return harnessPlacesOf(ctx, &harnessSidecarNetwork{sidecar: sidecar}, sidecar.clock.Now())
 		},
@@ -256,9 +264,9 @@ type harnessMailListed struct {
 }
 
 // The message as the model reads it: with its time and its repo as every tool writes them (CO-253).
-func (self *harnessMailListed) shown(places *EvsPlaces) *harnessMailListed {
+func (self *harnessMailListed) shown(places *EvsPlaces, zone *TimeZone) *harnessMailListed {
 	shown := *self
-	shown.TimeMillis, shown.Time = 0, ToolMillisText(int64(self.TimeMillis))
+	shown.TimeMillis, shown.Time = 0, zone.MillisText(int64(self.TimeMillis))
 	if repoId, err := ParseId(self.Repo); err == nil {
 		shown.Repo = places.Repo(repoId)
 	}
@@ -267,6 +275,7 @@ func (self *harnessMailListed) shown(places *EvsPlaces) *harnessMailListed {
 
 // mail_list's result.
 type harnessMailListOut struct {
+	TimeZone   string               `json:"time_zone,omitempty"`
 	Messages   []*harnessMailListed `json:"messages"`
 	NextCursor string               `json:"next_cursor,omitempty"`
 	// The prompt has listed the summary cap's messages: no page lists more until the person's next.
@@ -298,10 +307,11 @@ type harnessMailAttachmentOut struct {
 
 // mail_read's result: what the model reads, none of it a mark that changes.
 type harnessMailReadOut struct {
-	Id      string                  `json:"id"`
-	Repo    string                  `json:"repo"`
-	Time    string                  `json:"time"`
-	Headers []*harnessMailHeaderOut `json:"headers"`
+	TimeZone string                  `json:"time_zone,omitempty"`
+	Id       string                  `json:"id"`
+	Repo     string                  `json:"repo"`
+	Time     string                  `json:"time"`
+	Headers  []*harnessMailHeaderOut `json:"headers"`
 	// The window of the body read.
 	Text       string `json:"text"`
 	Start      int    `json:"start"`
@@ -441,7 +451,8 @@ func (self *HarnessMailTools) List(ctx context.Context, env *HarnessMailEnv, raw
 			return nil, err
 		}
 	}
-	withholds := self.withholds(ctx)
+	withholds, zone := self.withholds(ctx), self.zone()
+	out.TimeZone = zone.Text()
 	for _, entry := range entries {
 		signIn := MailSignInClassify(entry.Entry.GetFrom(), entry.Entry.GetSubject(), entry.Entry.GetSnippet(), entry.Entry.GetOneTimeCode())
 		if signIn.Class != MailSignInNone && withholds {
@@ -452,7 +463,7 @@ func (self *HarnessMailTools) List(ctx context.Context, env *HarnessMailEnv, raw
 		}
 		listed := harnessMailListedOf(entry)
 		listed.SignIn = string(signIn.Class)
-		out.Messages = append(out.Messages, listed.shown(places))
+		out.Messages = append(out.Messages, listed.shown(places, zone))
 		listedMessages = append(listedMessages, listed)
 		reference.MessageIds = append(reference.MessageIds, listed.Id)
 	}
@@ -653,10 +664,11 @@ func (self *HarnessMailTools) renderAs(ctx context.Context, client *MailClient, 
 	if signIn.Class != MailSignInNone && withhold(ctx) {
 		read, withheld = MailSignInWithholdRead(read, signIn), true
 	}
-	out := &harnessMailReadOut{
+	zone := self.zone()
+	out := &harnessMailReadOut{TimeZone: zone.Text(),
 		Id:               month.String() + "/" + messageId.String(),
 		Repo:             self.places(ctx).Repo(read.RepoId),
-		Time:             ToolMillisText(int64(read.Entry.GetTime())),
+		Time:             zone.MillisText(int64(read.Entry.GetTime())),
 		repoId:           read.RepoId,
 		timeMillis:       read.Entry.GetTime(),
 		Headers:          []*harnessMailHeaderOut{},

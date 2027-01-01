@@ -11,7 +11,7 @@
   "inputs": [],
   "template": {
     "id": "guardrails",
-    "version": "1.0",
+    "version": "1.1",
     "sha256": "",
     "goal": "Keep every change formatted, linted and inside its import boundaries.",
     "why": "A formatter settles style. Findings on a change are easier to fix while it is fresh.",

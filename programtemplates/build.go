@@ -11,6 +11,7 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -73,7 +74,7 @@ func checkLicences(id string, template map[string]any) {
 }
 
 // Packs one source with a fixed order and timestamp for reproducible builds.
-func pack(id string) entry {
+func pack(id string) (entry, []byte) {
 	data, err := os.ReadFile(filepath.Join("programtemplates", id+".json"))
 	check(err)
 	var manifest map[string]any
@@ -128,15 +129,84 @@ func pack(id string) entry {
 	}
 	check(writer.Close())
 	check(zipped.Close())
-	check(os.WriteFile(filepath.Join("programtemplates", id+".agentx"), compressed.Bytes(), 0644))
-	return entry{Id: id, Version: template["version"].(string), Sha256: fmt.Sprintf("%x", sha256.Sum256(compressed.Bytes()))}
+	return entry{Id: id, Version: template["version"].(string), Sha256: fmt.Sprintf("%x", sha256.Sum256(compressed.Bytes()))}, compressed.Bytes()
 }
 
-// The release's display order.
-func main() {
-	var entries []entry
-	for _, id := range strings.Fields("guardrails ci-gate mutation properties dead-code evals") {
-		entries = append(entries, pack(id))
+// Compare dotted decimal components the way the update picker does.
+// Extra zero components do not make an update.
+func newer(candidate, previous string) bool {
+	first, second := strings.Split(candidate, "."), strings.Split(previous, ".")
+	for _, parts := range [][]string{first, second} {
+		for _, part := range parts {
+			if part == "" || len(part) > 1 && part[0] == '0' || strings.IndexFunc(part, func(c rune) bool { return c < '0' || c > '9' }) != -1 {
+				panic("invalid template version")
+			}
+		}
 	}
-	check(os.WriteFile("programtemplates/manifest.json", append(encode(entries), '\n'), 0644))
+	for i := 0; i < max(len(first), len(second)); i++ {
+		a, b := "0", "0"
+		if i < len(first) {
+			a = first[i]
+		}
+		if i < len(second) {
+			b = second[i]
+		}
+		if len(a) != len(b) {
+			return len(a) > len(b)
+		}
+		if a != b {
+			return a > b
+		}
+	}
+	return false
+}
+
+// Every changed archive must update an existing installation. Check all
+// candidates before touching the output, so a refusal leaves it intact.
+func checkVersions(path string, entries []entry) {
+	data, err := os.ReadFile(path)
+	check(err)
+	var previous []entry
+	check(json.Unmarshal(data, &previous))
+	if len(previous) == 0 {
+		panic("missing previous template release")
+	}
+	byId := map[string]entry{}
+	for _, old := range previous {
+		if old.Id == "" || len(old.Sha256) != sha256.Size*2 || byId[old.Id].Id != "" {
+			panic("invalid previous template release")
+		}
+		byId[old.Id] = old
+	}
+	for _, next := range entries {
+		old, ok := byId[next.Id]
+		if ok && old.Sha256 != next.Sha256 && !newer(next.Version, old.Version) {
+			panic(fmt.Sprintf("%s changed since %s and needs a higher version", next.Id, old.Version))
+		}
+	}
+}
+
+// Compare against the last distributed manifest as well as the files
+// being replaced. Release builds pass the signed manifest with -previous.
+func main() {
+	const manifest = "programtemplates/manifest.json"
+	previous := flag.String("previous", "testdata/program/previous/programtemplates/manifest.json", "previously distributed template manifest")
+	flag.Parse()
+	var entries []entry
+	files := map[string][]byte{}
+	for _, id := range strings.Fields("guardrails ci-gate mutation properties dead-code evals") {
+		item, data := pack(id)
+		entries = append(entries, item)
+		files[id] = data
+	}
+	checkVersions(*previous, entries)
+	if _, err := os.Stat(manifest); err == nil {
+		checkVersions(manifest, entries)
+	} else if !os.IsNotExist(err) {
+		check(err)
+	}
+	for _, item := range entries {
+		check(os.WriteFile(filepath.Join("programtemplates", item.Id+".agentx"), files[item.Id], 0644))
+	}
+	check(os.WriteFile(manifest, append(encode(entries), '\n'), 0644))
 }

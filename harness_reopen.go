@@ -895,6 +895,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		cutOff:  open.Working && !open.Stopped,
 		stopped: open.Stopped,
 	}
+	agent.entryIds.restore(nodes)
 	if !workspace.shared {
 		agent.workspaceRef.finish = agent.closeThreadWorkspace
 		agent.nameWorkspace()
@@ -1058,7 +1059,7 @@ func (self *harnessAgent) newCacheSaltPatch(parentId string) *HarnessPiEntry {
 	now := self.harness.clock.Now()
 	sections := []*HarnessPiSection{{Name: sessionHarnessSectionFirst, Text: self.reopenedSaltedSkill}}
 	message := NewHarnessPiSystemMessage(sections, nil, now.UnixMilli())
-	return NewHarnessPiMessageEntry(NewHarnessPiEntryId(), parentId, now, message)
+	return NewHarnessPiMessageEntry(self.entryIds.next(), parentId, now, message)
 }
 
 // Keeps only the path before a change in strength whose last system entry did not reach the journal.

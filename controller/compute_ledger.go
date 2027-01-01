@@ -357,6 +357,21 @@ func ComputeHold(env operator.Env, ctx context.Context, settings *model.ComputeL
 			}
 		}
 	}
+	// A failed hold made no reservation. Buy at most once, then recheck
+	// every ledger rule under the same operation key before dispatch.
+	// The first interval must ask its month and grace before offering.
+	if !interval && result.Outcome == model.ComputeHoldBalance {
+		retry, err := ComputeCreditForWork(ctx, &ComputeCreditNeed{NetworkId: request.NetworkId, NeedNanoUsd: request.HoldNanoUsd})
+		if err != nil {
+			return nil, err
+		}
+		if retry {
+			result, err = computeHoldAttempt(env, ctx, settings, request, opKey)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
 	switch result.Outcome {
 	case model.ComputeHoldHeld, model.ComputeHoldBalance:
 		if interval {
@@ -422,6 +437,10 @@ func ComputeHold(env operator.Env, ctx context.Context, settings *model.ComputeL
 		defer cancel()
 		return model.ComputeOpInsertOpen(env, rowCtx, settings, row)
 	}()
+	if errors.Is(err, model.ErrComputeAgentBudget) {
+		computeHoldUndo(env, ctx, settings, request, opKey)
+		return computeHoldRefused(opKey, &ComputeRefusal{Reason: ComputeRefusalBudget}), nil
+	}
 	rowPending := err != nil
 	if rowPending && (!running || errors.Is(err, model.ErrComputeOpArgs)) {
 		// An interval retry may have found a confirmed hold, or its SQL commit may have succeeded.

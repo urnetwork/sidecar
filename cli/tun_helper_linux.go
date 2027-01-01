@@ -112,16 +112,23 @@ func urTunHelperMayBind(index int) bool {
 	return unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_BINDTOIFINDEX, index) == nil
 }
 
-// Opens the tunnel by the daemon's own right, or by the helper, which has the kernel number it.
+// Use the same helper for every full tunnel. A privileged daemon can
+// still connect just its own devices when the helper is absent.
 func (self *urTunHelperSystem) Open(name string, mtu int) (urTunInterface, error) {
-	if self.privileged() {
-		return self.urTunLinuxSystem.Open(name, mtu)
-	}
 	if mtu != tunhelper.Mtu {
 		return nil, fmt.Errorf("ur's tunnel helper opens a tunnel of MTU %d, not %d", tunhelper.Mtu, mtu)
 	}
 	conn, welcome, file, err := urTunHelperCall(self.socketPath, true, self.settings.PlatformTimeout)
 	if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ECONNREFUSED) {
+		if self.privileged() {
+			opened, openErr := self.urTunLinuxSystem.Open(name, mtu)
+			if openErr != nil {
+				return nil, openErr
+			}
+			direct := opened.(*urTunLinuxInterface)
+			direct.deviceOnly = true
+			return direct, nil
+		}
 		return nil, &urTunPrivilegeError{text: urTunLinuxHelperText}
 	}
 	if err != nil {
@@ -134,6 +141,7 @@ func (self *urTunHelperSystem) Open(name string, mtu int) (urTunInterface, error
 		return nil, err
 	}
 	return &urTunHelperLinuxInterface{newUrTunHelperInterface(&urTunHelperHost{
+		build:              welcome.Build,
 		settings:           self.settings,
 		name:               "Linux",
 		defaultInterfaces:  self.defaultInterfaces,
