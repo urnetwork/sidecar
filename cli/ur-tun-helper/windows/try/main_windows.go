@@ -442,7 +442,7 @@ func sum(parts ...[]byte) uint16 {
 func (self *tunnel) ping(host string) error {
 	pinged := make(chan error, 1)
 	go func() {
-		output, err := exec.Command("ping.exe", "-n", "1", "-w", "20000", host).CombinedOutput()
+		output, err := exec.Command(os.Getenv("SystemRoot")+`\System32\ping.exe`, "-n", "1", "-w", "20000", host).CombinedOutput()
 		if err != nil || !strings.Contains(string(output), "TTL=") {
 			err = fmt.Errorf("ping heard no answer: %v: %s", err, strings.TrimSpace(string(output)))
 		}
@@ -663,7 +663,7 @@ func tryInternet(args []string) error {
 		return err
 	}
 	say("the internet traffic went into the tunnel, and an answer came back out of it")
-	ping := exec.Command("ping.exe", "-6", "-n", "3", "-w", "2000", nobody6)
+	ping := exec.Command(os.Getenv("SystemRoot")+`\System32\ping.exe`, "-6", "-n", "3", "-w", "2000", nobody6)
 	ping.Start()
 	if _, err := opened.await("IPv6 packet", func(packet []byte) bool {
 		return 40 <= len(packet) && packet[0]>>4 == 6 && netip.AddrFrom16([16]byte(packet[24:40])).String() == nobody6

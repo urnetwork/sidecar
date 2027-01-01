@@ -26,8 +26,9 @@ const testTunHelperProgram = "the helper of this ur"
 // The Mac of a person numbered 501: sudo's commands act on its folder.
 type testTunHelperMac struct {
 	*urTunHelperMac
-	// each command that ran, "sudo" and all
+	// each command that ran, "sudo" and all, by its programs' names, and by their paths
 	ran    []string
+	full   []string
 	loaded bool
 	build  int
 	// a command that fails, by its beginning
@@ -50,6 +51,7 @@ func newTestTunHelperMac(t *testing.T) *testTunHelperMac {
 	}
 	self := &testTunHelperMac{urSigned: true, helperSigned: true}
 	self.urTunHelperMac = &urTunHelperMac{
+		tools:       testSystemToolsAt(),
 		uid:         501,
 		root:        root,
 		administers: func() bool { return true },
@@ -60,7 +62,15 @@ func newTestTunHelperMac(t *testing.T) *testTunHelperMac {
 			}
 			return self.build, nil
 		},
-		run: self.do,
+		run: func(ctx context.Context, argv []string, input []byte) error {
+			full := strings.ReplaceAll(strings.Join(argv, " "), root, "")
+			count := len(self.ran)
+			err := self.do(ctx, testSystemToolNames(t, argv), input)
+			if count < len(self.ran) {
+				self.full = append(self.full, full)
+			}
+			return err
+		},
 	}
 	previous := urTunHelperPlatform
 	t.Cleanup(func() { urTunHelperPlatform = previous })
@@ -189,6 +199,34 @@ func TestTunHelperAsksOnceAndInstalls(t *testing.T) {
 	}
 }
 
+// Every step of the helper's on a Mac, and every check by codesign, with a planted program of each name first on PATH.
+func TestNoPathChoosesWhatTheHelpersStepsRun(t *testing.T) {
+	for _, c := range []struct {
+		codesign string
+		silent   bool
+		want     string
+	}{
+		{"exit 0", false, "sudo launchctl bootstrap system "},
+		{"exit 0", true, "sudo -n launchctl bootstrap system "},
+		// one's own build of ur
+		{`case "$*" in *network.ur.cli*) exit 3 ;; *--display*) echo Signature=adhoc ;; esac`, false, "codesign --display --verbose=2 "},
+	} {
+		tools := newTestSystemTools(t, "darwin", testSystemToolDoes{"sudo": testSudo, "codesign": c.codesign, "launchctl": "exit 0",
+			"mkdir": "", "tee": "", "chmod": "", "mv": "", "rm": ""})
+		root := newTestTunHelperMac(t).root
+		place, err := newUrTunHelperMac("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		mac := place.(*urTunHelperMac)
+		mac.root, mac.executable = root, func() (string, error) { return filepath.Join(root, "ur", "ur"), nil }
+		tools.runHelperSteps(mac, c.silent)
+		if ran := tools.require(); !slices.ContainsFunc(ran, func(line string) bool { return strings.HasPrefix(line, c.want) }) {
+			t.Errorf("no %q among %q", c.want, ran)
+		}
+	}
+}
+
 func TestTunHelperNoLeavesEverything(t *testing.T) {
 	for _, answer := range []string{"", "n", "no", "sure", "Y es"} {
 		mac := newTestTunHelperMac(t)
@@ -254,13 +292,13 @@ func TestTunHelperDryRunShowsTheVerySteps(t *testing.T) {
 	}
 	shownCommands := []string{}
 	for _, line := range strings.Split(strings.ReplaceAll(shown, mac.root, ""), "\n") {
-		if strings.HasPrefix(line, "sudo ") {
+		if strings.HasPrefix(line, "/usr/bin/sudo ") {
 			command, _, _ := strings.Cut(line, "   (")
 			shownCommands = append(shownCommands, command)
 		}
 	}
-	if !slices.Equal(shownCommands, mac.ran) {
-		t.Fatalf("shown %q\nran   %q", shownCommands, mac.ran)
+	if !slices.Equal(shownCommands, mac.full) {
+		t.Fatalf("shown %q\nran   %q", shownCommands, mac.full)
 	}
 }
 
@@ -269,7 +307,7 @@ func TestTunHelperUsesNoCopyThatChanged(t *testing.T) {
 		"another program in the copy": func(mac *testTunHelperMac) {
 			tee := mac.run
 			mac.run = func(ctx context.Context, argv []string, input []byte) error {
-				if len(argv) == 3 && argv[1] == "tee" && strings.HasSuffix(argv[2], ".new") {
+				if len(argv) == 3 && filepath.Base(argv[1]) == "tee" && strings.HasSuffix(argv[2], ".new") {
 					input = append(bytes.Clone(input), 'x')
 				}
 				return tee(ctx, argv, input)
@@ -414,13 +452,13 @@ func TestTunHelperUsesOneCallerDecision(t *testing.T) {
 		mac := newTestTunHelperMac(t)
 		checks := 0
 		mac.run = func(ctx context.Context, argv []string, input []byte) error {
-			if argv[0] == "codesign" && strings.Contains(strings.Join(argv, " "), "network.ur.cli") {
+			if filepath.Base(argv[0]) == "codesign" && strings.Contains(strings.Join(argv, " "), "network.ur.cli") {
 				checks++
 				if checks == failAt {
 					return errors.New("verification unavailable")
 				}
 			}
-			return mac.do(ctx, argv, input)
+			return mac.do(ctx, testSystemToolNames(t, argv), input)
 		}
 		output, err := runTestTunHelper(t, false, true, docopt.Opts{"install": true}, "y")
 		if checks != 1 {
