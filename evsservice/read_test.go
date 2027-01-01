@@ -309,8 +309,17 @@ func TestReadProvesManyPathsOfOnePushFromOneTree(t *testing.T) {
 				t.Fatalf("%d changes: an absence proof: %v", changeCount, err)
 			}
 		}
-		one := testing.AllocsPerRun(4, func() { prove(1) })
-		many := testing.AllocsPerRun(4, func() { prove(pathCount) })
+		// each request on its own: the tree that the one before left beside the checked push is gone
+		forget := func() {
+			records := fixture.engine.records
+			records.stateLock.Lock()
+			defer records.stateLock.Unlock()
+			for _, element := range records.keyItems {
+				element.Value.(*recordCacheItem).changeTree = nil
+			}
+		}
+		one := testing.AllocsPerRun(4, func() { forget(); prove(1) })
+		many := testing.AllocsPerRun(4, func() { forget(); prove(pathCount) })
 		if 8*one < many {
 			t.Errorf("%d changes: the proofs of %d paths take %.0f allocations, those of one %.0f", changeCount, pathCount, many, one)
 		}

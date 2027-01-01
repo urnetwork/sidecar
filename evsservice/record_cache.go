@@ -58,7 +58,10 @@ type recordCacheItem struct {
 	recordBytes []byte
 	// a one-part push's record once checked, or a part's, which no one changes afterwards; nil until a push source keeps it
 	push *recordPush
-	// what the item counts for in the cache: its record's bytes, and with its push that push's own (byteCount)
+	// the hash tree of that push's changes, all of it hashed, nil until a read's proofs are made of it
+	changeTree *sidecar.EvsChangeTree
+	// what the item counts for in the cache: its record's bytes, and with its push that push's own (byteCount), and its
+	// tree's
 	byteCount int64
 }
 
@@ -167,6 +170,61 @@ func (self *RecordCache) keepCheckedPush(clusterId string, place *protocol.EvsPl
 		return
 	}
 	item.push = push
+	item.byteCount += added
+	self.byteCount += added
+	self.evictWithLock()
+}
+
+// Whether changes are the checked push's or part's own, as a read took them from the cache.
+func (self *recordPush) holds(changes []*sidecar.EvsCheckedChange) bool {
+	own := []*sidecar.EvsCheckedChange{}
+	switch {
+	case self.part != nil:
+		own = self.part.Changes
+	case self.payload != nil:
+		own = self.payload.Changes
+	}
+	return 0 < len(own) && len(own) == len(changes) && own[0] == changes[0]
+}
+
+// The hash tree of changes, those of the checked push or part at place, as an earlier read left it; nil for none.
+func (self *RecordCache) checkedChangeTree(clusterId string, place *protocol.EvsPlace, changes []*sidecar.EvsCheckedChange) *sidecar.EvsChangeTree {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	element, ok := self.keyItems[recordCacheKeyOf(clusterId, place)]
+	if !ok {
+		return nil
+	}
+	item := element.Value.(*recordCacheItem)
+	if item.changeTree == nil || !item.push.holds(changes) {
+		return nil
+	}
+	self.recency.MoveToFront(element)
+	return item.changeTree
+}
+
+// Keeps the hash tree of changes beside the checked push or part at place, where the cache still holds that one: each
+// read of one file proves it under its push's root, and making the tree of a large push's part again for every file made
+// reading its files one by one cost as much as the square of their number.
+func (self *RecordCache) keepChangeTree(clusterId string, place *protocol.EvsPlace, changes []*sidecar.EvsCheckedChange, tree *sidecar.EvsChangeTree) {
+	// about what a change takes: its leaf's and its path's headers, its leaf hash, and its share of the map of nodes
+	const changeByteCount = 256
+	added := int64(len(changes)) * changeByteCount
+	for _, change := range changes {
+		added += int64(len(change.TokenPath)) * sidecar.EvsTokenByteCount
+	}
+	tree.HashAll()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	element, ok := self.keyItems[recordCacheKeyOf(clusterId, place)]
+	if !ok {
+		return
+	}
+	item := element.Value.(*recordCacheItem)
+	if item.changeTree != nil || item.push == nil || !item.push.holds(changes) || self.settings.RecordCacheByteCount < item.byteCount+added {
+		return
+	}
+	item.changeTree = tree
 	item.byteCount += added
 	self.byteCount += added
 	self.evictWithLock()

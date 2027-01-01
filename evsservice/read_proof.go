@@ -360,7 +360,8 @@ func (self *readPushes) changesOf(push *readPush, part int) ([]*sidecar.EvsCheck
 }
 
 // The tree of the push's change list in part (0 for a one-part push), read as needed and made once: it parses and
-// hashes every change of the part, and a read may ask for the proofs of 64 paths of one push.
+// hashes every change of the part, and a read may ask for the proofs of 64 paths of one push. One that an earlier read
+// left beside the checked push is taken as it is.
 func (self *readPushes) changeTree(push *readPush, part int) (*sidecar.EvsChangeTree, error) {
 	if tree, ok := push.changeTrees[part]; ok {
 		return tree, nil
@@ -369,19 +370,40 @@ func (self *readPushes) changeTree(push *readPush, part int) (*sidecar.EvsChange
 	if err != nil {
 		return nil, err
 	}
-	leaves := make([][]byte, len(changes))
-	for i, change := range changes {
-		leaves[i] = change.Leaf
+	place := push.entry.Place
+	if push.sealParts != nil {
+		place = push.sealParts[part].Place
 	}
-	tree, err := sidecar.NewEvsChangeTree(leaves)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrEvsStatementMismatch, err)
+	records, clusterId := self.engine.records, self.cluster.ClusterId()
+	tree := records.checkedChangeTree(clusterId, place, changes)
+	if tree == nil {
+		leaves := make([][]byte, len(changes))
+		for i, change := range changes {
+			leaves[i] = change.Leaf
+		}
+		if tree, err = sidecar.NewEvsChangeTree(leaves); err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrEvsStatementMismatch, err)
+		}
+		// a push below the head's horizon was checked by this read alone: no look for a path's newest kept it
+		records.keepCheckedPush(clusterId, place, self.checkedPushOf(push, part, changes))
+		records.keepChangeTree(clusterId, place, changes, tree)
 	}
 	if push.changeTrees == nil {
 		push.changeTrees = map[int]*sidecar.EvsChangeTree{}
 	}
 	push.changeTrees[part] = tree
 	return tree, nil
+}
+
+// The push, or its part where it came in parts, with changes, as the cache keeps a checked one beside its record.
+func (self *readPushes) checkedPushOf(push *readPush, part int, changes []*sidecar.EvsCheckedChange) *recordPush {
+	checked := &recordPush{statement: push.statement, repoId: self.repoId, refId: self.refId, changes: committedChanges(changes)}
+	if push.sealParts != nil {
+		checked.part = push.checkedParts[part]
+	} else {
+		checked.payload, checked.drop = push.payload, push.payload.Drop
+	}
+	return checked
 }
 
 // Where tokenPath sits in the push's change list: the part and index of the first change at or after it, and

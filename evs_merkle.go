@@ -12,7 +12,7 @@
 // separates leaves from nodes.
 //
 // On every leg. Package-level functions are safe for concurrent use; an EvsMerkleTree or EvsChangeTree is not, since
-// it remembers the subtrees it hashed.
+// it remembers the subtrees it hashed, until HashAll has hashed them all.
 
 package sidecar
 
@@ -300,6 +300,18 @@ func (self *EvsChangeTree) Root() [sha256.Size]byte {
 		return self.runs[0].tree.Root()
 	}
 	return self.partTree.Root()
+}
+
+// Hashes every subtree a proof names. From then on the tree only reads what it remembers, so several goroutines may
+// ask it for proofs at once.
+func (self *EvsChangeTree) HashAll() {
+	// a root is made of exactly the subtrees that the paths of its leaves name
+	for _, run := range self.runs {
+		run.tree.Root()
+	}
+	if self.partTree != nil {
+		self.partTree.Root()
+	}
 }
 
 // The number of parts that hold changes: 0 for a one-part push. part_count also counts changeless parts.
