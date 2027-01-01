@@ -199,8 +199,8 @@ func TestRealWindowsWithoutAnAddress(t *testing.T) {
 		halves  []netip.Prefix
 		own     netip.Addr
 	}{
-		{"udp4", "198.51.100.1:9", halves4, netip.MustParseAddr("100.127.255.1")},
-		{"udp6", "[2001:db8:1::1]:9", halves6, netip.MustParseAddr("fdb6:481e:ea1d::7")},
+		{"udp4", "198.51.100.1:9", public4, netip.MustParseAddr("100.127.255.1")},
+		{"udp6", "[2001:db8:1::1]:9", public6, netip.MustParseAddr("fdb6:481e:ea1d::7")},
 	} {
 		before := from(family.network, family.to)
 		t.Logf("%s without the tunnel: from %s", family.network, before)

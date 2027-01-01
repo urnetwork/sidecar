@@ -149,7 +149,7 @@ func TestTunHelperLinuxHoldsDefaultTraffic(t *testing.T) {
 			if wanted.DefaultTraffic {
 				return &tunhelper.Done{DefaultTraffic: c.answer}
 			}
-			return &tunhelper.Done{}
+			return &tunhelper.Done{Names: true}
 		}
 		if on, err := iface.SetExits(true); on || !errors.Is(err, c.want) || helper.last(t).DefaultTraffic {
 			t.Errorf("%s: %v, %v", name, on, err)
@@ -214,5 +214,116 @@ func TestTunHelperLinuxLostEndsTheTunnel(t *testing.T) {
 	helper.die()
 	if _, err := iface.Read([][]byte{make([]byte, 64)}, make([]int, 1), 4); !errors.Is(err, errUrTunHelperLost) {
 		t.Fatalf("read: %v", err)
+	}
+}
+
+// The routes alone cannot stand for a complete connection. Use the
+// private server even where the network has no forward zones.
+func TestTunHelperNeedsDnsForDefault(t *testing.T) {
+	iface, helper, _ := openTestTunHelperLinux(t, nil)
+	if _, err := iface.SetRoutes(testPrefixes("100.70.0.0/16")); err != nil {
+		t.Fatal(err)
+	}
+	resolver := netip.MustParseAddr("100.70.0.53")
+	if _, err := iface.SetResolver(resolver, nil); err != nil {
+		t.Fatal(err)
+	}
+	helper.answer = func(wanted *tunhelper.Set) *tunhelper.Done {
+		if wanted.DefaultTraffic {
+			return &tunhelper.Done{DefaultTraffic: tunhelper.DefaultOn}
+		}
+		return &tunhelper.Done{Names: true}
+	}
+	if on, err := iface.SetExits(true); on || err == nil {
+		t.Fatalf("reported coverage without DNS, %v %v", on, err)
+	}
+	if got := helper.last(t); got.Resolver != resolver || len(got.Keep) != 0 {
+		t.Fatalf("requested %+v", got)
+	}
+}
+
+// Root uses the same helper when present. Direct operation without
+// one has no way to report full coverage, even with a default route.
+func TestTunHelperPrivilegedDefault(t *testing.T) {
+	iface, helper, _ := openTestTunHelperLinux(t, func(system *urTunHelperSystem) { system.privileged = func() bool { return true } })
+	if _, err := iface.SetRoutes(testPrefixes("100.70.0.0/16")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := iface.SetResolver(netip.MustParseAddr("100.70.0.53"), nil); err != nil {
+		t.Fatal(err)
+	}
+	if on, err := iface.SetExits(true); !on || err != nil || !helper.last(t).FullResolver() {
+		t.Fatalf("privileged helper %v, %v", on, err)
+	}
+	direct, _ := newTestTunLinuxPlanInterface(t)
+	direct.deviceOnly = true
+	if on, err := direct.SetExits(true); on || !errors.Is(err, errUrTunNoHelper) {
+		t.Fatal("claimed full coverage without a helper")
+	}
+	if on, err := direct.SetExits(false); on || err != nil {
+		t.Fatal("refused device-only operation")
+	}
+}
+
+// A failed release must be observable, so the owner keeps routing
+// ordinary lookups through the tunnel until a later release succeeds.
+func TestTunHelperRestoresNamesBeforeRelease(t *testing.T) {
+	iface, helper, bound := openTestTunHelperLinux(t, nil)
+	if on, err := iface.SetExits(true); !on || err != nil {
+		t.Fatal(err)
+	}
+	helper.answer = func(*tunhelper.Set) *tunhelper.Done { return &tunhelper.Done{} }
+	if on, err := iface.SetExits(false); on || err == nil || len(*bound) != 1 {
+		t.Fatal("released after a partial change")
+	}
+	helper.answer = nil
+	if on, err := iface.SetExits(false); on || err != nil || len(*bound) != 2 {
+		t.Fatal("did not release after recovery")
+	}
+}
+
+// Even a first, unsuccessful activation can have changed the resolver.
+func TestTunHelperRestoresNamesAfterInitialRefusal(t *testing.T) {
+	iface, helper, bound := openTestTunHelperLinux(t, nil)
+	helper.answer = func(wanted *tunhelper.Set) *tunhelper.Done {
+		if wanted.DefaultTraffic {
+			return &tunhelper.Done{DefaultTraffic: tunhelper.DefaultRefused}
+		}
+		return &tunhelper.Done{}
+	}
+	if on, err := iface.SetExits(true); on || err == nil || len(*bound) != 1 {
+		t.Fatal("released despite incomplete rollback")
+	}
+	helper.answer = nil
+	if on, err := iface.SetExits(false); on || err != nil || len(*bound) != 2 {
+		t.Fatal("did not release after rollback")
+	}
+}
+
+// An older helper can still connect devices. Never send it a default
+// request that would close its socket or leave the old resolver in use.
+func TestTunHelperKeepsDeviceRoutesWithAnOlderHelper(t *testing.T) {
+	helper := newTestTunHelper(t)
+	helper.build = 3
+	system, _, bound := testTunHelperLinuxSystem(t, helper)
+	iface, err := system.Open("ur-test", connect.DefaultTunnelMtu)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer iface.Close()
+	if _, err := iface.SetRoutes(testPrefixes("100.70.0.0/16")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := iface.SetResolver(netip.MustParseAddr("100.70.0.53"), nil); err != nil {
+		t.Fatal(err)
+	}
+	if on, err := iface.SetExits(true); on || err == nil || !strings.Contains(err.Error(), "update") {
+		t.Fatalf("expected an update request, got %v, %v", on, err)
+	}
+	if helper.last(t).DefaultTraffic || len(*bound) != 0 {
+		t.Fatal("attempted to take traffic with an older helper")
+	}
+	if on, err := iface.SetExits(false); on || err != nil {
+		t.Fatalf("device routes after refusal: %v, %v", on, err)
 	}
 }

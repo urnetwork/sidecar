@@ -788,6 +788,8 @@ func urWintunSignerThumbprint(name *uint16) (string, error) {
 
 // One open adapter and what this interface set on it. Its configuration calls are serialized.
 type urTunWindowsInterface struct {
+	// Without the helper only the person’s own devices can be connected.
+	deviceOnly bool
 	system     *urTunWindowsSystem
 	name       string
 	luid       uint64
@@ -967,6 +969,9 @@ func (self *urTunWindowsInterface) SetResolver(resolver netip.Addr, zones []stri
 // refuses nothing, and is SetCarved's to try again. Off exits, takes them off. Answers whether the default route rides
 // the adapter.
 func (self *urTunWindowsInterface) SetExits(exits bool) (bool, error) {
+	if exits && self.deviceOnly {
+		return false, errUrTunNoHelper
+	}
 	rebound, defaultRoute, err := func() (bool, bool, error) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()

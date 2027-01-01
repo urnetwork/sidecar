@@ -3,9 +3,9 @@
 //
 //	addresses  on the tunnel
 //	routes     of the network, in the main table, into the tunnel
-//	default    a table of its own: a default route into the tunnel for IPv4 and one for IPv6, and for each address that
-//	           keeps its own way a throw, which sends its lookup on. Two rules for each family go ahead of the main
-//	           table's: the main table but its default route, then this table
+//	default    DNS first, then both default routes except for the fixed local
+//	           prefixes. A throw continues the lookup in the main table,
+//	           which also holds explicit routes to the person's devices.
 //	ur's own   sockets are bound to the computer's interface, whose lookup skips the tunnel's route
 
 package main
@@ -25,6 +25,7 @@ const (
 	// ur's table, as an ur that runs as root has it ("ur" in its bytes), and the places of this program's two rules, which
 	// come after the two of such an ur (32760 and 32761)
 	ownTable      = 0x7572
+	dnsTable      = 0x7573
 	mainFirst     = 32762
 	ownTableAfter = mainFirst + 1
 	// Who put a route on, for the kernel to keep beside it: this program, and neither ur nor another
@@ -52,6 +53,15 @@ type route struct {
 	Index int
 }
 
+// Keep the local prefixes with the rules across networkd restarts.
+// A build-three host route keeps its old protocol for recovery.
+func (self route) owner() uint8 {
+	if self.Index == 0 && self.Table == ownTable && slices.Contains(tunhelper.LocalRoutes(), self.To) {
+		return unix.RTPROT_KERNEL
+	}
+	return protocol
+}
+
 // A route the computer has.
 type heldRoute struct {
 	route
@@ -62,10 +72,10 @@ type heldRoute struct {
 
 // A gateway, multipath or non-unicast replacement cannot prove coverage.
 func (self *heldRoute) is(want route) bool {
-	return !self.foreign && self.route == want && self.protocol == protocol && (want.Index == 0 && self.kind == unix.RTN_THROW || want.Index > 0 && self.kind == unix.RTN_UNICAST)
+	return !self.foreign && self.route == want && self.protocol == want.owner() && (want.Index == 0 && self.kind == unix.RTN_THROW || want.Index > 0 && self.kind == unix.RTN_UNICAST)
 }
 
-// Which table a family's lookups take, and when: the main one without its default route, or the tunnel's.
+// The DNS lookup comes before the public one. Both precede main.
 type rule struct {
 	Ipv6     bool
 	Priority uint32
@@ -84,7 +94,7 @@ type heldRule struct {
 
 // Whether rule is on as this one.
 func (self *heldRule) is(rule rule) bool {
-	if self.foreign || self.rule != rule || self.protocol != ruleProtocol || !self.all {
+	if self.foreign || self.rule != rule || self.protocol != ruleProtocol || self.all == (rule.Table == dnsTable) {
 		return false
 	}
 	if rule.Priority == mainFirst && rule.Table == unix.RT_TABLE_MAIN {
@@ -96,7 +106,7 @@ func (self *heldRule) is(rule rule) bool {
 // Whether this program put the rule on, which its place says.
 func (self *heldRule) ours() bool {
 	return self.is(self.rule) &&
-		(self.Priority == mainFirst && self.Table == unix.RT_TABLE_MAIN || self.Priority == ownTableAfter && self.Table == ownTable)
+		(self.Priority == mainFirst && (self.Table == unix.RT_TABLE_MAIN || self.Table == dnsTable) || self.Priority == ownTableAfter && self.Table == ownTable)
 }
 
 // What this program asks of the system.
@@ -193,6 +203,7 @@ func (self *tunnel) set(wanted *tunhelper.Set) *tunhelper.Done {
 		self.setRules(nil, heldRules, done)
 		done.LeftCount += self.setRoutes(routes, held, done)
 		self.letGo()
+		done.Names = self.setNames(wanted, false)
 	}
 	if self.carrying != nil {
 		self.confirmed = done.DefaultTraffic == tunhelper.DefaultOn
@@ -201,7 +212,6 @@ func (self *tunnel) set(wanted *tunhelper.Set) *tunhelper.Done {
 			done.Refuse(tunhelper.ChangeTable, false, err)
 		}
 	}
-	done.Names = self.setNames(wanted)
 	return done
 }
 
@@ -219,22 +229,23 @@ func (self *tunnel) setDefault(routes []route, held []heldRoute, heldRules []hel
 		return false
 	}
 	repair := self.carrying != nil
+	if !wanted.FullResolver() || self.takenByOther(held, netip.PrefixFrom(wanted.Resolver, wanted.Resolver.BitLen())) {
+		done.DefaultTraffic = tunhelper.DefaultRefused
+		return repair
+	}
 	if self.defaultOfOthers(held, heldRules) || !self.carry() {
 		done.DefaultTraffic = tunhelper.DefaultHalfInUse
 		return false
 	}
 	tried := &tunhelper.Done{}
 	extras := []route{{Table: ownTable, To: default4, Index: self.index}, {Table: ownTable, To: default6, Index: self.index}}
-	for _, address := range wanted.Keep {
-		if address.Is6() && !has(default6) || address.IsUnspecified() || address.IsLoopback() || address.IsMulticast() ||
-			address.IsLinkLocalUnicast() {
-			continue
-		}
-		extras = append(extras, route{Table: ownTable, To: netip.PrefixFrom(address, address.BitLen())})
+	extras = append(extras, route{Table: dnsTable, To: default4, Index: self.index}, route{Table: dnsTable, To: default6, Index: self.index})
+	for _, local := range tunhelper.LocalRoutes() {
+		extras = append(extras, route{Table: ownTable, To: local})
 	}
 	rules := []rule{}
 	for _, ipv6 := range []bool{false, true} {
-		rules = append(rules, rule{Ipv6: ipv6, Priority: mainFirst, Table: unix.RT_TABLE_MAIN}, rule{Ipv6: ipv6, Priority: ownTableAfter, Table: ownTable})
+		rules = append(rules, rule{Ipv6: ipv6, Priority: mainFirst, Table: dnsTable}, rule{Ipv6: ipv6, Priority: ownTableAfter, Table: ownTable})
 	}
 	if !has(default6) && self.helper.kernel.ipv6Disabled() {
 		extras = slices.DeleteFunc(extras, func(r route) bool { return r.To.Addr().Is6() })
@@ -248,9 +259,12 @@ func (self *tunnel) setDefault(routes []route, held []heldRoute, heldRules []hel
 	}
 	// the rules last, so nothing meets a table that isn't whole
 	tried.LeftCount = self.setRoutes(slices.Concat(routes, extras), held, tried)
-	self.setRules(rules, heldRules, tried)
+	done.Names = self.setNames(wanted, true)
+	if done.Names && tried.FailedCount == 0 && tried.LeftCount == 0 || repair {
+		self.setRules(rules, heldRules, tried)
+	}
 	// A failed repair leaves the surviving routes in place for the next attempt.
-	missing := slices.ContainsFunc(extras, func(r route) bool { return r.Index != 0 && !slices.Contains(self.routes, r) }) ||
+	missing := !done.Names || slices.ContainsFunc(extras, func(r route) bool { return !slices.Contains(self.routes, r) }) ||
 		slices.ContainsFunc(rules, func(r rule) bool { return !slices.Contains(self.rules, r) })
 	if missing && !repair {
 		done.Refused = append(done.Refused, slices.DeleteFunc(tried.Refused, func(r tunhelper.Refusal) bool { return r.What == tunhelper.ChangeRoute })...)
@@ -304,7 +318,7 @@ func (self *tunnel) setRoutes(wanted []route, held []heldRoute, done *tunhelper.
 		what := tunhelper.ChangeRoute
 		if route.Index == 0 {
 			what = tunhelper.ChangeWayRound
-		} else if route.Table == ownTable {
+		} else if route.Table == ownTable || route.Table == dnsTable {
 			what = tunhelper.ChangeDefault
 		}
 		done.FailedCount += 1
@@ -316,7 +330,7 @@ func (self *tunnel) setRoutes(wanted []route, held []heldRoute, done *tunhelper.
 	var readErr error
 	checked := false
 	for _, held := range slices.Backward(self.routes) {
-		if held.Table == ownTable && self.carrying == nil {
+		if (held.Table == ownTable || held.Table == dnsTable) && self.carrying == nil {
 			continue
 		}
 		if !slices.Contains(wanted, held) {
@@ -456,14 +470,15 @@ func (self *tunnel) setAddresses(wanted []netip.Addr, held []heldRoute, done *tu
 }
 
 // Has the system's resolver ask wanted.Resolver for the names of its zones, and search the link. Answers whether it does.
-func (self *tunnel) setNames(wanted *tunhelper.Set) bool {
-	some := 0 < len(wanted.Zones) || wanted.Mdns
+func (self *tunnel) setNames(wanted *tunhelper.Set, full bool) bool {
+	zones := wanted.NameZones(full)
+	some := 0 < len(zones) || wanted.Mdns
 	if !some && !self.named {
 		return true
 	}
 	// Even a partial setup may leave names on the link.
 	self.named = true
-	if self.helper.kernel.names(self.index, wanted.Zones, wanted.Resolver, wanted.Mdns) != nil {
+	if self.helper.kernel.names(self.index, zones, wanted.Resolver, wanted.Mdns) != nil {
 		return false
 	}
 	self.named = some

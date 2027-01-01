@@ -111,7 +111,7 @@ func defaultRoutes(t *testing.T, kernel *linuxKernel, index int, on bool) {
 }
 
 // The interface by which a socket reaches host now, bound to the one at index where that isn't 0, or what it hears.
-func aim(host string, index int) (string, error) {
+func aim(host string, port string, index int) (string, error) {
 	dialer := &net.Dialer{Control: func(network string, address string, conn syscall.RawConn) error {
 		var bindErr error
 		err := conn.Control(func(fd uintptr) {
@@ -121,7 +121,7 @@ func aim(host string, index int) (string, error) {
 		})
 		return errors.Join(err, bindErr)
 	}}
-	conn, err := dialer.Dial("udp", net.JoinHostPort(host, "53"))
+	conn, err := dialer.Dial("udp", net.JoinHostPort(host, port))
 	if err != nil {
 		return "", err
 	}
@@ -166,7 +166,7 @@ func TestRealKernelTakesWhatTheTunnelNeeds(t *testing.T) {
 		t.Fatal(err)
 	}
 	beforeRules, _ := kernel.rules()
-	helper := &helper{kernel: kernel, runDirectory: t.TempDir()}
+	helper := &helper{kernel: &testLinkDns{linuxKernel: kernel, t: t}, runDirectory: t.TempDir()}
 	tunnel, device, err := helper.open()
 	if err != nil {
 		check("a tunnel opens", err)
@@ -179,7 +179,7 @@ func TestRealKernelTakesWhatTheTunnelNeeds(t *testing.T) {
 		for host, want := range wants {
 			for i, index := range []int{0, network} {
 				who := []string{"a program", "a socket bound to net0"}[i]
-				way, err := aim(host, index)
+				way, err := aim(host, "443", index)
 				if err == nil && way != want[i] {
 					err = fmt.Errorf("it goes by %s, not %s", way, want[i])
 				}
@@ -196,6 +196,8 @@ func TestRealKernelTakesWhatTheTunnelNeeds(t *testing.T) {
 	}
 	set := func(what string, defaultTraffic bool) {
 		wanted.DefaultTraffic = defaultTraffic
+		wanted.TunnelDns = defaultTraffic
+		wanted.Resolver = netip.MustParseAddr("100.127.255.53")
 		done := tunnel.set(wanted)
 		if why := done.Why(); why != "" || done.FailedCount != 0 || done.LeftCount != 0 || (done.DefaultTraffic == tunhelper.DefaultOn) != defaultTraffic {
 			check(what, fmt.Errorf("%+v, Linux refused %q", *done, why))
@@ -208,7 +210,7 @@ func TestRealKernelTakesWhatTheTunnelNeeds(t *testing.T) {
 	set("default traffic goes on", true)
 	heldRoutes, err := kernel.routes()
 	for _, want := range tunnel.routes {
-		if !slices.ContainsFunc(heldRoutes, func(other heldRoute) bool { return other.route == want && other.protocol == protocol }) {
+		if !slices.ContainsFunc(heldRoutes, func(other heldRoute) bool { return other.is(want) }) {
 			err = errors.Join(err, fmt.Errorf("%v isn't there", want))
 		}
 	}
@@ -222,9 +224,26 @@ func TestRealKernelTakesWhatTheTunnelNeeds(t *testing.T) {
 	check("each rule reads back as it was written", err)
 	ways("with default traffic", map[string][2]string{
 		"198.51.100.7": {tunnel.name, "net0"}, "2001:db8:2::7": {tunnel.name, "net0"}, "64:ff9b::1": {tunnel.name, "net0"},
-		// an address that keeps its own way, and the network's own link
-		"198.51.100.53": {"net0", "net0"}, "2001:db8:2::53": {"net0", "net0"}, "192.0.2.77": {"net0", "net0"}, "2001:db8:1::77": {"net0", "net0"},
+		// public resolvers and public prefixes on the local link
+		"198.51.100.53": {tunnel.name, "net0"}, "2001:db8:2::53": {tunnel.name, "net0"}, "192.0.2.77": {tunnel.name, "net0"}, "2001:db8:1::77": {tunnel.name, "net0"},
 	})
+	// The fixed local networks stay out while direct port 53 is
+	// captured. A look-up on a bound socket still skips the tunnel.
+	for _, host := range []string{"10.0.0.53", "100.71.2.53", "fc00::53"} {
+		for _, c := range []struct {
+			port  string
+			index int
+			want  string
+		}{
+			{port: "443", want: "net0"}, {port: "53", want: tunnel.name}, {port: "53", index: network, want: "net0"},
+		} {
+			way, err := aim(host, c.port, c.index)
+			if err == nil && way != c.want {
+				err = fmt.Errorf("uses %s instead of %s", way, c.want)
+			}
+			check(fmt.Sprintf("port %s to %s bound to %d uses %s", c.port, host, c.index, c.want), err)
+		}
+	}
 	set("the same again", true)
 	defaultRoutes(t, kernel, network, false)
 	set("default traffic stays on while the computer has no network", true)
@@ -235,7 +254,7 @@ func TestRealKernelTakesWhatTheTunnelNeeds(t *testing.T) {
 	kernel.rule(tunnel.rules[1], false)
 	kernel.route(tunnel.routes[len(tunnel.routes)-1], false)
 	set("what another program took off goes on again", true)
-	ways("then", map[string][2]string{"198.51.100.7": {tunnel.name, "net0"}, "2001:db8:2::53": {"net0", "net0"}})
+	ways("then", map[string][2]string{"198.51.100.7": {tunnel.name, "net0"}, "2001:db8:2::53": {tunnel.name, "net0"}})
 	set("default traffic comes off", false)
 	ways("after it", map[string][2]string{"198.51.100.7": {"net0", "net0"}, "2001:db8:2::7": {"net0", "net0"}})
 
@@ -406,7 +425,7 @@ func TestRealKernelTakesNoSettingsFromPackets(t *testing.T) {
 	// a new route knows nothing of a redirect
 	defaultRoutes(t, kernel, network, false)
 	defaultRoutes(t, kernel, network, true)
-	helper := &helper{kernel: kernel, runDirectory: t.TempDir()}
+	helper := &helper{kernel: &testLinkDns{linuxKernel: kernel, t: t}, runDirectory: t.TempDir()}
 	tunnel, device, err := helper.open()
 	if err != nil {
 		t.Fatal(err)
@@ -415,7 +434,7 @@ func TestRealKernelTakesNoSettingsFromPackets(t *testing.T) {
 	for _, defaultTraffic := range []bool{false, true} {
 		done := tunnel.set(&tunhelper.Set{
 			Addresses:      []netip.Addr{netip.MustParseAddr("100.127.255.1"), netip.MustParseAddr("fd12:3456:789a::1")},
-			DefaultTraffic: defaultTraffic,
+			DefaultTraffic: defaultTraffic, TunnelDns: defaultTraffic,
 			// so that it keeps the gateway's way
 			Keep: []netip.Addr{netip.MustParseAddr("198.51.100.7")},
 		})
@@ -428,4 +447,17 @@ func TestRealKernelTakesNoSettingsFromPackets(t *testing.T) {
 		}
 		fmt.Printf("  yes  a router's packets in the tunnel change nothing, with default traffic %v\n", defaultTraffic)
 	}
+}
+
+// A network namespace has no system bus. Reach the test bus for this
+// link only. All routes, rules and interfaces still go to the kernel.
+type testLinkDns struct {
+	*linuxKernel
+	t *testing.T
+}
+
+// A fresh bus accepts the operations for one link update.
+func (self *testLinkDns) names(index int, zones []string, resolver netip.Addr, mdns bool) error {
+	path, _ := testBus(self.t, nil)
+	return setResolved(path, index, zones, resolver, mdns)
 }

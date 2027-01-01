@@ -170,7 +170,7 @@ func routeBody(route route, on bool) []byte {
 	to := route.To.Addr()
 	body := make([]byte, unix.SizeofRtMsg)
 	// family, the length of the range, 0, 0, 0 for the table below, who, scope, kind
-	body[0], body[1], body[5], body[7] = family(to), uint8(route.To.Bits()), protocol, unix.RTN_UNICAST
+	body[0], body[1], body[5], body[7] = family(to), uint8(route.To.Bits()), route.owner(), unix.RTN_UNICAST
 	switch {
 	case !on:
 		body[6] = unix.RT_SCOPE_NOWHERE
@@ -192,7 +192,8 @@ func (self *linuxKernel) rule(rule rule, on bool) error {
 	return self.change(unix.RTM_NEWRULE, unix.RTM_DELRULE, on, ruleBody(rule))
 }
 
-// "lookup main suppress_prefixlength 0", which passes over the main table's default route alone, or "lookup" the table.
+// Match port 53 or select the table for all traffic. The old main
+// table rule is encoded only to remove one left by an earlier build.
 func ruleBody(rule rule) []byte {
 	body := make([]byte, ruleHeaderByteCount)
 	body[0], body[7] = unix.AF_INET, unix.FR_ACT_TO_TBL
@@ -201,6 +202,10 @@ func ruleBody(rule rule) []byte {
 	}
 	body = append(body, attribute(unix.FRA_PRIORITY, number(rule.Priority))...)
 	body = append(body, attribute(unix.FRA_TABLE, number(rule.Table))...)
+	if rule.Table == dnsTable {
+		// Both ends of the kernel's inclusive destination port range.
+		body = append(body, attribute(unix.FRA_DPORT_RANGE, number(53<<16|53))...)
+	}
 	if rule.Table == unix.RT_TABLE_MAIN {
 		body = append(body, attribute(unix.FRA_SUPPRESS_PREFIXLEN, number(0))...)
 	}
@@ -292,7 +297,12 @@ func parseRule(body []byte, attributes map[uint16][]byte) heldRule {
 	// what sets apart the packets it matches: a range, a service, or one of these. A packet of the computer's own programs
 	// comes from its loopback interface, and has no mark
 	apart := body[1] != 0 || body[2] != 0 || body[3] != 0
+	dns := false
 	for kind, value := range attributes {
+		if kind == unix.FRA_DPORT_RANGE && one.Table == dnsTable && bytes.Equal(value, number(53<<16|53)) {
+			dns = true
+			continue
+		}
 		switch kind {
 		case unix.FRA_PRIORITY, unix.FRA_PROTOCOL, unix.FRA_TABLE, unix.FRA_SUPPRESS_PREFIXLEN, unix.FRA_PAD:
 		default:
@@ -316,8 +326,8 @@ func parseRule(body []byte, attributes map[uint16][]byte) heldRule {
 		}
 	}
 	inverted := binary.NativeEndian.Uint32(body[8:12])&unix.FIB_RULE_INVERT != 0
-	one.foreign = one.foreign || inverted || apart
-	one.all = body[7] == unix.FR_ACT_TO_TBL && apart == inverted
+	one.foreign = one.foreign || inverted || apart || body[7] != unix.FR_ACT_TO_TBL || (one.Table == dnsTable && !dns)
+	one.all = body[7] == unix.FR_ACT_TO_TBL && apart == inverted && !dns
 	return one
 }
 

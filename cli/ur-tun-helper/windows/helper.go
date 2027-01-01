@@ -54,6 +54,9 @@ var (
 
 // What this program asks of Windows.
 type system interface {
+	// Keep connections on the adapter while installing and repairing
+	// routes. The exception for the caller comes from the pipe alone.
+	guard(caller connection, luid uint64) (release func() error, err error)
 	// A host-wide claim that lasts until release or process exit.
 	claimDefault() (release func(), err error)
 	// Opens the adapter of a tunnel's number, up.
@@ -202,6 +205,7 @@ func (self *helper) serve(conn connection) error {
 		welcome.Errno = int(errno)
 		return errors.Join(err, answer(welcome))
 	}
+	tunnel.caller = conn
 	lines, passed := self.log.Tunnel(), make(chan struct{})
 	defer func() {
 		// a write to a caller that no longer reads ends with the connection

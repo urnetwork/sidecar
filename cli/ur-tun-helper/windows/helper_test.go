@@ -45,6 +45,8 @@ const (
 // refuses. It refuses the very same route twice, and every route and address of a family that the interface lacks. asked is
 // each change in order, "+" on and "-" off.
 type testSystem struct {
+	guards    int
+	guardErr  error
 	stateLock sync.Mutex
 	held      []heldRoute
 	asked     []string
@@ -396,6 +398,7 @@ func testSet() *tunhelper.Set {
 func testDefaultSet(keep ...string) *tunhelper.Set {
 	wanted := testSet()
 	wanted.DefaultTraffic = true
+	wanted.TunnelDns = true
 	for _, address := range keep {
 		wanted.Keep = append(wanted.Keep, netip.MustParseAddr(address))
 	}
@@ -643,24 +646,30 @@ func TestAddressTakesNoHostsPlace(t *testing.T) {
 	}
 }
 
-func TestDefaultTrafficGoesRoundForTheComputersOwn(t *testing.T) {
+// Keep the fixed local ranges reachable when carrying default traffic.
+func TestDefaultTrafficLeavesLocalAddresses(t *testing.T) {
 	system := newTestSystem(testHeld("::/0", "fe80::1", testWifiLuid))
 	before := slices.Clone(system.held)
 	caller := callTestHelper(t, newHelper(system))
 	caller.open()
 	wanted := testDefaultSet(
-		"198.51.100.53", "2001:db8::53", // resolvers past the default route: each goes round
+		"198.51.100.53", "2001:db8::53", // the host resolvers stay on public routes
 		"192.0.2.1", "192.0.2.9", "127.0.0.1", "fe80::1", "100.72.9.9", // its own gateway, its link, itself, and the tunnel's
 	)
 	if done := caller.set(wanted); done.DefaultTraffic != tunhelper.DefaultOn || done.LeftCount != 0 || done.FailedCount != 0 {
 		t.Fatalf("done %+v", done)
 	}
-	if asked := system.take(); !slices.Equal(asked, []string{
-		"+100.72.0.0/16", "+198.51.100.53/32", "+2001:db8::53/128", "+0.0.0.0/1", "+128.0.0.0/1", "+::/1", "+8000::/1",
-	}) {
+	// Each public slice goes to the tunnel, and the computer's
+	// existing public /24 is covered by two narrower routes.
+	expected := []string{"+100.72.0.0/16"}
+	for _, to := range slices.Concat(public4, public6) {
+		expected = append(expected, "+"+to.String())
+	}
+	expected = append(expected, "+192.0.2.0/25", "+192.0.2.128/25")
+	if asked := system.take(); !slices.Equal(asked, expected) {
 		t.Fatalf("asked %v", asked)
 	}
-	// the same again finds its own ways round in the table, and changes nothing
+	// the same again finds its own routes in the table, and changes nothing
 	caller.set(wanted)
 	if asked := system.take(); 0 < len(asked) {
 		t.Fatalf("the same again asked %v", asked)
@@ -673,7 +682,7 @@ func TestDefaultTrafficGoesRoundForTheComputersOwn(t *testing.T) {
 	system.held = append(system.held, cable)
 	system.stateLock.Unlock()
 	caller.set(wanted)
-	if asked := system.take(); !slices.Equal(asked, []string{"-198.51.100.53/32", "+198.51.100.53/32"}) || !system.has("198.51.100.53/32", testCableLuid) {
+	if asked := system.take(); len(asked) != 0 || system.has("198.51.100.53/32", testCableLuid) {
 		t.Fatalf("asked %v", asked)
 	}
 	// it comes out, and its route stays a while, wherever in the table: the way round goes back to the interface that has a
@@ -684,7 +693,7 @@ func TestDefaultTrafficGoesRoundForTheComputersOwn(t *testing.T) {
 	system.held = slices.Insert(system.held, 0, cable)
 	system.stateLock.Unlock()
 	caller.set(wanted)
-	if asked := system.take(); len(asked) != 2 || !system.has("198.51.100.53/32", testWifiLuid) {
+	if asked := system.take(); len(asked) != 0 || system.has("198.51.100.53/32", testWifiLuid) {
 		t.Fatalf("asked %v", asked)
 	}
 	system.stateLock.Lock()
@@ -696,9 +705,11 @@ func TestDefaultTrafficGoesRoundForTheComputersOwn(t *testing.T) {
 	if done := caller.set(wanted); done.DefaultTraffic != "" {
 		t.Fatalf("done %+v", done)
 	}
-	if asked := system.take(); !slices.Equal(asked, []string{
-		"-8000::/1", "-::/1", "-128.0.0.0/1", "-0.0.0.0/1", "-2001:db8::53/128", "-198.51.100.53/32",
-	}) {
+	removals := []string{}
+	for _, op := range slices.Backward(expected[1:]) {
+		removals = append(removals, "-"+op[1:])
+	}
+	if asked := system.take(); !slices.Equal(asked, removals) {
 		t.Fatalf("asked %v", asked)
 	}
 	if err := caller.end(); err != nil {
@@ -709,7 +720,7 @@ func TestDefaultTrafficGoesRoundForTheComputersOwn(t *testing.T) {
 
 // The root cause of a resolver that nobody reached once Wi-Fi was off and on again: Windows deletes the routes by an
 // interface that goes, ours among them, and with the same network back what is wanted reads as what is on.
-func TestNetworkThatCameBackGetsItsWaysRoundAgain(t *testing.T) {
+func TestNetworkThatCameBackRestoresPublicRoutes(t *testing.T) {
 	system := newTestSystem()
 	before := slices.Clone(system.held)
 	caller := callTestHelper(t, newHelper(system))
@@ -717,13 +728,13 @@ func TestNetworkThatCameBackGetsItsWaysRoundAgain(t *testing.T) {
 	wanted := testDefaultSet("198.51.100.53")
 	caller.set(wanted)
 	system.stateLock.Lock()
-	system.held = slices.DeleteFunc(system.held, func(held heldRoute) bool { return held.To.String() == "198.51.100.53/32" })
+	system.held = slices.DeleteFunc(system.held, func(held heldRoute) bool { return held.To == public4[0] })
 	system.stateLock.Unlock()
 	system.take()
 	if done := caller.set(wanted); done.DefaultTraffic != tunhelper.DefaultOn || done.FailedCount != 0 {
 		t.Fatalf("done %+v", done)
 	}
-	if asked := system.take(); !slices.Equal(asked, []string{"+198.51.100.53/32"}) {
+	if asked := system.take(); !slices.Equal(asked, []string{"+" + public4[0].String()}) {
 		t.Fatalf("asked %v", asked)
 	}
 	if err := caller.end(); err != nil {
@@ -781,8 +792,8 @@ func TestNothingLeavesBesideTheTunnelBetweenTwoNetworks(t *testing.T) {
 	change(func() { system.held = append(system.held, before...) })
 	requireInside("with the next network, before ur hears of it")
 	set("after ur's next set", 0)
-	if luid := way("198.51.100.53"); luid != testCableLuid {
-		t.Errorf("the kept address goes by %x", luid)
+	if luid := way("198.51.100.53"); luid != testLuid(0) {
+		t.Errorf("the resolver address goes by %x", luid)
 	}
 	change(func() { system.unreadable = testAccessDenied })
 	set("with a table that doesn't read", 1)
@@ -821,9 +832,9 @@ func TestDefaultTrafficIsAllOrNothing(t *testing.T) {
 		"our app's VPN, IPv6 in parts":                  {more: other("c000::/3"), want: tunhelper.DefaultHalfInUse},
 		"a network with 2000::/3 for ::":                {more: []heldRoute{testHeld("2000::/3", "fe80::1", testWifiLuid)}, want: tunhelper.DefaultHalfInUse},
 		"a site's private IPv6":                         {more: []heldRoute{testHeld("fc00::/7", "fe80::1", testWifiLuid)}, want: tunhelper.DefaultOn},
-		"a refused half":                                {refuse: refuse("128.0.0.0/1"), want: tunhelper.DefaultRefused, why: "IPv4's default route, 1"},
-		"IPv6 refused":                                  {more: ipv6, refuse: refuse("8000::/1"), want: tunhelper.DefaultRefused, why: "IPv6's default route, 1"},
-		"an adapter without IPv6, on a network with it": {more: ipv6, noIpv6: true, want: tunhelper.DefaultRefused, why: "IPv6's default route, 2"},
+		"a refused half":                                {refuse: refuse(public4[0].String()), want: tunhelper.DefaultRefused, why: "IPv4's default route, 1"},
+		"IPv6 refused":                                  {more: ipv6, refuse: refuse(public6[0].String()), want: tunhelper.DefaultRefused, why: "IPv6's default route, 1"},
+		"an adapter without IPv6, on a network with it": {more: ipv6, noIpv6: true, want: tunhelper.DefaultRefused, why: fmt.Sprintf("IPv6's default route, %d", len(public6))},
 		"no IPv6 on this Windows":                       {noIpv6: true, want: tunhelper.DefaultOn},
 		"a network that gives no IPv6":                  {want: tunhelper.DefaultOn},
 	} {
@@ -840,8 +851,8 @@ func TestDefaultTrafficIsAllOrNothing(t *testing.T) {
 			t.Errorf("%s: done %+v: %s", name, done, done.Why())
 		}
 		on := c.want == tunhelper.DefaultOn
-		if system.has("198.51.100.53/32", testWifiLuid) != on || !system.has("100.72.0.0/16", testLuid(0)) ||
-			system.has("0.0.0.0/1", testLuid(0)) != on || system.has("::/1", testLuid(0)) != (on && !c.noIpv6) {
+		if system.has("198.51.100.53/32", testWifiLuid) || !system.has("100.72.0.0/16", testLuid(0)) ||
+			system.has(public4[0].String(), testLuid(0)) != on || system.has(public6[0].String(), testLuid(0)) != (on && !c.noIpv6) {
 			t.Errorf("%s: the table is %v", name, system.held)
 		}
 		if err := caller.end(); err != nil {
@@ -869,7 +880,7 @@ func TestTwoTunnelsLeaveEachOtherAlone(t *testing.T) {
 	if err := second.end(); err != nil {
 		t.Fatal(err)
 	}
-	if !system.has("0.0.0.0/1", testLuid(0)) || !system.has("198.51.100.53/32", testWifiLuid) || len(system.zones[0]) != 3 {
+	if !system.has(public4[0].String(), testLuid(0)) || system.has("198.51.100.53/32", testWifiLuid) || len(system.zones[0]) != 4 {
 		t.Fatalf("the first lost its things: %v %v", system.held, system.zones)
 	}
 	if err := first.end(); err != nil {
@@ -915,6 +926,7 @@ func TestNextStartTakesOffWhatACrashLeft(t *testing.T) {
 		t.Fatalf("done %+v", done)
 	}
 	// its death: the adapter goes with the process, and the rest stays
+	testOldBypass(t, system, tunnel)
 	tunnel.adapter.close()
 	if !system.has("198.51.100.53/32", testWifiLuid) || len(system.zones) != 1 {
 		t.Fatal("a crash left nothing to take off")
@@ -1030,7 +1042,7 @@ func TestLogNamesNothingOfTheNetwork(t *testing.T) {
 			t.Errorf("the log has %q: %s", private, written)
 		}
 	}
-	for _, said := range []string{"a tunnel is open", "Windows refused IPv6's default route, 2", "a tunnel is closed"} {
+	for _, said := range []string{"a tunnel is open", fmt.Sprintf("Windows refused IPv6's default route, %d", len(public6)), "a tunnel is closed"} {
 		if !strings.Contains(written.String(), said) {
 			t.Errorf("the log lacks %q: %s", said, written)
 		}
@@ -1051,7 +1063,7 @@ func TestCallerCannotFillTheLog(t *testing.T) {
 		caller.set(&tunhelper.Set{Routes: []netip.Prefix{netip.MustParsePrefix("fdb6:481e:ea1d::/48")}})
 	}
 	caller.end()
-	for _, once := range []string{"Windows refused IPv6's default route, 2", "Windows refused IPv6's route, 1"} {
+	for _, once := range []string{fmt.Sprintf("Windows refused IPv6's default route, %d", len(public6)), "Windows refused IPv6's route, 1"} {
 		if count := strings.Count(written.String(), once); count != 1 {
 			t.Errorf("%q stands there %d times: %s", once, count, written)
 		}
@@ -1198,7 +1210,7 @@ func TestConcurrentDefaultClaims(t *testing.T) {
 		t.Errorf("first %+v second %+v", first, second)
 	}
 	b.close()
-	if !s.has("0.0.0.0/1", a.luid) {
+	if !s.has(public4[0].String(), a.luid) {
 		t.Error("loser removed winner")
 	}
 	a.close()
@@ -1212,18 +1224,18 @@ func TestRequiredHalvesBeforeAndAfterActivation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		lost := halves6[0]
+		lost := public6[0]
 		if repair {
 			if link.set(testDefaultSet()).DefaultTraffic != tunhelper.DefaultOn {
 				t.Fatal("setup")
 			}
-			lost = halves4[1]
+			lost = public4[1]
 			s.held = slices.DeleteFunc(s.held, func(r heldRoute) bool { return r.To == lost })
 		}
 		s.refuse = func(r route, on bool) bool { return on && r.To == lost }
 		got := link.set(testDefaultSet())
 		s.held = append(s.held, testHeld("::/0", "2001:db8::1", testWifiLuid))
-		if got.DefaultTraffic != tunhelper.DefaultRefused || s.has(lost.String(), link.luid) || s.has("0.0.0.0/1", link.luid) != repair {
+		if got.DefaultTraffic != tunhelper.DefaultRefused || s.has(lost.String(), link.luid) || s.has(public4[0].String(), link.luid) != repair {
 			t.Errorf("repair %v, got %+v", repair, got)
 		}
 		s.refuse = nil
@@ -1243,6 +1255,7 @@ func TestRecoveryRetainsFailedBypass(t *testing.T) {
 		t.Fatal(err)
 	}
 	link.set(testDefaultSet("198.51.100.53"))
+	testOldBypass(t, s, link)
 	s.refuse = func(r route, on bool) bool { return !on && r.Luid == testWifiLuid }
 	link.close()
 	h.clearLeft()
@@ -1309,6 +1322,7 @@ func TestClosePreservesReplacementBypass(t *testing.T) {
 		t.Fatal(err)
 	}
 	link.set(testDefaultSet("198.51.100.53"))
+	testOldBypass(t, s, link)
 	for i := range s.held {
 		if s.held[i].To.IsSingleIP() && s.held[i].Luid == testWifiLuid {
 			s.held[i].foreign = true
@@ -1318,5 +1332,142 @@ func TestClosePreservesReplacementBypass(t *testing.T) {
 	h.clearLeft()
 	if !s.has("198.51.100.53/32", testWifiLuid) {
 		t.Fatal("deleted replacement")
+	}
+}
+
+// Follow the longest prefix for public and local addresses, including
+// a more specific public route and an off-link DNS address on each family.
+func TestFullTunnelNameRoute(t *testing.T) {
+	system := newTestSystem(testHeld("::/0", "fe80::1", testWifiLuid), testHeld("198.51.100.0/24", "", testWifiLuid), testHeld("2001:db8::/64", "", testWifiLuid))
+	before := slices.Clone(system.held)
+	caller := callTestHelper(t, newHelper(system))
+	caller.open()
+	wanted := testDefaultSet("198.51.100.53", "2001:db8::53")
+	if done := caller.set(wanted); done.DefaultTraffic != tunhelper.DefaultOn || !done.Names {
+		t.Fatal("full tunnel", done)
+	}
+	defaultNames := false
+	for _, zones := range system.zones {
+		defaultNames = defaultNames || slices.Contains(zones, ".")
+	}
+	if !defaultNames {
+		t.Error("ordinary names go elsewhere")
+	}
+	for text, local := range map[string]bool{"198.51.100.53": false, "2001:db8::53": false, "10.0.0.18": true, "fd00::89": true, "100.100.100.100": true, "100.72.3.9": false} {
+		ip := netip.MustParseAddr(text)
+		bits := -1
+		viaWifi := false
+		for _, held := range system.held {
+			if held.To.Contains(ip) && held.To.Bits() > bits {
+				bits = held.To.Bits()
+				viaWifi = held.Luid == testWifiLuid
+			}
+		}
+		if viaWifi != local {
+			t.Errorf("address %s followed the wrong route", text)
+		}
+	}
+	wanted.DefaultTraffic = false
+	if done := caller.set(wanted); done.DefaultTraffic != "" || !done.Names {
+		t.Fatal("split DNS", done)
+	}
+	for _, zones := range system.zones {
+		if slices.Contains(zones, ".") {
+			t.Error("default names remained")
+		}
+	}
+	if err := caller.end(); err != nil {
+		t.Fatal(err)
+	}
+	requireNothingLeft(t, system, before)
+}
+
+// Emulate a registry record and host route left by a build-three
+// helper. New tunnels must recover them, but never create one.
+func testOldBypass(t *testing.T, system *testSystem, link *tunnel) {
+	t.Helper()
+	legacy := route{To: netip.MustParsePrefix("198.51.100.53/32"), Gateway: netip.MustParseAddr("192.0.2.1"), Luid: testWifiLuid}
+	if err := system.route(legacy, true); err != nil {
+		t.Fatal(err)
+	}
+	link.routes = append(link.routes, legacy)
+	if err := system.remember(link.number, []route{legacy}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A filter belongs to one tunnel. It goes away with its owner.
+func (self *testSystem) guard(caller connection, luid uint64) (func() error, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.guardErr != nil {
+		return nil, self.guardErr
+	}
+	self.guards++
+	return func() error {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.guards--
+		return nil
+	}, nil
+}
+
+// No public route or root DNS without the filter. Hold the filter
+// during repair. Off and close both release it, including on retry.
+func TestFullTunnelFilter(t *testing.T) {
+	s := newTestSystem()
+	tunnel, err := newHelper(s).openTunnel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.guardErr = syscall.EACCES
+	if got := tunnel.set(testDefaultSet()); got.DefaultTraffic != tunhelper.DefaultRefused || s.guards != 0 || slices.Contains(s.zones[tunnel.number], ".") {
+		t.Fatal(got)
+	}
+	s.guardErr = nil
+	for range 2 {
+		if got := tunnel.set(testDefaultSet()); got.DefaultTraffic != tunhelper.DefaultOn || s.guards != 1 {
+			t.Fatal(got)
+		}
+		stale := testDefaultSet()
+		stale.TunnelDns = false
+		if got := tunnel.set(stale); got.DefaultTraffic != tunhelper.DefaultRefused || s.guards != 1 {
+			t.Fatal(got)
+		}
+		if got := tunnel.set(testSet()); got.DefaultTraffic != "" || s.guards != 0 {
+			t.Fatal(got)
+		}
+	}
+	tunnel.set(testDefaultSet())
+	tunnel.close()
+	if s.guards != 0 {
+		t.Fatal("filter outlived its tunnel")
+	}
+}
+
+// An off-tunnel connection can be local, a public control connection
+// of the daemon or another VPN's split DNS. Test both port protocols.
+func TestFullTunnelConnectionRules(t *testing.T) {
+	for _, test := range []struct{ public, local, split string }{
+		{public: "198.51.100.60", local: "192.168.1.53", split: "100.100.100.100"},
+		{public: "2001:db8::99", local: "fd12::53", split: "fd7a:115c:a1e0::53"},
+	} {
+		for _, protocol := range []uint8{17, 6} {
+			permits := func(host string, port uint16, tunnel, caller bool) bool {
+				address := netip.MustParseAddr(host)
+				for _, line := range connectionRules(address.Is6()) {
+					if line.loopback || line.tunnel && !tunnel || line.caller && !caller || line.address.IsValid() && !line.address.Contains(address) || line.protocol != 0 && line.protocol != protocol || line.port != 0 && line.port != port {
+						continue
+					}
+					return line.permit
+				}
+				t.Fatal("no default rule")
+				return false
+			}
+			if permits(test.public, 443, false, false) || !permits(test.public, 443, true, false) || !permits(test.public, 443, false, true) || !permits(test.local, 443, false, false) ||
+				permits(test.local, 53, false, false) || permits(test.public, 53, false, true) || !permits(test.split, 53, false, false) || !permits(test.local, 53, true, false) {
+				t.Fatalf("unexpected connection rules for %+v protocol %d", test, protocol)
+			}
+		}
 	}
 }

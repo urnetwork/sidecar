@@ -111,8 +111,8 @@ func TestRealKernelLetsBoundSocketsGoRound(t *testing.T) {
 		// what a socket hears that finds no way
 		none error
 	}{
-		{"IPv4", own4, "8.8.8.8", prefixes("0.0.0.0/1", "128.0.0.0/1"), parts4, unix.ENETUNREACH},
-		{"IPv6", own6, "2001:4860:4860::8888", prefixes("::/1", "8000::/1"), parts6, unix.EHOSTUNREACH},
+		{"IPv4", own4, "8.8.8.8", []netip.Prefix{netip.MustParsePrefix("0.0.0.0/1"), netip.MustParsePrefix("128.0.0.0/1")}, parts4, unix.ENETUNREACH},
+		{"IPv6", own6, "2001:4860:4860::8888", []netip.Prefix{netip.MustParsePrefix("::/1"), netip.MustParsePrefix("8000::/1")}, parts6, unix.EHOSTUNREACH},
 	} {
 		link, err := net.InterfaceByIndex(c.own.Index)
 		if err != nil {

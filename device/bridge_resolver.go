@@ -93,8 +93,18 @@ type bridgeResolverReply struct {
 	ack             uint32
 }
 
+// One upstream for a period of unchanged routing. A change cancels
+// its outstanding lookups. No queued query can change its destination.
+type bridgeResolverRoute struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+	query  BridgeResolverUpstream
+	tunnel bool
+}
+
 // A query waiting for the upstream.
 type bridgeResolverPass struct {
+	route   *bridgeResolverRoute
 	reply   bridgeResolverReply
 	id      uint16
 	message []byte
@@ -118,8 +128,10 @@ type BridgeResolverClient struct {
 	receive atomic.Pointer[connect.ReceivePacketFunction]
 	queue   chan *bridgeResolverPass
 	// keys the SYN-ACK sequences, so a segment's acknowledgement shows it answered this resolver's SYN-ACK
-	secret  [32]byte
-	workers sync.WaitGroup
+	secret   [32]byte
+	workers  sync.WaitGroup
+	launch   sync.Once
+	upstream atomic.Pointer[bridgeResolverRoute]
 
 	answeredCount atomic.Uint64
 	passedCount   atomic.Uint64
@@ -148,13 +160,36 @@ func NewBridgeResolverClient(ctx context.Context, zone func() *BridgeZone, recei
 		clear(self.secret[:])
 	}
 	self.SetReceive(receive)
-	if settings.ResolverUpstream != nil {
-		for range max(1, settings.ResolverWorkerCount) {
-			self.workers.Add(1)
-			go self.run()
-		}
-	}
+	self.SetTunnelResolver(nil)
 	return self
+}
+
+// Use the tunnel's encrypted resolver for ordinary names. A nil
+// resolver restores the platform's split DNS behavior.
+func (self *BridgeResolverClient) SetTunnelResolver(upstream BridgeResolverUpstream) {
+	tunnel := upstream != nil
+	if upstream == nil {
+		upstream = self.settings.ResolverUpstream
+	}
+	ctx, cancel := context.WithCancel(self.ctx)
+	next := &bridgeResolverRoute{ctx: ctx, cancel: cancel, query: upstream, tunnel: tunnel}
+	if old := self.upstream.Swap(next); old != nil {
+		old.cancel()
+	}
+	if upstream != nil {
+		self.launch.Do(func() {
+			for range max(1, self.settings.ResolverWorkerCount) {
+				self.workers.Add(1)
+				go self.run()
+			}
+		})
+	}
+}
+
+// Configure the resolver that answers non-private names while the host
+// carries default traffic. The bridge's private zone still answers first.
+func (self *Bridge) SetTunnelResolver(upstream BridgeResolverUpstream) {
+	self.resolver.SetTunnelResolver(upstream)
 }
 
 // Where replies enter the tun from now on, which borrows each; nil sends none.
@@ -169,6 +204,7 @@ func (self *BridgeResolverClient) SetReceive(receive connect.ReceivePacketFuncti
 // connect.UserNatClient: stops the upstream workers and joins them; queries still queued are dropped.
 func (self *BridgeResolverClient) Close() {
 	self.cancel()
+	self.launch.Do(func() {})
 	self.workers.Wait()
 }
 
@@ -334,11 +370,12 @@ func (self *BridgeResolverClient) receiveQuery(reply bridgeResolverReply, messag
 			return
 		}
 	}
-	if self.settings.ResolverUpstream == nil {
+	route := self.upstream.Load()
+	if route == nil || route.query == nil {
 		self.answer(reply, buildBridgeDnsResponse(query, bridgeDnsCodeServer, false, nil, 0))
 		return
 	}
-	pass := &bridgeResolverPass{reply: reply, id: query.id, message: append([]byte(nil), message...)}
+	pass := &bridgeResolverPass{route: route, reply: reply, id: query.id, message: append([]byte(nil), message...)}
 	select {
 	case self.queue <- pass:
 	default:
@@ -413,17 +450,20 @@ func (self *BridgeResolverClient) run() {
 // One pass-through, bounded by ResolverUpstreamTimeout on the injected clock.
 func (self *BridgeResolverClient) passQuery(pass *bridgeResolverPass) {
 	response, err := func() ([]byte, error) {
-		ctx, cancel := context.WithCancel(self.ctx)
+		ctx, cancel := context.WithCancel(pass.route.ctx)
 		defer cancel()
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		stop := self.clock.AfterFunc(self.settings.ResolverUpstreamTimeout, cancel)
 		defer stop()
-		return self.settings.ResolverUpstream(ctx, pass.message)
+		return pass.route.query(ctx, pass.message)
 	}()
 	if self.ctx.Err() != nil {
 		return
 	}
 	// an answer of another query, or none, is no answer
-	if err != nil || len(response) < bridgeDnsHeaderByteCount || binary.BigEndian.Uint16(response[0:2]) != pass.id ||
+	if pass.route != self.upstream.Load() || err != nil || len(response) < bridgeDnsHeaderByteCount || binary.BigEndian.Uint16(response[0:2]) != pass.id ||
 		binary.BigEndian.Uint16(response[2:4])&bridgeDnsFlagResponse == 0 || bridgeDnsUdpMaxByteCount < len(response) {
 		query, ok, _ := parseBridgeDnsQuery(pass.message)
 		if ok {

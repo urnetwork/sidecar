@@ -18,9 +18,8 @@
 //	         deliverer off first, which ends the delivered flows, so none outlives the path its replies need
 //	sync     on each change the bridge reports, coalesced: the device's addresses are this host's overlay addresses,
 //	         its routes Bridge.Routes(), the default route too where the plan for default traffic takes it
-//	         (tun_default.go; QD-1052), beside the bridge's carve passed back to the host's own route where the
-//	         platform can, and the state's name zones resolve through <block>.0.53; a change of the network's choices
-//	         or of the destination syncs again too
+//	         (tun_default.go, QD-1052). The state's private zones resolve through <block>.0.53. In default mode,
+//	         ordinary DNS uses that address too. A change of the network's choices or of the destination syncs again.
 //	local    this host's interface, gateway and resolver addresses, which the platform watches and the tun reads again
 //	         every LocalPollInterval, into Bridge.SetLocalAddresses whenever they change, the bridge's own resolvers left
 //	         out so their routes are never carved
@@ -29,23 +28,15 @@
 // unconditional capture under exits of §17.11 and QD-1048): default egress in force and a destination, the network's
 // exits under exits; or no destination with route local traffic off, which the tun refuses. Below, and in each
 // platform's file, "under exits" and "the exits" name that capture, whatever the egress mode that asked for it, and
-// SetExits is how the sync asks for it. On Linux it goes in a routing table of the platform's own with wg-quick's
-// rules, `not fwmark <mark> lookup <table>` and `lookup main suppress_prefixlength 0` (tun_linux.go;
-// QD-800): the daemon's own connect sockets carry connect's egress mark, which the first rule passes by, so its
-// transport, and with it every link the bridge sends on, keeps today's route; nothing is carved by the platform's
-// addresses. The bridge's own carve, this host's interface, gateway and resolver addresses (§17.4), takes a throw route
-// each in that table, which each sync keeps in step through urTunCarvedInterface, so the host reaches them by today's
-// route too, an off-link resolver among them, rather than through a tun that could only drop them (QD-808). On macOS
-// and Windows it goes on in parts (urTunDarwinExitsParts, urTunExitsHalves), and connect's sockets are bound to the interface of
-// the host's own default route instead (tun_darwin.go, tun_windows.go); there each carved address the host reaches
-// only by its default route, which a half would take into the tun, gets a host route by that route's gateway, kept
-// in step through urTunCarvedInterface as well (tun_host_routes.go; QD-869). Where the platform cannot put it on, or
-// the host refuses it, the exits are held: the status says why, the host's other traffic keeps today's route, and the
-// sync tries again. Off exits, or once the tun ends, the route, the rules, the throws, the host routes and the binding
-// go.
+// SetExits is how the sync asks for it. The helper keeps a fixed set of local destinations outside the tunnel
+// (tunhelper/routes.go). The computer's own resolver addresses and the networks it sees cannot extend that set.
+// Linux uses policy routing. macOS and Windows also cover routes the network announces while the tunnel is up.
+// The daemon's transport sockets keep their physical route through their mark on Linux or their interface binding
+// on macOS and Windows. The helper confirms default traffic only together with the tunnel resolver. If the host
+// refuses either, the status says why and the sync tries again. A privileged fallback can connect devices only.
 //
 // IPv6's default route rides the tun beside IPv4's under exits (QD-881): on Linux ::/0 in the same table with IPv6's
-// copies of the two rules, on macOS and Windows IPv6's parts (urTunDarwinExitsIpv6Parts, urTunExitsIpv6Halves). Under auto it goes to the
+// copies of the two rules, on macOS and Windows the helper's public IPv6 parts. Under auto it goes to the
 // destination as IPv4's does, and under none the bridge rejects it with the rest. No exit carries IPv6 (§17.4), so
 // under the egress mode exits the bridge answers what reaches it through its rejects, a TCP reset or an ICMPv6
 // administratively prohibited written back into the device within the source's bucket, past which a packet is
@@ -54,11 +45,8 @@
 // daemon's own IPv6 sockets keep today's route by their mark or binding, as its IPv4 ones do. Where the host routes no
 // IPv6 off itself and the platform will not take IPv6's half,
 // IPv4's stands alone, since no IPv6 leaves to begin with; where the host does route IPv6, a refusal of IPv6's half
-// holds the exits as any other does. The carve's IPv6 addresses go back to the host's own route as IPv4's do (owner
-// decision 480, QD-971): each one the host reaches only by its IPv6 default route, an off-link IPv6 resolver above all,
-// takes an IPv6 throw in the exits table on Linux and an IPv6 host route by the IPv6 default route's gateway on macOS
-// and Windows, kept in step through urTunCarvedInterface beside IPv4's (tun_carve.go), while a link-local one and one
-// the host's own routes reach take none; the tun hands the platform the carve of both families as it reads it.
+// holds the exits as any other does. The same fixed local prefixes apply to both families.
+// The daemon's inventory no longer carves out public resolvers.
 //
 // §17.5's IPv6 translator runs while the tun carries the network (tun_translator.go; owner decision 778): the tun turns
 // the bridge's translator on over the network's ULA /48, drawn once and kept, and the platform puts the tun's own
@@ -337,10 +325,8 @@ type urTunMdnsInterface interface {
 	SetMulticastDns(on bool) error
 }
 
-// An open tun whose platform passes the bridge's carved addresses back to the host's own route under exits, as Linux's
-// exits table does by a throw route each (tun_linux.go; QD-808) and macOS's and Windows' main table by a host route
-// for each one a half would take (tun_host_routes.go; QD-869), IPv6's carve beside IPv4's (QD-971), so the host's own
-// traffic to one never meets the tun, which could only drop or reject it. Each sync hands it the carve after SetExits.
+// Direct platform interfaces can maintain a host carve for their own callers.
+// The default-traffic helper has no such interface.
 type urTunCarvedInterface interface {
 	urTunInterface
 	// Sets the addresses the bridge carves, of both families, those the local read last handed
@@ -561,6 +547,7 @@ type urTun struct {
 	// plan sends default traffic there, nil while it does not
 	destination       urTunDestination
 	destinationClient atomic.Pointer[urTunDestinationClient]
+	dns               atomic.Pointer[urTunDns]
 	// serializes the syncs, the sync loop's and a change of the choices', so the last to run applies the newest plan
 	syncLock sync.Mutex
 
@@ -988,6 +975,9 @@ func (self *urTun) sendRun(client connect.UserNatClient, packets [][]byte) {
 // link's reply reaches here on that link's own receive goroutine, the write's synchronous handoff is the flow control
 // back to it, and the device takes a write without waiting on any peer, so no unrelated flow waits behind it.
 func (self *urTun) write(source connect.TransferPath, provideMode protocol.ProvideMode, ipPath *connect.IpPath, packet []byte) {
+	if dns := self.dns.Load(); dns != nil && dns.receive(packet) {
+		return
+	}
 	self.writeDevice(packet)
 }
 
@@ -1206,28 +1196,11 @@ func (self *urTun) sync() error {
 	} else {
 		self.destinationClient.Store(nil)
 	}
-	defaultRoute, exitsErr := self.iface.SetExits(plan.Take)
-	if !plan.Take {
-		// a default route that did not come off is the sync's to retry, not a hold
-		keep(exitsErr)
-		exitsErr = nil
-	}
-	// the bridge's carve, after SetExits, so a carve that changed since the exits went on follows them; what would not
-	// go on is the sync's to retry, not a hold, since the exits stand and only the host's traffic to that address drops
-	if carvedIface, ok := self.iface.(urTunCarvedInterface); ok {
-		var carvedAddrs []netip.Addr
-		func() {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			carvedAddrs = slices.Clone(self.localAddrs)
-		}()
-		keep(carvedIface.SetCarved(carvedAddrs))
-	}
-	exitsHeldReason := ""
-	if exitsErr != nil {
-		exitsHeldReason = exitsErr.Error()
-		// held exits leave the tun up whatever the platform answered, so no hold reads as the start's privilege refusal
-		exitsErr = fmt.Errorf("%w: %v", errUrTunExitsHeld, exitsErr)
+	// Tell the helper the private resolver before asking for all names.
+	// Install the upstream before capture and release it only once the
+	// helper has removed both the routes and the root resolver.
+	if plan.Take {
+		keep(self.routeDns(plan))
 	}
 	var previousResolver netip.Addr
 	var previousZones []string
@@ -1239,9 +1212,36 @@ func (self *urTun) sync() error {
 	}()
 	step := previousStep
 	resolverChanged := resolver != previousResolver || !slices.Equal(zones, previousZones)
+	var resolverErr error
 	if resolverChanged {
-		step, err = self.iface.SetResolver(resolver, zones)
-		keep(err)
+		step, resolverErr = self.iface.SetResolver(resolver, zones)
+		keep(resolverErr)
+	}
+	defaultRoute, exitsErr := self.iface.SetExits(plan.Take)
+	// Only direct platform interfaces accept a carve. The helper
+	// derives its fixed list independently and a device-only fallback
+	// never installs a default.
+	if carved, ok := self.iface.(urTunCarvedInterface); ok && defaultRoute {
+		var addrs []netip.Addr
+		func() {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			addrs = slices.Clone(self.localAddrs)
+		}()
+		keep(carved.SetCarved(addrs))
+	}
+	if !plan.Take {
+		if exitsErr == nil {
+			keep(self.routeDns(plan))
+		}
+		keep(exitsErr)
+		exitsErr = nil
+	}
+	exitsHeldReason := ""
+	if exitsErr != nil {
+		exitsHeldReason = exitsErr.Error()
+		// held exits leave the tun up whatever the platform answered, so no hold reads as the start's privilege refusal
+		exitsErr = fmt.Errorf("%w: %v", errUrTunExitsHeld, exitsErr)
 	}
 	func() {
 		self.stateLock.Lock()
@@ -1250,7 +1250,7 @@ func (self *urTun) sync() error {
 		self.addresses = addresses
 		self.routes = routes
 		self.routeConflicts = conflicts
-		if !resolverChanged || err == nil {
+		if !resolverChanged || resolverErr == nil {
 			self.resolver, self.zones, self.resolverStep = resolver, zones, step
 		}
 		self.defaultRoute = defaultRoute
@@ -1285,7 +1285,15 @@ func (self *urTun) runLocal() {
 	watchDone := make(chan struct{})
 	go func() {
 		defer close(watchDone)
-		if err := self.system.WatchLocal(self.ctx, self.wantLocal); err != nil && self.ctx.Err() == nil &&
+		// A new host route may be the only change. Coalesce notifications
+		// separately from our own requests to read back the local addresses.
+		changed := func() {
+			self.wantLocal()
+			if self.dns.Load() != nil {
+				self.wantSync()
+			}
+		}
+		if err := self.system.WatchLocal(self.ctx, changed); err != nil && self.ctx.Err() == nil &&
 			self.log.V(1).Enabled() {
 			self.log.Infof("[tun]%s no watch of the local addresses, read every %s: %v", self.networkId,
 				self.settings.LocalPollInterval, err)
@@ -1300,6 +1308,10 @@ func (self *urTun) runLocal() {
 			return
 		case <-self.localWake:
 		case <-time.After(self.settings.LocalPollInterval):
+			// Recover a missed route notice or a resolver service restart.
+			if self.dns.Load() != nil {
+				self.wantSync()
+			}
 		}
 		select {
 		case <-self.ctx.Done():
@@ -1525,6 +1537,7 @@ func (self *urTun) closeAt(reason error, started bool) {
 			if err := self.iface.Close(); err != nil {
 				self.log.Warningf("[tun]%s the device did not close cleanly: %v", self.networkId, err)
 			}
+			self.routeDns(urTunDefaultPlan{})
 		}()
 		self.destinationClient.Store(nil)
 		if started && !wait(self.readDone) {

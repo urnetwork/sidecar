@@ -870,6 +870,8 @@ func urTunLinuxIpv6Throws(carvedAddrs []netip.Addr, routes []urTunLinuxRoute, in
 
 // One open device and what this interface set on it. Its configuration calls are serialized.
 type urTunLinuxInterface struct {
+	// Without the helper only the person’s own devices can be connected.
+	deviceOnly bool
 	system     *urTunLinuxSystem
 	name       string
 	index      int
@@ -1025,6 +1027,9 @@ func (self *urTunLinuxInterface) SetResolver(resolver netip.Addr, zones []string
 // will not go on refuses nothing, and is SetCarved's to try again. Off exits, takes them off. Answers whether a default
 // route rides the device.
 func (self *urTunLinuxInterface) SetExits(exits bool) (bool, error) {
+	if exits && self.deviceOnly {
+		return false, errUrTunNoHelper
+	}
 	kick, defaultRoute, err := func() (bool, bool, error) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()

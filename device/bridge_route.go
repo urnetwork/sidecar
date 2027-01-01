@@ -224,7 +224,7 @@ func (self *Bridge) routeDefault(state *bridgeRouteState, packet []byte) connect
 		if bridgeRouteIpv6(packet) {
 			return self.ipv6Reject
 		}
-		if state.carved(packet) {
+		if state.carved(packet) && self.physical(packet) {
 			return nil
 		}
 		if bridgeRouteSmtp(packet) {
@@ -232,13 +232,25 @@ func (self *Bridge) routeDefault(state *bridgeRouteState, packet []byte) connect
 		}
 		return self.routeLink(state.egress, packet)
 	case bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE:
-		if state.carved(packet) {
+		if state.carved(packet) && self.physical(packet) {
 			return nil
 		}
 		return self.reject
 	default:
 		return nil
 	}
+}
+
+// An address the host reported for DNS is also in the listener
+// inventory. A public resolver in that inventory must still take the
+// selected exit when carrying the computer's traffic.
+func (self *Bridge) physical(packet []byte) bool {
+	if self.resolver != nil {
+		if route := self.resolver.upstream.Load(); route != nil && route.tunnel {
+			return !bridgeRouteInternet(packet)
+		}
+	}
+	return true
 }
 
 // Whether packet is IPv4 to a carved address.

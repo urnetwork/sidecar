@@ -675,7 +675,9 @@ func urTunDarwinParseRoute(message *route.RouteMessage) (urTunDarwinRoute, bool)
 
 // One open utun and what this interface set on it. Its configuration calls are serialized.
 type urTunDarwinInterface struct {
-	system *urTunDarwinSystem
+	// Without the helper only the person’s own devices can be connected.
+	deviceOnly bool
+	system     *urTunDarwinSystem
 	// the instance's device name, which names the resolver files this tun writes
 	owner      string
 	name       string
@@ -858,6 +860,9 @@ func (self *urTunDarwinInterface) SetResolver(resolver netip.Addr, zones []strin
 // nothing, and is SetCarved's to try again. Off exits, takes them off. Answers whether the default route rides the
 // device.
 func (self *urTunDarwinInterface) SetExits(exits bool) (bool, error) {
+	if exits && self.deviceOnly {
+		return false, errUrTunNoHelper
+	}
 	rebound, defaultRoute, err := func() (bool, bool, error) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()

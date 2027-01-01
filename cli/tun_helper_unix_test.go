@@ -19,6 +19,7 @@ import (
 
 // A helper that opens nothing and says what it is told to.
 type testTunHelper struct {
+	build      int
 	socketPath string
 	// the tunnel's name
 	device string
@@ -42,7 +43,7 @@ func newTestTunHelper(t *testing.T) *testTunHelper {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(directory) })
-	self := &testTunHelper{socketPath: filepath.Join(directory, "s"), device: "utun99"}
+	self := &testTunHelper{build: tunhelper.Build, socketPath: filepath.Join(directory, "s"), device: "utun99"}
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: self.socketPath, Net: "unix"})
 	if err != nil {
 		t.Fatal(err)
@@ -71,7 +72,7 @@ func (self *testTunHelper) serve(conn *net.UnixConn) {
 	if tunhelper.Read(conn, hello) != nil {
 		return
 	}
-	welcome := &tunhelper.Welcome{Protocol: tunhelper.Protocol, Build: tunhelper.Build}
+	welcome := &tunhelper.Welcome{Protocol: tunhelper.Protocol, Build: self.build}
 	if self.refuses {
 		welcome.Refused = true
 	}

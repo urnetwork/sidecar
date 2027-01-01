@@ -70,6 +70,12 @@ func (self *helper) storeLeft(left **os.File, path string, routes []route) error
 
 // Only physical routes outlive the tunnel.
 func (self *tunnel) rememberLeft(routes []route) error {
+	// Current helpers install no physical exceptions. Do not rewrite a
+	// recovery file on every route refresh. Retain recovery for older runs.
+	physical := func(r route) bool { return r.Index != self.index }
+	if !slices.ContainsFunc(routes, physical) && !slices.ContainsFunc(self.routes, physical) {
+		return nil
+	}
 	outside := slices.DeleteFunc(slices.Clone(routes), func(r route) bool { return r.Index == self.index })
 	return self.helper.storeLeft(&self.left, self.helper.leftPath(self.helper.owner()), outside)
 }
