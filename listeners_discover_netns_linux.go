@@ -37,8 +37,7 @@ var listenersOpenProcFile = os.Open
 // released (the file's switch row): a seam the tests replace.
 var listenersInNamespace = func(pid int, work func() error) error {
 	errs := make(chan error, 1)
-	go func() {
-		runtime.LockOSThread()
+	goOnEndingThread(func() {
 		own, err := unix.Open("/proc/thread-self/ns/net", unix.O_RDONLY|unix.O_CLOEXEC, 0)
 		if err != nil {
 			runtime.UnlockOSThread()
@@ -66,7 +65,7 @@ var listenersInNamespace = func(pid int, work func() error) error {
 		}
 		runtime.UnlockOSThread()
 		errs <- workErr
-	}()
+	})
 	return <-errs
 }
 

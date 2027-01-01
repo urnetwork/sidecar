@@ -315,6 +315,9 @@ func TestEnclaveContainerStarterKeepsItsThread(t *testing.T) {
 		return id
 	}
 	own := thread()
+	if own == os.Getpid() {
+		t.Error("the container's processes are made on the program's first thread, which never ends")
+	}
 	var ending sync.WaitGroup
 	ended := make(chan int, 8*runtime.GOMAXPROCS(0))
 	for range cap(ended) {
