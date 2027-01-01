@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -183,7 +184,7 @@ func (self *stagedBrowserServices) browser() sidecar.Id {
 
 func (self *stagedBrowserServices) serve(w http.ResponseWriter, r *http.Request) {
 	service, path, ok := strings.Cut(strings.TrimPrefix(r.URL.Path, "/service/"), "/")
-	if !ok || !strings.HasPrefix(r.URL.Path, "/service/") || (service != "api" && service != "auth" && service != "evs" && service != "gkm") {
+	if !ok || !strings.HasPrefix(r.URL.Path, "/service/") || !slices.Contains([]string{"api", "auth", "evs", "gkm", "sockets"}, service) {
 		http.NotFound(w, r)
 		return
 	}
