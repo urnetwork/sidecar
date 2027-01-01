@@ -167,9 +167,24 @@ func TestFileEventNeverAttributesEdit(t *testing.T) {
 // somebody else's that the scan came upon.
 func TestToolWaitsForFileEventScan(t *testing.T) {
 	env, watch := newFileEventEnv(t, true)
+	// as in the daemon: a tool begins before its PreToolUse's capture, which waits for the scan anyway
+	env.server.settings.Ingest.HookAnswersFirst = true
+	team := &teamMcpNetwork{fakeMcpNetwork: env.network, settings: &sidecar.ConfigTeamSettings{Known: true}}
+	captured := func() {
+		t.Helper()
+		if err := env.server.hooks.followers.waitAll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
 	claude := sidecartest.FakeHarnessClaudeCode
-	a := env.start(claude, "sA")
+	a := sidecartest.NewFakeHarness(env.table, env.terminal.Identity.Pid, claude, env.cwd, func(hello *sidecar.DaemonHello, payload []byte) error {
+		return env.server.HandleHook(t.Context(), hello, env.networkId, team, &HookEventParams{Payload: payload, ByteCount: int64(len(payload))})
+	})
+	if err := a.SessionStart("sA", "startup"); err != nil {
+		t.Fatal(err)
+	}
 	env.edit(a, claude, "sA", "dir/nested.txt", "nested", "nested by A")
+	captured()
 	git, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatal(err)
@@ -213,6 +228,7 @@ func TestToolWaitsForFileEventScan(t *testing.T) {
 		close(wrote)
 	})
 	scanning.Wait()
+	captured()
 	if _, plan := env.plan(claude, "sA", nil); len(plan.Paths()) != 2 {
 		t.Errorf("the run's own edits: %v %+v", plan.Paths(), plan.Refusals)
 	}
