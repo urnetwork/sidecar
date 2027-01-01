@@ -18,6 +18,8 @@ var closedInTheCore = map[string]string{
 	". EnclaveSettings.AlwaysOn":                       "a daemon that the system keeps running sets it",
 	". EvsSettings.MapperMobile":                       "a phone sets it",
 	". EvsSettings.SubscribeWakesOnly":                 "a phone sets it",
+	". EvsSettings.GitLocalOnly":                       "a daemon in an app sets it where what it starts leaves outside the person's VPN",
+	". HarnessSettings.SmallToolsInWeak":               "the program editor sets it, whose tools are none of a weak harness's own",
 	". GitSettings.CloneLazy":                          "a phone sets it",
 	". InferSettings.BrowserTab":                       "ur.io's page sets it",
 	". SidecarConfigFollowerSettings.TrustFirstUse":    "ur's first sign-in sets it, and the person compares the number",
@@ -34,6 +36,7 @@ var closedInTheCore = map[string]string{
 	". PageOverlaySettings.EveryPort": "ur.io's page sets it for a site of a person's own computer",
 	// somebody chooses it, or a file opens it on release day
 	". SidecarDirectorySettings.AnnounceUnasked":              "whoever ran an agent chooses what their team sees",
+	". SkillSettings.LibraryOn":                               "a person or a session turns the library on, and the device fetches it then (Q-SKL-2, DESIGN-COMPUTE 60.7)",
 	". SupportNetworkSettings.Paused":                         "false is on: the brake for our own support network",
 	"computeservice ComputeTeeBrokerSettings.ChargeBrokenOff": "false is for the person: an answer that the seller broke off costs nothing",
 	"dnsservice DnsDelegatedSettings.Enabled":                 "dns.yml opens it",
