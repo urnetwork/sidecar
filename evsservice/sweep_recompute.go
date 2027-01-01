@@ -351,8 +351,11 @@ func (self *sweepRecompute) walk(pending []*sweepRecomputePending, replacedVersi
 		return nil
 	}
 	keyPendings := map[string]*sweepRecomputePending{}
+	keyPathBits := map[string]sidecar.EvsPathBits{}
 	for _, item := range pending {
-		keyPendings[item.change.TokenPath.KeyString()] = item
+		key := item.change.TokenPath.KeyString()
+		keyPendings[key] = item
+		keyPathBits[key] = sidecar.NewEvsPathBits(item.change.TokenPath)
 	}
 	commitVersion := self.target.CommitVersion
 	for version := commitVersion - 1; 0 < version && 0 < len(keyPendings) &&
@@ -366,8 +369,8 @@ func (self *sweepRecompute) walk(pending []*sweepRecomputePending, replacedVersi
 			return nil
 		}
 		mayChange := false
-		for _, item := range keyPendings {
-			if entry.PathsDigest.MayChange(item.change.TokenPath) {
+		for key := range keyPendings {
+			if entry.PathsDigest.MayChangeBits(keyPathBits[key]) {
 				mayChange = true
 				break
 			}

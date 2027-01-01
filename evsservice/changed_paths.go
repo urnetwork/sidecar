@@ -107,13 +107,23 @@ func (self *RecordCache) partRulesOut(clusterId string, push *recordPush, place 
 		!paths.mayTouch(self.paths.seed, tokenPath)
 }
 
-// Whether the newest rule reads the push entry names for one of tokenPaths: neither the entry's digest nor the paths
+// A path that is held against each entry of a head's window, with its digest bits made once for them all.
+type windowPath struct {
+	tokenPath sidecar.EvsTokenPath
+	bits      sidecar.EvsPathBits
+}
+
+func newWindowPath(tokenPath sidecar.EvsTokenPath) *windowPath {
+	return &windowPath{tokenPath: tokenPath, bits: sidecar.NewEvsPathBits(tokenPath)}
+}
+
+// Whether the newest rule reads the push entry names for one of windowPaths: neither the entry's digest nor the paths
 // the push is known to change rule it out for that one. What fetches records ahead of the rule asks this, as the rule
 // itself asks rulesOut: a record fetched for nothing puts one that is wanted out of the cache.
-func (self *RecordCache) mayTouchAny(clusterId string, entry *sidecar.EvsWindowEntry, repoId sidecar.Id, refId sidecar.Id, tokenPaths []sidecar.EvsTokenPath) bool {
+func (self *RecordCache) mayTouchAny(clusterId string, entry *sidecar.EvsWindowEntry, repoId sidecar.Id, refId sidecar.Id, windowPaths []*windowPath) bool {
 	paths := self.changedPathsOf(clusterId, entry, repoId, refId)
-	return slices.ContainsFunc(tokenPaths, func(tokenPath sidecar.EvsTokenPath) bool {
-		return entry.PathsDigest.MayChange(tokenPath) && (paths == nil || paths.mayTouch(self.paths.seed, tokenPath))
+	return slices.ContainsFunc(windowPaths, func(path *windowPath) bool {
+		return entry.PathsDigest.MayChangeBits(path.bits) && (paths == nil || paths.mayTouch(self.paths.seed, path.tokenPath))
 	})
 }
 

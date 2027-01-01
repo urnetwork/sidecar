@@ -772,9 +772,10 @@ func (self *foldRun) planSkips(window []*sidecar.EvsWindowEntry, firstVersion ui
 		if path.neverSkipped() {
 			continue
 		}
+		pathBits := sidecar.NewEvsPathBits(path.tokenPath)
 		for version := self.through + 1; version <= self.head.Version(); version += 1 {
 			windowEntry := window[version-firstVersion]
-			if !windowEntry.PathsDigest.MayChange(path.tokenPath) {
+			if !windowEntry.PathsDigest.MayChangeBits(pathBits) {
 				continue
 			}
 			changes, err := self.pushes.ChangesAt(self.ctx, version, windowEntry, path.tokenPath)

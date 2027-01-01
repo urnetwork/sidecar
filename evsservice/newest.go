@@ -121,6 +121,8 @@ type newestScan struct {
 	pushes       EvsPushSource
 	window       []*sidecar.EvsWindowEntry
 	firstVersion uint64
+	// the path's, nil until bitsOfPath makes them
+	pathBits sidecar.EvsPathBits
 }
 
 // The path's newest committed version at head, combining read, the entry read after a head whose folded_through was
@@ -147,7 +149,7 @@ func NewestWalked(ctx context.Context, read *EvsEntryRead, head *protocol.EvsHea
 	if err != nil || newest.Exists || newest.RemovalVersion != 0 {
 		return newest, err
 	}
-	collected, err := scan.collectedBelow(limit, after, scan.prefixDigests())
+	collected, err := scan.collectedBelow(limit, after)
 	if err != nil {
 		return nil, err
 	}
@@ -232,7 +234,7 @@ func (self *newestScan) below(limit uint64) (*EvsNewest, error) {
 	path := self.read.TokenPath
 	for version := limit - 1; floor < version; version -= 1 {
 		windowEntry := self.window[version-self.firstVersion]
-		if !windowEntry.PathsDigest.MayChange(path) {
+		if !windowEntry.PathsDigest.MayChangeBits(self.bitsOfPath()) {
 			continue
 		}
 		changes, err := self.pushes.ChangesAt(self.ctx, version, windowEntry, path)
@@ -277,30 +279,25 @@ func (self *newestScan) below(limit uint64) (*EvsNewest, error) {
 	return &EvsNewest{}, nil
 }
 
-// The digest of the path and of each prefix holding it, down to the root's: what PathsDigest.MayChange hashes at
-// every call, here once for a scan of many window entries.
-func (self *newestScan) prefixDigests() []sidecar.EvsPathsDigest {
-	path := self.read.TokenPath
-	digests := make([]sidecar.EvsPathsDigest, 0, len(path)+1)
-	for length := len(path); 0 <= length; length -= 1 {
-		digests = append(digests, sidecar.EvsPathsDigest(0).With(path[:length]))
+// The path's bits, made at the first window entry the scan holds it against.
+func (self *newestScan) bitsOfPath() sidecar.EvsPathBits {
+	if self.pathBits == nil {
+		self.pathBits = sidecar.NewEvsPathBits(self.read.TokenPath)
 	}
-	return digests
+	return self.pathBits
 }
 
 // The path's newest among the window versions in (after, h] below limit alone, the entry unread: the change that
 // wrote or removed it, or a prefix's removal over the version it held in that range. nil when none of them changes
 // the path, or when a prefix's removal found no version of the path in the range to end, which a reader pinned at
 // after never walked either.
-func (self *newestScan) collectedBelow(limit uint64, after uint64, prefixDigests []sidecar.EvsPathsDigest) (*EvsNewest, error) {
+func (self *newestScan) collectedBelow(limit uint64, after uint64) (*EvsNewest, error) {
 	path := self.read.TokenPath
 	last := min(limit-1, self.read.FoldedThrough)
 	first := max(after+1, self.firstVersion, 1)
 	for version := last; first <= version; version -= 1 {
 		windowEntry := self.window[version-self.firstVersion]
-		if !slices.ContainsFunc(prefixDigests, func(digest sidecar.EvsPathsDigest) bool {
-			return windowEntry.PathsDigest&digest == digest
-		}) {
+		if !windowEntry.PathsDigest.MayChangeBits(self.bitsOfPath()) {
 			continue
 		}
 		changes, err := self.pushes.ChangesAt(self.ctx, version, windowEntry, path)
@@ -327,7 +324,7 @@ func (self *newestScan) collectedBelow(limit uint64, after uint64, prefixDigests
 			newest.Collected = !newest.Exists
 			return newest, nil
 		case prefixRemoved:
-			held, err := self.collectedBelow(version, after, prefixDigests)
+			held, err := self.collectedBelow(version, after)
 			if err != nil {
 				return nil, err
 			}
@@ -420,7 +417,7 @@ func Listing(ctx context.Context, read *EvsEntryRead, head *protocol.EvsHead, pu
 	listing := &EvsListing{Exists: true, Table: table, TableThrough: tableThrough}
 	for version := from + 1; version <= head.GetVersion(); version += 1 {
 		windowEntry := scan.window[version-scan.firstVersion]
-		if !windowEntry.PathsDigest.MayChange(path) {
+		if !windowEntry.PathsDigest.MayChangeBits(scan.bitsOfPath()) {
 			continue
 		}
 		changes, err := pushes.ChangesAt(ctx, version, windowEntry, path)

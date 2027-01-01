@@ -286,16 +286,16 @@ func (self *pushAttempt) windowPlacesTouching(head *protocol.EvsHead) []*protoco
 		return nil
 	}
 	first := EvsHeadWindowFirstVersion(head)
-	tokenPaths := make([]sidecar.EvsTokenPath, len(self.payload.Changes))
+	windowPaths := make([]*windowPath, len(self.payload.Changes))
 	for i, change := range self.payload.Changes {
-		tokenPaths[i] = change.TokenPath
+		windowPaths[i] = newWindowPath(change.TokenPath)
 	}
 	places := []*protocol.EvsPlace{}
 	for i, entry := range window {
 		if first+uint64(i) <= head.GetFoldedThrough() {
 			continue
 		}
-		if self.engine.records.mayTouchAny(self.cluster.ClusterId(), entry, self.repoId, self.refId, tokenPaths) {
+		if self.engine.records.mayTouchAny(self.cluster.ClusterId(), entry, self.repoId, self.refId, windowPaths) {
 			places = append(places, entry.Place)
 		}
 	}
@@ -394,8 +394,9 @@ func (self *pushAttempt) readReuse(reuse *sidecar.EvsReuse, cached bool, format2
 	}
 	pushes := NewRecordPushSource(engine.records, engine.locator, self.cluster, self.repoId, reuse.RefId)
 	first := EvsHeadWindowFirstVersion(refHead.Head)
+	pathBits := sidecar.NewEvsPathBits(reuse.TokenPath)
 	for i := len(window) - 1; 0 <= i; i -= 1 {
-		if !window[i].PathsDigest.MayChange(reuse.TokenPath) {
+		if !window[i].PathsDigest.MayChangeBits(pathBits) {
 			continue
 		}
 		changes, err := pushes.ChangesAt(self.ctx, first+uint64(i), window[i], reuse.TokenPath)

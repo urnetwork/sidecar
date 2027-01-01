@@ -69,3 +69,27 @@ func (self EvsPathsDigest) MayChange(tokenPath EvsTokenPath) bool {
 	}
 	return false
 }
+
+// The two bits of a path and of each prefix holding it, the path's own first and the root's last: what MayChange
+// hashes at every call, made once for a path held against the digests of many pushes. A push of thousands of paths
+// holds each of them against the whole window.
+type EvsPathBits []EvsPathsDigest
+
+// The bits of tokenPath and of its prefixes.
+func NewEvsPathBits(tokenPath EvsTokenPath) EvsPathBits {
+	bits := make(EvsPathBits, 0, len(tokenPath)+1)
+	for length := len(tokenPath); 0 <= length; length -= 1 {
+		bits = append(bits, EvsPathsDigest(0).With(tokenPath[:length]))
+	}
+	return bits
+}
+
+// MayChange of the path whose bits these are.
+func (self EvsPathsDigest) MayChangeBits(bits EvsPathBits) bool {
+	for _, want := range bits {
+		if self&want == want {
+			return true
+		}
+	}
+	return false
+}

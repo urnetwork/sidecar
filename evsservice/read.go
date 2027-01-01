@@ -498,10 +498,10 @@ func (self *readAttempt) windowPlacesTouching() []*protocol.EvsPlace {
 	first := EvsHeadWindowFirstVersion(head)
 	pin := self.body.GetPinVersion()
 	after := min(head.GetFoldedThrough(), pin)
-	tokenPaths := []sidecar.EvsTokenPath{}
+	windowPaths := []*windowPath{}
 	for _, path := range self.paths {
 		if !path.stale {
-			tokenPaths = append(tokenPaths, path.tokens.Current)
+			windowPaths = append(windowPaths, newWindowPath(path.tokens.Current))
 		}
 	}
 	places := []*protocol.EvsPlace{}
@@ -512,9 +512,9 @@ func (self *readAttempt) windowPlacesTouching() []*protocol.EvsPlace {
 		}
 		touches := false
 		if pin < version {
-			touches = slices.ContainsFunc(tokenPaths, entry.PathsDigest.MayChange)
+			touches = slices.ContainsFunc(windowPaths, func(path *windowPath) bool { return entry.PathsDigest.MayChangeBits(path.bits) })
 		} else {
-			touches = self.engine.records.mayTouchAny(self.cluster.ClusterId(), entry, self.repoId, self.refId, tokenPaths)
+			touches = self.engine.records.mayTouchAny(self.cluster.ClusterId(), entry, self.repoId, self.refId, windowPaths)
 		}
 		if touches {
 			places = append(places, entry.Place)
