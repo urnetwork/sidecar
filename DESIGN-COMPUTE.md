@@ -637,6 +637,8 @@ Models in attached harnesses (§7.12) add the harness's company, which the perso
 
 - **IC-44.** No improvement loop edits what bounds or judges it: no candidate a loop proposes, the bench's, a person's draft, a refined run's or a person's tuning (§55), touches approvals and their kinds, taint and the `private` mark, the classifier, the redactor and stand-ins, budgets and caps, the record, the one check of finished work and the bench's checkers, or the skill core's untrusted-text rule, and the pipeline refuses one whose hash of them differs from the release's; what the Harness gives every person changes only in a signed policy or release, after the bench's checkers admit it on held-out tasks; and on a person's side a loop changes their rules or skills only by their tap, and a refined run's instructions, skills and memory only for that run, where its program's owner turned refining on (§31.14.1).
 
+[The compute test matrix](compute_invariants_test.go) maps each invariant to the tests in its owning packages. The server checks the names against its source lock. The matrix reports source presence separately from test execution and milestone acceptance. Rows with partial coverage identify the evidence still needed for the milestone.
+
 ### 2.5 Key custody
 
 | Key | Holder | Who can misuse it |
@@ -1209,7 +1211,7 @@ It is a version 1 draft (D-CTRUST-5): no policy's `disclosures` line carries it 
 
 ### 2.9 Decisions proposed
 
-**D-CTRUST-1 (proposed).** TB4 and IC-1 to IC-25 as above (QD-1443). *Why:* CO-2; CO-16; CO-17; CO-18; CO-20; CO-23; CO-24; CO-25; CO-38; CO-40; CO-43; the directive.
+**D-CTRUST-1 (proposed).** TB4 and every invariant in §2.4, currently IC-1 to IC-44 (QD-1443). *Why:* CO-2; CO-16; CO-17; CO-18; CO-20; CO-23; CO-24; CO-25; CO-38; CO-40; CO-43; the directive.
 
 **D-CTRUST-2 (proposed).** Physical attacks are disclosed, answered by A2 where custody registries reach, never hidden behind "TEE". *Why:* 2.6.
 
@@ -27097,7 +27099,7 @@ Every D- item, 776 in all, all proposed but D-JJ-1 and D-MANY-7, which the owner
 | D-CCTX-1 | §1 | The compute extension is one subsystem of the sidecar infrastructure, built in the sidecar repo under the root prefixes `infer_`, `attest_`, `harness_`, `gateway_`, `compute_`, `enclave_`, `ssh_`, `git_`, `skill_`, `search_`, `fetch_`, `calendar_`, `oauth_`, `listeners_`, `safety_` and `support_`, with one new server engine, `computeservice` (§14). |
 | D-CCTX-2 | §1 | The products name it "compute": the sidecar product's agents run on it, burner email does not use it, and the URnetwork apps show it as a tab beside the VPN. |
 | D-CCTX-3 | §1 | On Community everything this document keeps in EVS lives in the network's current store (owner decision 816): the network store its store indexer holds, or each device's island while there is none. Every device that does not hold its store reaches it over the holder's `evs/store` socket, keeps a cache of what it reads and writes, and queues its pushes in its journal while the holder is away, every client check standing; reads from a local store debit no hosted download, and only relayed bytes debit transfer. Nothing here makes a hosted evs or gkm object for a Community network, and api holds no projection the broker could read (D-CACL-9). Compute plans and Team keep the hosted store; Pro without a compute plan is local, as Community is (CO-125). |
-| D-CTRUST-1 | §2 | TB4 and IC-1 to IC-25 as above (QD-1443). |
+| D-CTRUST-1 | §2 | TB4 and every invariant in §2.4, currently IC-1 to IC-44 (QD-1443). |
 | D-CTRUST-2 | §2 | Physical attacks are disclosed, answered by A2 where custody registries reach, never hidden behind "TEE". |
 | D-CTRUST-3 | §2 | Every web search, inference provider and enclave provider has a disclosure, by id, its versioned text in the signed policy and its summary line on every card of the service; web search, providers labeled `none` and enclave providers ask before first use, and again at each version that changes a fact, once its grace ends, refusing with `disclosure_required` until acknowledged on an approval-capable device, in the app's UI or on /dev/tty, never by an agent, a run, MCP, an RPC answer or a server; local and TEE models ask nothing; the acknowledgment is the person's harness config key `compute.disclosures`, which an enclave takes from its sponsor, and for the network's tagged and cloud sidecars an Owner's or Admin's signed statement in the `compute` block, which each such sidecar's card names. |
 | D-CTRUST-4 | §2 | Version 1 of the texts is 2.8's, each fact taken from §2.3, §2.6, §4.4, §6.6 and §11 and checked again at each gate and by G-PROV-any; a changed fact is a new version, which asks again while the previous acknowledgment carries running work through its grace, 14 days unless the policy's signers set 0 for a change that widens who reads or keeps what is sent; a change of words alone, or a translation, is a revision, which asks no one. |
@@ -29169,7 +29171,7 @@ For a design-records track to fold, each with the section of this document that 
 | §2.8 | "hosted models are out of scope" | hosted models in scope, in a TEE or not; compute disclosures, web search's, the direct path's and the calendar's included | §2.8 |
 | §1.7 non-goals ("the feedback service (D-CTX-4)"), D-CTX-4 and §2.8 ("Feedback (sidecar/FEEDBACK-SYSTEM.md:11) is out of scope") | the feedback service out of scope; R-CTX-9 the one requirement of FB's taken | include the support conversation, service and human triage in v1 (§28). G5 follows v1, R-CTX-9 binding its tokens; §2.8's statement gains its one exception after `rpt.bringyour.com`'s: *and the support conversation, which a person or their agents choose to send to URnetwork's support and which its feedback service and triage workspace read in full, with the subprocessors `support:urnetwork` names (CO-46)* | §28.1, §28.15 |
 | §2.9 I-2 | client content reaches servers only as ciphertext, "except at `rpt.bringyour.com`'s report and role-mail listener" | also except the support conversation: what a person or their agents send to support and support's replies, read in full by URnetwork's feedback service and triage workspace and by the subprocessors `support:urnetwork` names (CO-46, §28.15) | §28.15 |
-| §2.9 | I-1 to I-20 | IC-1 to IC-24 beside them | §2.4 |
+| §2.9 | I-1 to I-20 | IC-1 to IC-44 beside them | §2.4 |
 | §2.8 list (Appendix G) | no compute rows | compute-1 to compute-11; api-7's repo kinds | §14.6 |
 | §2.8 list (Appendix G) (support) | no support rows | support-1 to support-3: what FB's feedback service sees of the sidecar's support client, under FB's G4 (§28.15) | §28.15 |
 | §4.5, §4.7 | no compute placement; dependency allowlist | §3.3's placement; vendored go-tdx-guest and go-sev-guest, purego, pkg/sftp, creack/pty (enclave leg); x/crypto at v0.59.0 or later; decred's secp256k1 for the search signer's EIP-712 signatures, and sidecar's own minimal Base JSON-RPC reader; emersion/go-webdav at v0.8.0 or later, emersion/go-ical and teambition/rrule-go (MIT; vendored, the recurrence expander fuzzed and capped, rrule-go being unmaintained) for calendars | §3.3, §12.4, §21.5, §23.7 |
