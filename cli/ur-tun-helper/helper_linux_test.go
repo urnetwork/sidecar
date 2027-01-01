@@ -731,7 +731,7 @@ func TestAnotherAccountIsNotHeard(t *testing.T) {
 	helper, kernel := newTestHelper(t, false)
 	helper.uid += 1
 	caller := callTestHelper(t, helper)
-	caller.send(&tunhelper.Hello{Protocol: tunhelper.Protocol, Open: true})
+	// The helper rejects the peer before reading a hello. Wait for that rejection.
 	if err := caller.wait(); err == nil || err.Error() != "another account called" || kernel.packets != nil {
 		t.Fatalf("%v", err)
 	}
