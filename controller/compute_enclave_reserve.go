@@ -223,6 +223,17 @@ func ComputeEnclaveReserveMonth(env operator.Env, ctx context.Context, settings 
 	if err != nil {
 		return nil, err
 	}
+	if answer.Unfunded {
+		retry, err := ComputeCreditForWork(ctx, &ComputeCreditNeed{
+			NetworkId: request.NetworkId, NeedNanoUsd: answer.NeedNanoUsd, AvailableNanoUsd: &answer.AvailableNanoUsd,
+		})
+		if err != nil {
+			return nil, err
+		}
+		if retry {
+			return ComputeEnclaveReserveMonth(env, WithComputeInlineCredit(ctx, nil), settings, request)
+		}
+	}
 	if answer.Made {
 		answer.Projected = computeProjectionRefresh(env, ctx, settings, request.NetworkId, now, true)
 		computeStateReview(env, ctx, settings, request.NetworkId)

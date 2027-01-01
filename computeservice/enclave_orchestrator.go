@@ -15,6 +15,7 @@ import (
 	operator "github.com/urnetwork/operator-core"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/controller"
 	"github.com/urnetwork/sidecar/model"
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -341,6 +342,9 @@ func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLau
 		if err == nil && previous != nil && previous.State != enclaveRequested && enclaveLaunchMatches(previous, requested) {
 			return previous, nil
 		}
+		if _, err := controller.ComputeCreditForWork(ctx, &controller.ComputeCreditNeed{NetworkId: ref.NetworkId, Paused: true}); err != nil {
+			return nil, err
+		}
 		return nil, ErrEnclavePaused
 	}
 	if err := self.installation.unaccepted(ctx, request); err != nil {
@@ -415,6 +419,11 @@ func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLau
 		}
 		if holdErr == nil {
 			holdErr = self.firstHold.Hold(ctx, current)
+		}
+		if errors.Is(holdErr, controller.ErrComputeCreditRequired) {
+			// The paid retry comes back to this request and the same birth
+			// key. The existing provisioning deadline still bounds the wait.
+			return current, holdErr
 		}
 		if holdErr != nil {
 			failed, failErr := self.store.change(ctx, lease, func(record *EnclaveRecord) error {

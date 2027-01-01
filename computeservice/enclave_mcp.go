@@ -366,6 +366,17 @@ func mcpEnclaveBirthKey(birth *McpEnclaveBirth) [sha256.Size]byte {
 		[]byte(birth.IdempotencyKey)}, nil))
 }
 
+// A launch still waiting for its first hold may be retried by the
+// original caller. Once dispatch starts it is an existing enclave.
+func (self *McpEnclaveStatus) PendingBirth(clientId string, idempotencyKey string) bool {
+	if self == nil || self.Row == nil || self.Record == nil ||
+		self.Record.State != enclaveRequested || self.Row.Incarnation != 1 ||
+		self.Record.Ref != self.Row.ref() || !self.Row.AgentOnly || clientId == "" || idempotencyKey == "" {
+		return false
+	}
+	return self.Row.BirthKey == mcpEnclaveBirthKey(&McpEnclaveBirth{ClientId: clientId, IdempotencyKey: idempotencyKey})
+}
+
 // The first-checked gates of a create or a start: the provider, the Team plan and the provider's disclosure.
 func (self *McpEnclaveBroker) admit(ctx context.Context, networkId sidecar.Id, provider ComputeProviderId) error {
 	if provider != ComputeProviderIdCathedral {

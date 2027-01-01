@@ -112,6 +112,16 @@ func ComputeHoldInterval(env operator.Env, ctx context.Context, settings *model.
 			}
 		}
 	}
+	if request.Mode == model.ComputeIntervalHoldRequested && answer.Refusal != nil && answer.Refusal.Reason == ComputeRefusalBalance {
+		need := max(int64(0), amount-hold.intervalReserveNanoUsd-hold.intervalGraceNanoUsd)
+		retry, err := ComputeCreditForWork(ctx, &ComputeCreditNeed{NetworkId: source.NetworkId, NeedNanoUsd: need})
+		if err != nil {
+			return nil, err
+		}
+		if retry {
+			return ComputeHoldInterval(env, WithComputeInlineCredit(ctx, nil), settings, request)
+		}
+	}
 	result := &ComputeIntervalHoldAnswer{ComputeHoldAnswer: answer}
 	if answer.Admitted {
 		result.AffordableSeconds = intervalSeconds

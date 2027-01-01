@@ -1494,7 +1494,7 @@ Add these after NOTICE in section 10 at the fold. They run on fakes and syntheti
 
 **Who** — An agent-only network with $2 of credit and a key whose payment cap is $20.
 
-1. A model call that $2 covers runs, with no 402. A start that needs $7 answers HTTP 402 with an x402 offer for two $5 steps; the agent's client pays and retries the same request, which runs.
+1. A model call that $2 covers runs, with no 402. A start that needs $7.01 with $2 left answers HTTP 402 with an x402 offer for two $5 steps; the agent's client pays and retries the same request, which runs.
 2. The facilitator settles the payment twice. One lot is written, unique by its settlement id; the balance moves once.
 3. An offer that would exceed the key's cap isn't made: the 402 names the cap. Under the chains stop the 402 says `paused` and offers nothing.
 

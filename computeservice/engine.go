@@ -53,6 +53,8 @@ import (
 	operator "github.com/urnetwork/operator-core"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/controller"
+	"github.com/urnetwork/sidecar/model"
 )
 
 var _ sidecar.HttpEngine = (*ComputeEngine)(nil)
@@ -73,6 +75,9 @@ const (
 
 // What the engine takes beyond its host and settings. A nil seam fails closed.
 type ComputeEngineDeps struct {
+	// The host may present inline credit on authenticated work admissions.
+	// The ledger requests it only after the balance refuses that work.
+	InlineCredit func(*ComputeCaller, *ComputeRoute, http.Handler) http.Handler
 	// K-112 account and billing authorities, absent until the deployment verifies both bindings.
 	Tee *ComputeTeeInstallation
 	// The engine owns its C3 routes and lifecycle. No host may substitute
@@ -537,30 +542,45 @@ func (self *ComputeEngine) guard(route *ComputeRoute) http.HandlerFunc {
 			request.Refuse(refusal)
 			return
 		}
-		if route.Admission {
-			for _, check := range self.admissionChecks {
-				if refusal := check(request); refusal != nil {
-					request.Refuse(refusal)
-					return
-				}
-			}
+		if offer := self.deps.InlineCredit; route.Admission && request.Caller != nil && offer != nil {
+			next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				request.writer.ResponseWriter = w
+				request.Ctx = r.Context()
+				self.admitWork(request)
+			})
+			offer(request.Caller, route, next).ServeHTTP(writer, httpRequest.WithContext(request.Ctx))
+			return
 		}
-		if route.Approval != 0 {
-			if self.approvalGate == nil {
-				request.Unavailable()
-				return
-			}
-			if refusal := self.approvalGate.Admit(request, route.Approval); refusal != nil {
+		self.admitWork(request)
+	}
+}
+
+// All admission and approval checks still run for a paid retry.
+func (self *ComputeEngine) admitWork(request *ComputeRequest) {
+	route := request.route
+	if route.Admission {
+		for _, check := range self.admissionChecks {
+			if refusal := check(request); refusal != nil {
 				request.Refuse(refusal)
 				return
 			}
 		}
-		if route.handler == nil {
-			request.RefuseCode(ComputeRefusalNotBuilt)
+	}
+	if route.Approval != 0 {
+		if self.approvalGate == nil {
+			request.Unavailable()
 			return
 		}
-		route.handler(request)
+		if refusal := self.approvalGate.Admit(request, route.Approval); refusal != nil {
+			request.Refuse(refusal)
+			return
+		}
 	}
+	if route.handler == nil {
+		request.RefuseCode(ComputeRefusalNotBuilt)
+		return
+	}
+	route.handler(request)
 }
 
 // A request no route takes: 404 not_found, through no guard and before any read, so no near miss of a route reaches a
@@ -626,6 +646,7 @@ func (self *ComputeEngine) authenticate(request *ComputeRequest) bool {
 		return false
 	}
 	request.Caller = caller
+	request.Ctx = model.WithComputeAgentClient(request.Ctx, caller.ClientId)
 	return true
 }
 
@@ -810,6 +831,9 @@ func (self *ComputeRequest) Reply(message proto.Message) {
 func (self *ComputeRequest) Refuse(refusal *ComputeRefusal) {
 	if self.answered {
 		return
+	}
+	if refusal.Code == ComputeRefusalPaused && self.Caller != nil {
+		_, _ = controller.ComputeCreditForWork(self.Ctx, &controller.ComputeCreditNeed{NetworkId: self.Caller.NetworkId, Paused: true})
 	}
 	status, ok := ComputeRefusalStatus(refusal.Code)
 	if !ok {
