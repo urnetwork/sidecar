@@ -1738,7 +1738,7 @@ func TestTunDarwinReadsTheLocalAddresses(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(world.system.resolverDirectory, "vpn.example"), []byte("nameserver 198.51.100.53\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	addresses, err := world.system.LocalAddresses("utun99", []netip.Addr{netip.MustParseAddr("100.70.0.53")})
+	addresses, err := world.system.LocalAddresses("utun99", nil, []netip.Addr{netip.MustParseAddr("100.70.0.53")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1754,6 +1754,40 @@ func TestTunDarwinReadsTheLocalAddresses(t *testing.T) {
 	}
 	if !slices.IsSortedFunc(addresses, netip.Addr.Compare) {
 		t.Fatalf("unsorted: %v", addresses)
+	}
+}
+
+// The same by bridge_local.go's rule, in lo0's range, the one that every Mac has joined: a default route's gateway and a
+// resolver stay there, another route's gateway does not. Root's own resolver files count anywhere.
+func TestTunDarwinReadsWhereItsNetworkIs(t *testing.T) {
+	world := newTestDarwinWorld(t)
+	lo0, err := net.InterfaceByName("lo0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.kernel.table = []urTunDarwinRoute{
+		{dst: netip.MustParsePrefix("0.0.0.0/0"), index: lo0.Index, gateway: netip.MustParseAddr("127.20.0.1")},
+		{dst: netip.MustParsePrefix("198.51.100.0/24"), index: lo0.Index, gateway: netip.MustParseAddr("127.20.0.77")},
+	}
+	if err := os.WriteFile(world.system.resolvConfPath, []byte("nameserver 127.20.0.2\nnameserver 198.18.9.9\nnameserver 127.20.0.53\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(world.system.resolverDirectory, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(world.system.resolverDirectory, "vpn.example"), []byte("nameserver 198.18.9.8\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	addresses, err := world.system.LocalAddresses("utun99", []netip.Prefix{netip.MustParsePrefix("127.20.0.0/16"), netip.MustParsePrefix("198.18.0.0/16")},
+		[]netip.Addr{netip.MustParseAddr("127.20.0.53")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for text, want := range map[string]bool{"127.0.0.1": true, "127.20.0.1": true, "127.20.0.2": true, "198.18.9.8": true,
+		"127.20.0.77": false, "198.18.9.9": false, "127.20.0.53": false} {
+		if slices.Contains(addresses, netip.MustParseAddr(text)) != want {
+			t.Errorf("%s in %v: not %v", text, addresses, want)
+		}
 	}
 }
 

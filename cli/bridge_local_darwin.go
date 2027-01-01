@@ -8,7 +8,9 @@
 //	            device's own (D-BRIDGE-19), and the export carves the IPv4 ones
 //	gateways    every next hop of every route not through the tun, from the routing table
 //	resolvers   the nameservers of /etc/resolv.conf, which configd keeps for the primary service, and of each file in
-//	            /etc/resolver but the tun's own
+//	            /etc/resolver but the tun's own. Those files are root's, and no network has a say in them
+//
+// bridge_local.go says which gateways and resolvers count in the network's own ranges.
 //
 // The watch is a routing socket, each address, route or link message a change; a resolver file that changes with no
 // route or address is the tun's LocalPollInterval's to see. A second one hears of routes that go away (WatchExits).
@@ -22,23 +24,15 @@ import (
 	"net"
 	"net/netip"
 	"os"
-	"slices"
 
 	"golang.org/x/sys/unix"
 )
 
 // This host's addresses: every interface's but name's, every gateway not through name, and every resolver, but
 // exclude, sorted with no repeats.
-func (self *urTunDarwinSystem) LocalAddresses(name string, exclude []netip.Addr) ([]netip.Addr, error) {
+func (self *urTunDarwinSystem) LocalAddresses(name string, own []netip.Prefix, exclude []netip.Addr) ([]netip.Addr, error) {
 	ownIndex, _ := self.interfaceIndex(name)
-	addresses := []netip.Addr{}
-	add := func(address netip.Addr) {
-		address = address.Unmap().WithZone("")
-		if address.IsValid() && !address.IsUnspecified() && !slices.Contains(exclude, address) &&
-			!slices.Contains(addresses, address) {
-			addresses = append(addresses, address)
-		}
-	}
+	local := newUrTunLocal(own, exclude)
 	links, err := net.Interfaces()
 	if err != nil {
 		return nil, err
@@ -54,7 +48,8 @@ func (self *urTunDarwinSystem) LocalAddresses(name string, exclude []netip.Addr)
 		for _, linkAddress := range linkAddresses {
 			if network, ok := linkAddress.(*net.IPNet); ok {
 				if address, ok := netip.AddrFromSlice(network.IP); ok {
-					add(address)
+					bits, _ := network.Mask.Size()
+					local.addOwn(uint64(link.Index), address, bits)
 				}
 			}
 		}
@@ -68,17 +63,16 @@ func (self *urTunDarwinSystem) LocalAddresses(name string, exclude []netip.Addr)
 			continue
 		}
 		if held.gateway.IsValid() {
-			add(held.gateway)
+			local.addRouter(uint64(held.index), held.dst, held.gateway)
 		}
 	}
 	for _, resolver := range urReadResolvConf(self.resolvConfPath) {
-		add(resolver)
+		local.addResolver(resolver)
 	}
 	for _, resolver := range urTunDarwinScopedResolvers(self.resolverDirectory) {
-		add(resolver)
+		local.add(resolver)
 	}
-	slices.SortFunc(addresses, netip.Addr.Compare)
-	return addresses, nil
+	return local.sorted(), nil
 }
 
 // Calls changed on each address, route or link message of the routing socket until ctx ends, and once as soon as it

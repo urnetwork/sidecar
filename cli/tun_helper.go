@@ -16,6 +16,7 @@
 package cli
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -36,6 +37,9 @@ var (
 	errUrTunExitsHalfInUse = errors.New("another program's route holds half of IPv4's or IPv6's space, as another " +
 		"VPN's does")
 )
+
+// A helper from before the messages that this ur has (tunhelper.OldestBuild).
+var errUrTunHelperOld = errors.New("ur tun's helper is older than this ur, so no tunnel was opened. Run: ur tun helper install")
 
 // What the helper's half of a system does its own way.
 type urTunHelperHost struct {
@@ -106,6 +110,8 @@ type urTunHelperInterface struct {
 	wanted              tunhelper.Set
 	translatorAddress   netip.Addr
 	translatorInstances netip.Prefix
+	// what other interfaces had in the network's own ranges at the last look
+	beside []netip.Prefix
 	// the interfaces connect's sockets are bound to, 0 for unbound
 	boundIndex4 uint32
 	boundIndex6 uint32
@@ -187,6 +193,7 @@ func (self *urTunHelperInterface) askWithLock() (*tunhelper.Done, error) {
 	if self.translatorAddress.IsValid() {
 		wanted.Addresses = append(wanted.Addresses, self.translatorAddress)
 		wanted.Routes = append(slices.Clone(wanted.Routes), self.translatorInstances)
+		wanted.Own = append(slices.Clone(wanted.Own), self.translatorInstances)
 	} else if self.ownIpv6.IsValid() && wanted.DefaultTraffic {
 		wanted.Addresses = append(wanted.Addresses, self.ownIpv6)
 	}
@@ -234,8 +241,41 @@ func (self *urTunHelperInterface) SetAddresses(addresses []netip.Addr) error {
 	return err
 }
 
-// Answers the routes that another interface has, those the helper takes none of among them. The helper says how many it
-// left, and the table which ones: those that are not on the tunnel and that another interface has, or a range around them.
+var _ urTunOwnInterface = (*urTunHelperInterface)(nil)
+
+func (self *urTunHelperInterface) SetOwn(ranges []netip.Prefix) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.wanted.Own = slices.DeleteFunc(slices.Clone(ranges), func(one netip.Prefix) bool { return !tunhelper.RouteAllowed(one) })
+}
+
+// A table that doesn't read says nothing new.
+func (self *urTunHelperInterface) OwnChanged() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	held, err := self.host.heldRoutes(self.name)
+	if err != nil {
+		return false
+	}
+	beside, own := []netip.Prefix{}, slices.Clone(self.wanted.Own)
+	if self.translatorAddress.IsValid() {
+		own = append(own, self.translatorInstances)
+	}
+	for _, other := range held {
+		if !other.own && slices.ContainsFunc(own, other.to.Overlaps) {
+			beside = append(beside, other.to)
+		}
+	}
+	slices.SortFunc(beside, func(a netip.Prefix, b netip.Prefix) int {
+		return cmp.Or(a.Addr().Compare(b.Addr()), cmp.Compare(a.Bits(), b.Bits()))
+	})
+	changed := !slices.Equal(beside, self.beside)
+	self.beside = beside
+	return changed
+}
+
+// Answers the routes that another interface has, whole or in part, those the helper takes none of among them. The helper
+// says how many it left, and the table which ones.
 func (self *urTunHelperInterface) SetRoutes(routes []netip.Prefix) ([]netip.Prefix, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -263,10 +303,22 @@ func (self *urTunHelperInterface) SetRoutes(routes []netip.Prefix) ([]netip.Pref
 	return conflicts, err
 }
 
-// Whether table has route not in the tunnel, but with another interface, by itself or in a range around it.
+// Whether table has route, or a part of it, not in the tunnel but with another interface: by itself, in a range around it
+// or in a narrower one. The tunnel has what it has by the same range or by both halves of it (tunhelper.Beside).
 func urTunHeldByOther(table []urTunHeldRoute, route netip.Prefix) bool {
-	return !slices.Contains(table, urTunHeldRoute{to: route, own: true}) && slices.ContainsFunc(table, func(held urTunHeldRoute) bool {
-		return !held.own && held.to.Bits() <= route.Bits() && held.to.Contains(route.Addr())
+	inTunnel := func(to netip.Prefix) bool {
+		has := func(one netip.Prefix) bool { return slices.Contains(table, urTunHeldRoute{to: one, own: true}) }
+		halves := tunhelper.Halves(to)
+		return has(to) || has(halves[0]) && has(halves[len(halves)-1])
+	}
+	return slices.ContainsFunc(table, func(held urTunHeldRoute) bool {
+		switch {
+		case held.own || !held.to.Overlaps(route):
+			return false
+		case held.to.Bits() <= route.Bits():
+			return !inTunnel(route)
+		}
+		return !inTunnel(held.to)
 	})
 }
 

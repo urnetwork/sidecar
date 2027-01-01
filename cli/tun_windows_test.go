@@ -282,11 +282,11 @@ func newTestWindowsWorld(t *testing.T) *testWindowsWorld {
 	}
 	world.ipHelper.adapters = []urTunWindowsAdapter{
 		{luid: 0x10, name: "Ethernet", index4: 10, index6: 10, metric4: 25, metric6: 25,
-			addresses: []netip.Addr{netip.MustParseAddr("192.0.2.10")}, gateways: []netip.Addr{netip.MustParseAddr("192.0.2.1")},
+			addresses: []netip.Prefix{netip.MustParsePrefix("192.0.2.10/24")}, gateways: []netip.Addr{netip.MustParseAddr("192.0.2.1")},
 			resolvers: []netip.Addr{netip.MustParseAddr("192.0.2.53")}},
 		{luid: 0x20, name: "Wi-Fi", index4: 20, index6: 21, metric4: 50, metric6: 50,
-			addresses: []netip.Addr{netip.MustParseAddr("198.51.100.10")}},
-		{luid: 0x99, name: "ur-test", index4: 99, index6: 99, addresses: []netip.Addr{netip.MustParseAddr("100.70.9.9")}},
+			addresses: []netip.Prefix{netip.MustParsePrefix("198.51.100.10/24")}},
+		{luid: 0x99, name: "ur-test", index4: 99, index6: 99, addresses: []netip.Prefix{netip.MustParsePrefix("100.70.9.9/32")}},
 	}
 	world.ipHelper.table = []urTunWindowsRoute{
 		{dst: netip.MustParsePrefix("0.0.0.0/0"), luid: 0x20, index: 20, metric: 0},
@@ -1398,13 +1398,24 @@ func TestTunWindowsDaemonRemovesAPastTunsResolverRule(t *testing.T) {
 // another adapter's route inside it, never a local address's own host route or one covering it.
 func TestTunWindowsReadsTheHost(t *testing.T) {
 	world := newTestWindowsWorld(t)
-	addresses, err := world.system.LocalAddresses("ur-test", []netip.Addr{netip.MustParseAddr("192.0.2.53")})
+	addresses, err := world.system.LocalAddresses("ur-test", nil, []netip.Addr{netip.MustParseAddr("192.0.2.53")})
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []netip.Addr{netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("192.0.2.10"), netip.MustParseAddr("198.51.100.10")}
 	if !slices.Equal(addresses, want) {
 		t.Fatalf("local %v", addresses)
+	}
+	// by bridge_local.go's rule the Ethernet's gateway and resolver stay there, and the Wi-Fi's are where it is not
+	world.ipHelper.adapters[1].gateways = []netip.Addr{netip.MustParseAddr("192.0.2.77")}
+	world.ipHelper.adapters[1].resolvers = []netip.Addr{netip.MustParseAddr("192.0.2.78"), netip.MustParseAddr("203.0.113.53")}
+	addresses, err = world.system.LocalAddresses("ur-test", []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = append(want[:2:2], netip.MustParseAddr("192.0.2.53"), netip.MustParseAddr("198.51.100.10"), netip.MustParseAddr("203.0.113.53"))
+	if !slices.Equal(addresses, want) {
+		t.Fatalf("local by the rule %v", addresses)
 	}
 	block := netip.MustParsePrefix("100.70.0.0/16")
 	world.ipHelper.table = append(world.ipHelper.table,

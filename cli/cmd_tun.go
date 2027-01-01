@@ -515,7 +515,7 @@ func printUrTunStatus(cli *urCli, status *urTunStatus) {
 		cli.printf("             %s\n", route)
 	}
 	if 0 < status.RouteConflictCount {
-		cli.printf("  conflicts  %d routes another interface holds at the same prefix, left to it\n", status.RouteConflictCount)
+		cli.printf("  conflicts  %d routes another interface holds, whole or in part, left to it\n", status.RouteConflictCount)
 	}
 	switch {
 	case status.Resolver == "":
