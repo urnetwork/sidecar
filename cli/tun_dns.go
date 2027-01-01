@@ -1,6 +1,6 @@
 // Ordinary names follow ur tun's default traffic. The bridge resolves
 // private names first. Its other questions go to connect's encrypted
-// resolver on a separate userspace IP stack. That stack has exactly the
+// resolver on a separate userspace ip stack. That stack has exactly the
 // same route, exit and refusal decisions as packets read from the device.
 
 package cli
@@ -37,7 +37,7 @@ type urTunDns struct {
 var errUrTunDns = errors.New("no tunnel resolver is available")
 
 // All questions and the bootstrap of the encrypted connection must
-// stay in the tunnel. The default servers are addressed by IP.
+// stay in the tunnel. The default servers are addressed by ip.
 func urTunResolverSettings() *connect.DnsResolverSettings {
 	settings := connect.DefaultDnsResolverSettings()
 	settings.EnableRemoteDoh = true
@@ -48,7 +48,7 @@ func urTunResolverSettings() *connect.DnsResolverSettings {
 }
 
 // The sync owner switches upstream before the helper starts taking
-// ordinary names and restores split DNS after the helper releases them.
+// ordinary names and restores split dns after the helper releases them.
 func (self *urTun) routeDns(plan urTunDefaultPlan) error {
 	bridge, ok := self.bridge.(urTunResolverBridge)
 	if !ok {
@@ -94,7 +94,7 @@ func (self *urTun) routeDns(plan urTunDefaultPlan) error {
 	return err
 }
 
-// Return the DNS message with the incoming transaction number. The
+// Return the dns message with the incoming transaction number. The
 // resolver may share its answer, so change only a private copy.
 func (self *urTunDns) query(ctx context.Context, wire []byte) ([]byte, error) {
 	if self.stack == nil {
@@ -129,7 +129,7 @@ func (self *urTunDns) query(ctx context.Context, wire []byte) ([]byte, error) {
 	return answer, nil
 }
 
-// Responses for the resolver's addresses belong to its own IP stack.
+// Responses for the resolver's addresses belong to its own ip stack.
 // A bridge reply is borrowed and must be copied before handing it off.
 func (self *urTunDns) receive(packet []byte) bool {
 	if self.stack == nil || len(packet) < 20 {

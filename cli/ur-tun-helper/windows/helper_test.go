@@ -1336,7 +1336,7 @@ func TestClosePreservesReplacementBypass(t *testing.T) {
 }
 
 // Follow the longest prefix for public and local addresses, including
-// a more specific public route and an off-link DNS address on each family.
+// a more specific public route and an off-link dns address on each family.
 func TestFullTunnelNameRoute(t *testing.T) {
 	system := newTestSystem(testHeld("::/0", "fe80::1", testWifiLuid), testHeld("198.51.100.0/24", "", testWifiLuid), testHeld("2001:db8::/64", "", testWifiLuid))
 	before := slices.Clone(system.held)
@@ -1412,7 +1412,7 @@ func (self *testSystem) guard(caller connection, luid uint64) (func() error, err
 	}, nil
 }
 
-// No public route or root DNS without the filter. Hold the filter
+// No public route or root dns without the filter. Hold the filter
 // during repair. Off and close both release it, including on retry.
 func TestFullTunnelFilter(t *testing.T) {
 	s := newTestSystem()
@@ -1446,7 +1446,7 @@ func TestFullTunnelFilter(t *testing.T) {
 }
 
 // An off-tunnel connection can be local, a public control connection
-// of the daemon or another VPN's split DNS. Test both port protocols.
+// of the daemon or another vpn's split dns. Test both port protocols.
 func TestFullTunnelConnectionRules(t *testing.T) {
 	for _, test := range []struct{ public, local, split string }{
 		{public: "198.51.100.60", local: "192.168.1.53", split: "100.100.100.100"},

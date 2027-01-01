@@ -19,7 +19,7 @@
 //	sync     on each change the bridge reports, coalesced: the device's addresses are this host's overlay addresses,
 //	         its routes Bridge.Routes(), the default route too where the plan for default traffic takes it
 //	         (tun_default.go, QD-1052). The state's private zones resolve through <block>.0.53. In default mode,
-//	         ordinary DNS uses that address too. A change of the network's choices or of the destination syncs again.
+//	         ordinary dns uses that address too. A change of the network's choices or of the destination syncs again.
 //	local    this host's interface, gateway and resolver addresses, which the platform watches and the tun reads again
 //	         every LocalPollInterval, into Bridge.SetLocalAddresses whenever they change, the bridge's own resolvers left
 //	         out so their routes are never carved

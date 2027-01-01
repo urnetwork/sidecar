@@ -165,7 +165,7 @@ func NewBridgeResolverClient(ctx context.Context, zone func() *BridgeZone, recei
 }
 
 // Use the tunnel's encrypted resolver for ordinary names. A nil
-// resolver restores the platform's split DNS behavior.
+// resolver restores the platform's split dns behavior.
 func (self *BridgeResolverClient) SetTunnelResolver(upstream BridgeResolverUpstream) {
 	tunnel := upstream != nil
 	if upstream == nil {

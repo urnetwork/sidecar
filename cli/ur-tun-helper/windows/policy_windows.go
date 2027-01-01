@@ -111,8 +111,8 @@ type wfpFilter struct {
 	effectiveWeight wfpValue
 }
 
-// A WFP application identifier for the executable that opened this
-// local pipe. Reject network paths. The returned memory belongs to WFP.
+// A Windows Filtering Platform application id for the executable that opened this
+// local pipe. Reject network paths. The platform owns the returned memory.
 func callerApplication(caller connection) (*wfpBlob, error) {
 	file, ok := caller.(*os.File)
 	if !ok {

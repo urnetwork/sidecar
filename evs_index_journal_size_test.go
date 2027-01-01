@@ -42,6 +42,7 @@ func (self *testJournalCountStore) Create(name string) (SidecarStoreWriter, erro
 	return &testJournalUncertain{SidecarStoreWriter: w}, nil
 }
 
+// Models a store that can lose the acknowledgement of a completed write.
 type testJournalUncertain struct{ SidecarStoreWriter }
 
 // The rename succeeded but the caller did not get a definitive answer.

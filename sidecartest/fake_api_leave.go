@@ -1,4 +1,4 @@
-// Optional timing of the fake API's two independent leave operations.
+// Optional timing of the fake api's two independent leave operations.
 // Observe the ordinary handlers without replacing the log, its admission
 // checks or the response to the caller. Keep no statements or keys.
 
@@ -30,7 +30,7 @@ type LeaveAttempts struct {
 	removals    map[sidecar.Id]LeaveAttempt
 }
 
-// Start with no observations. A test owns one API.
+// Start with no observations. A test owns one api.
 func (self *FakeApi) WatchLeaves() *LeaveAttempts {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -38,7 +38,7 @@ func (self *FakeApi) WatchLeaves() *LeaveAttempts {
 	return self.leaves
 }
 
-// The log result and the API result, independently.
+// The log result and the api result, independently.
 func (self *LeaveAttempts) Results(signerId, clientId sidecar.Id) (LeaveAttempt, LeaveAttempt) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

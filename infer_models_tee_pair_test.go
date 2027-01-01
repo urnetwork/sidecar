@@ -123,7 +123,7 @@ func TestInferCatalogTeeDaemonForUr(t *testing.T) {
 		t.Fatal("missing models.list")
 	}
 
-	// Only the runner coordinates the two halves. No private RPC
+	// Only the runner coordinates the two halves. No private rpc
 	// method enters the agent's production method classification.
 	ready := filepath.Join(dir, "ready")
 	if err := os.Mkdir(ready, 0o700); err != nil {
@@ -146,7 +146,7 @@ func TestInferCatalogTeeDaemonForUr(t *testing.T) {
 				t.Fatalf("waiting for %s, %v", want, ctx.Err())
 			}
 		}
-		// One text view and two JSON views per step. The unhosted
+		// One text view and two json views per step. The unhosted
 		// network must never arrive.
 		if got, expected := reads.Load(), int32(3*(i+1)); got != expected {
 			t.Fatalf("before %s got %d catalog reads, want %d", want, got, expected)

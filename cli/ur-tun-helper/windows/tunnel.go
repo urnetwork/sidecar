@@ -15,7 +15,7 @@ import (
 	"github.com/urnetwork/sidecar/tunhelper"
 )
 
-// A default route in parts that leave the SDK's fixed local networks alone.
+// A default route in parts that leave the sdk's fixed local networks alone.
 var (
 	public4 = tunhelper.PublicRoutes(netip.MustParsePrefix("0.0.0.0/0"))
 	public6 = tunhelper.PublicRoutes(netip.MustParsePrefix("::/0"))

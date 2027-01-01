@@ -26,6 +26,7 @@ type ComputeCreditNeed struct {
 // return a payment response instead, or decline to offer credit at all.
 type ComputeInlineCredit func(context.Context, *ComputeCreditNeed) (bool, error)
 
+// Keeps the payment handler local to the request that offered credit.
 type computeInlineCreditKey struct{}
 
 // Install the caller's payment handler for this request alone.

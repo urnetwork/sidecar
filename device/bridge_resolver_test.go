@@ -419,7 +419,7 @@ func FuzzBridgeResolver(f *testing.F) {
 	})
 }
 
-// Carry ordinary DNS with default traffic. Losing the destination
+// Carry ordinary dns with default traffic. Losing the destination
 // cannot turn a failed tunnel query into a host-side lookup.
 func TestBridgeResolverFollowsDefault(t *testing.T) {
 	test := newResolverTest(t, true, nil)

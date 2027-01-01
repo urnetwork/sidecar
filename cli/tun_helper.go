@@ -313,7 +313,7 @@ func (self *urTunHelperInterface) SetExits(exits bool) (bool, error) {
 		off := func(reason error) (bool, bool, error) {
 			self.wanted.DefaultTraffic = false
 			done, err := self.askWithLock()
-			// The first attempt may have published DNS before the
+			// The first attempt may have published dns before the
 			// helper refused a route. Keep the binding through rollback.
 			restore := wasOn || self.boundIndex4 != 0 || self.boundIndex6 != 0
 			if restore && done != nil && !done.Names {

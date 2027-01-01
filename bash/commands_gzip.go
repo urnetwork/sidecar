@@ -685,6 +685,7 @@ func isUnpacked(reader io.Reader) bool {
 	return err == io.EOF
 }
 
+// Read the bounded header and trailer for a listing without inflating the payload.
 func (self *gzipper) listContent(ctx context.Context, content []byte, name string) error {
 	reader := bufio.NewReader(bytes.NewReader(content))
 	head, err := readGzipHead(ctx, reader, self.call.Settings.HoldByteCount)

@@ -45,6 +45,7 @@ func ComputeAgentAccounts() ComputeAgentAccounting {
 	return computeAgentAccounting
 }
 
+// Identifies the authenticated client in a paid request.
 type computeAgentClientKey struct{}
 
 // Only the authenticated handler sets this value. It identifies a client,

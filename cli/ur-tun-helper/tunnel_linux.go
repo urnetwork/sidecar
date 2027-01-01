@@ -3,7 +3,7 @@
 //
 //	addresses  on the tunnel
 //	routes     of the network, in the main table, into the tunnel
-//	default    DNS first, then both default routes except for the fixed local
+//	default    dns first, then both default routes except for the fixed local
 //	           prefixes. A throw continues the lookup in the main table,
 //	           which also holds explicit routes to the person's devices.
 //	ur's own   sockets are bound to the computer's interface, whose lookup skips the tunnel's route
@@ -75,7 +75,7 @@ func (self *heldRoute) is(want route) bool {
 	return !self.foreign && self.route == want && self.protocol == want.owner() && (want.Index == 0 && self.kind == unix.RTN_THROW || want.Index > 0 && self.kind == unix.RTN_UNICAST)
 }
 
-// The DNS lookup comes before the public one. Both precede main.
+// The dns lookup comes before the public one. Both precede main.
 type rule struct {
 	Ipv6     bool
 	Priority uint32

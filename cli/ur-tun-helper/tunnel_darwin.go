@@ -75,7 +75,7 @@ func (self *heldRoute) usable() bool {
 	return self.flags&unix.RTF_UP != 0 && self.flags&(unix.RTF_IFSCOPE|unix.RTF_LLINFO|unix.RTF_WASCLONED) == 0
 }
 
-// A temporary DNS service owned by one session with SystemConfiguration.
+// A temporary dns service owned by one session with SystemConfiguration.
 type dnsLease interface {
 	active() bool
 	close()
@@ -191,7 +191,7 @@ func (self *tunnel) useResolver(address netip.Addr) bool {
 	return true
 }
 
-// Closing the session withdraws only this tunnel's default DNS service.
+// Closing the session withdraws only this tunnel's default dns service.
 func (self *tunnel) releaseResolver() {
 	if self.defaultDns != nil {
 		self.defaultDns.close()

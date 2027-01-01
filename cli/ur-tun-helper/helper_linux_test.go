@@ -66,8 +66,8 @@ func (self *testKernel) way(to string, bound int) int {
 	return self.wayToPort(to, bound, 443)
 }
 
-// A packet for a particular port. A more specific split VPN rule
-// ahead of the tunnel continues to select that VPN's own table.
+// A packet for a particular port. A more specific split vpn rule
+// ahead of the tunnel continues to select that vpn's own table.
 func (self *testKernel) wayToPort(to string, bound int, port uint16) int {
 	address := netip.MustParseAddr(to)
 	rules := append(slices.Clone(self.heldRules), heldRule{rule: rule{Ipv6: address.Is6(), Priority: 32766, Table: unix.RT_TABLE_MAIN}})
@@ -612,7 +612,7 @@ func TestNextRunTakesOffWhatACrashLeft(t *testing.T) {
 }
 
 // The root cause of traffic beside the tunnel while systemd-networkd starts: it takes off every rule that isn't its own or
-// the kernel's. The fixed local prefixes and the DNS rule have to stay too.
+// the kernel's. The fixed local prefixes and the dns rule have to stay too.
 func TestNothingLeavesBesideTheTunnelWhenNetworkdStarts(t *testing.T) {
 	helper, kernel := newTestHelper(t, true)
 	caller := callTestHelper(t, helper)
@@ -1265,8 +1265,8 @@ func TestFullTunnelNameRoute(t *testing.T) {
 	requireNothingLeft(t, kernel, before)
 }
 
-// A port rule must match DNS alone, including on a local subnet. Only
-// a socket bound to the physical link or a prior split VPN rule wins.
+// A port rule must match dns alone, including on a local subnet. Only
+// a socket bound to the physical link or a prior split vpn rule wins.
 func TestFullTunnelDirectDns(t *testing.T) {
 	helper, kernel := newTestHelper(t, true, testHeld(52, "100.100.100.100/32", 7))
 	kernel.heldRules = []heldRule{{rule: rule{Table: 52, Priority: 5270}, all: true}}

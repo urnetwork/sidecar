@@ -159,7 +159,7 @@ func (self *mailAgentSend) done(ctx context.Context, client *MailClient) {
 	}
 }
 
-// Consult the same requester ledger for the shell and MCP. Only a clean
+// Consult the same requester ledger for the shell and mcp. Only a clean
 // connected run addressing members or already approved recipients may
 // carry the first decision forward. The agent never chooses that scope.
 func (self *MailClient) prepareAgentMail(ctx context.Context, plan *mailSendPlan, args *MailSendArgs) (bool, error) {

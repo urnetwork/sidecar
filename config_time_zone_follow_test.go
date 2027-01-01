@@ -182,7 +182,7 @@ func TestAFirstSetUpKeepsItsTimeZone(t *testing.T) {
 		setUp := &testFirstSetUp{world: world, seams: &testBootstrapSeams{t: t, world: world}, secrets: testFirstDraftSecrets{}, timeZone: "America/Chicago"}
 		cut := sidecar.ConfigBasePublisher(testBootstrapLostPublisher{})
 		if landed {
-			cut = testBootstrapDeafPublisher{world.publisher()}
+			cut = testBootstrapDeafPublisher{ConfigBasePublisher: world.publisher()}
 		}
 		if _, err := setUp.run(cut); err == nil {
 			t.Fatal("a set-up whose base 1 got no answer ended")

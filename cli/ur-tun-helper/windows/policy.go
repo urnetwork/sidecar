@@ -1,5 +1,5 @@
 // The Windows connection filters, in decreasing priority within the
-// tunnel's own sublayer. Existing firewall and VPN rules still apply.
+// tunnel's own sublayer. Existing firewall and vpn rules still apply.
 // A route added later cannot send a new public connection outside
 // Wintun while the helper catches up with the table.
 
@@ -25,7 +25,7 @@ type connectionRule struct {
 
 // Only the authenticated pipe client's own control connections can
 // use public destinations by another interface. A program's manual
-// query to a LAN name server is refused even on a local route.
+// query to a local network name server is refused even on a local route.
 func connectionRules(ipv6 bool) []connectionRule {
 	split := netip.MustParsePrefix("100.100.100.100/32")
 	if ipv6 {

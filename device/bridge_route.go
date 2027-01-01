@@ -241,7 +241,7 @@ func (self *Bridge) routeDefault(state *bridgeRouteState, packet []byte) connect
 	}
 }
 
-// An address the host reported for DNS is also in the listener
+// An address the host reported for dns is also in the listener
 // inventory. A public resolver in that inventory must still take the
 // selected exit when carrying the computer's traffic.
 func (self *Bridge) physical(packet []byte) bool {

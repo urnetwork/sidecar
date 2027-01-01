@@ -47,7 +47,7 @@ func TestUrModelsReadsSignedTeeCatalog(t *testing.T) {
 	cwd := func() (string, error) { return dir, nil }
 	step := func(name string) {
 		t.Helper()
-		// Signal only after all three CLI invocations have returned.
+		// Signal only after all three command line invocations have returned.
 		// A fresh private directory prevents stale acknowledgements.
 		path := filepath.Join(dir, "ready", name)
 		if err := os.Mkdir(path, 0o700); err != nil {

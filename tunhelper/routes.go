@@ -1,7 +1,7 @@
 // The same exclusions as sdk/tunnel_local_routes.go. The privileged
-// helper has no SDK dependency. The SDK tests compare the two lists.
+// helper has no sdk dependency. The sdk tests compare the two lists.
 // Only the helper derives the default routes. A request cannot add
-// public exceptions by naming gateways or DNS servers.
+// public exceptions by naming gateways or dns servers.
 
 package tunhelper
 
@@ -24,7 +24,7 @@ var localRoutes = []netip.Prefix{
 	netip.MustParsePrefix("ff00::/8"),
 }
 
-// A fresh copy in the SDK's order, with IPv4 first.
+// A fresh copy in the sdk's order, with IPv4 first.
 func LocalRoutes() []netip.Prefix {
 	return slices.Clone(localRoutes)
 }
