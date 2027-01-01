@@ -66,7 +66,8 @@ func TestLocalEvsDryRunWaitsForTheClocksSecondReading(t *testing.T) {
 		{name: "a clock that the OS says is not synchronized, as the store opens", unsynced: true, want: failed, least: reading, most: 5 * time.Second},
 		{name: "a clock that the OS says is not synchronized", open: time.Minute, unsynced: true, want: failed},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		func() {
+			t.Log(test.name)
 			world := newDropWorld(t)
 			refId, path := testId("ref-a"), worldPath("x")
 			first, _ := world.write(refId, path, 0, &dropEntry{segments: [][32]byte{dropTestId("x1")}})
@@ -153,6 +154,6 @@ func TestLocalEvsDryRunWaitsForTheClocksSecondReading(t *testing.T) {
 			if ran := reply != nil; ran != (test.want == done) || ran && (len(reply.Paths) != 1 || !reply.Paths[0].ListMatch || reply.Paths[0].Count != 1) {
 				t.Fatalf("the dry run's results: %+v", reply)
 			}
-		})
+		}()
 	}
 }
