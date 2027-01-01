@@ -194,13 +194,10 @@ func (self *HarnessToolRegistry) frontEnd(name string, profile HarnessProfile, c
 	return HarnessToolJj
 }
 
-// The profile's normal tools, sorted. Explicit-only sends are absent.
+// The profile's normal tools, sorted.
 func (self *HarnessToolRegistry) Names(profile HarnessProfile) []string {
 	names := []string{}
 	for name, registered := range self.tools() {
-		if _, explicit := registered.tool.(harnessMailGate); explicit {
-			continue
-		}
 		if slices.Contains(registered.spec.Profiles, profile) {
 			names = append(names, name)
 		}

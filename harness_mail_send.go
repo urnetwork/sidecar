@@ -130,12 +130,11 @@ func (self *harnessSendDraft) owner(ctx context.Context, call *HarnessCall) (har
 		call.toolCallId == "" || call.planFirst || call.agent == nil || call.run == nil || call.run.gate != self.device ||
 		call.run.terminalCommand() || call.agent.harness != self.harness || call.agent.run != call.run ||
 		call.run.AgentId() != call.agent.id || call.agent.lifeCtx == nil || call.agent.lifeCtx.Err() != nil || call.agent.isClosed() ||
-		call.agent.spec == nil || !slices.Contains(call.agent.spec.Tools, harnessMailSendName) || self.device.mailCalendarLocalCheck() != nil {
+		call.agent.spec == nil || self.device.mailCalendarLocalCheck() != nil {
 		return harnessMailOrigin{}, errHarnessMailSend
 	}
 	for agent := call.agent; agent.spec.Parent != nil; agent = agent.parent {
-		if agent.parent == nil || agent.parent.spec == nil || agent.parent.id != *agent.spec.Parent ||
-			!slices.Contains(agent.parent.spec.Tools, harnessMailSendName) {
+		if agent.parent == nil || agent.parent.spec == nil || agent.parent.id != *agent.spec.Parent {
 			return harnessMailOrigin{}, errHarnessMailSend
 		}
 	}
@@ -198,6 +197,21 @@ func (self *harnessSendDraft) plan(ctx context.Context, call *HarnessCall, draft
 		len(plan.outsideRecipients()) > 0 && origin.client.mailWaits() {
 		return harnessMailOrigin{}, nil, nil, errHarnessMailSend
 	}
+	// Only a launch naming mail all the way up can use the old write permission.
+	for agent := call.agent; agent != nil; agent = agent.parent {
+		if !slices.Contains(agent.spec.Tools, harnessMailSendName) {
+			draft.agentAsksEach = true
+			break
+		}
+		if agent.spec.Parent == nil {
+			break
+		}
+	}
+	if draft.agentAsksEach && draft.agentSend == nil {
+		if _, err := origin.client.prepareAgentMail(ctx, plan, draft); err != nil {
+			return harnessMailOrigin{}, nil, nil, err
+		}
+	}
 	stored, err := mailSendAction(draft, plan, origin.client.sendSettings())
 	if err != nil || ctx.Err() != nil || origin.generation.ctx.Err() != nil {
 		return harnessMailOrigin{}, nil, nil, errHarnessMailSend
@@ -210,7 +224,7 @@ func (self *harnessSendDraft) plan(ctx context.Context, call *HarnessCall, draft
 // tools also need every recipient and the current signed occurrence.
 func harnessMailWriteAllowed(ctx context.Context, call *HarnessCall, client *MailClient, draft *MailSendArgs, plan *mailSendPlan) bool {
 	run := call.run
-	if ctx.Err() != nil || plan.binding.RunTainted == nil || call.mailPending || run.Tainted() || plan.binding.RunTainted(run.Id()) {
+	if draft.agentAsksEach || draft.agentSend != nil || ctx.Err() != nil || plan.binding.RunTainted == nil || call.mailPending || run.Tainted() || plan.binding.RunTainted(run.Id()) {
 		return false
 	}
 	if run.scheduleRestricted || ctx.Value(approvalScheduleContextKey{}) != nil {
@@ -259,7 +273,12 @@ func harnessMailDraftRequest(call *HarnessCall, draft *MailSendArgs, origin harn
 		}
 		return plan, nil
 	}
-	return &HarnessAuthorizeRequest{Kind: SidecarActionMail, Action: action, PolicyRisk: SidecarRiskNormal, Effect: effect, mailOrigin: origin}
+	request := &HarnessAuthorizeRequest{Kind: SidecarActionMail, Action: action, PolicyRisk: SidecarRiskNormal, Effect: effect, mailOrigin: origin}
+	if draft.agentSend != nil {
+		request.SessionYes = draft.agentSend
+		effect.content.asksEach = true
+	}
+	return request
 }
 
 // Called after the independent review, including a person's kind 31

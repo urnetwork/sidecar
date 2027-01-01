@@ -1169,6 +1169,9 @@ func approvalStandsAfterUse(state *ApprovalLedgerState, now time.Time) bool {
 		return false
 	}
 	request, err := ParseStoredApprovalRequest(state.Request)
+	if err == nil && agentMailSessionOffered(request.Action.Action) {
+		return approvalWholeYes(state, request)
+	}
 	if err != nil || approvalStartAgent(request.Action.Action) == (Id{}) {
 		return false
 	}

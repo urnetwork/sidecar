@@ -76,7 +76,12 @@ func mailDraftFileName(draftId Id, fileId Id) string {
 // Copies a file of the person's to go with a draft, read to its end or to the first byte past the bound. What another
 // call keeps of the draft names it (MailDraft.Files).
 func (self *MailClient) AttachDraftFile(ctx context.Context, draftId Id, name string, source io.Reader) (*MailDraftFile, error) {
-	if draftId == (Id{}) || source == nil {
+	return self.attachDraftFile(ctx, draftId, NewId(), name, source)
+}
+
+// A retry of the exact same agent draft can refer to the same stored file.
+func (self *MailClient) attachDraftFile(ctx context.Context, draftId, fileId Id, name string, source io.Reader) (*MailDraftFile, error) {
+	if draftId == (Id{}) || fileId == (Id{}) || source == nil {
 		return nil, fmt.Errorf("%w: a file goes with a draft", ErrMailClientInvalid)
 	}
 	if _, err := self.draftMember(); err != nil {
@@ -103,7 +108,7 @@ func (self *MailClient) AttachDraftFile(ctx context.Context, draftId Id, name st
 		}
 		self.draftAttached[draftId] = true
 	}()
-	file := &MailDraftFile{Id: NewId()}
+	file := &MailDraftFile{Id: fileId}
 	storeName := mailDraftFileName(draftId, file.Id)
 	writer, err := self.draftFiles.Create(storeName)
 	if err != nil {

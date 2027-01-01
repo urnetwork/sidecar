@@ -214,6 +214,16 @@ func (self *MailClient) KeepDraft(ctx context.Context, draft *MailDraft) error {
 	if draft == nil || draft.Id == (Id{}) {
 		return fmt.Errorf("%w: a draft has an id", ErrMailClientInvalid)
 	}
+	release, err := self.lockSendUse(ctx, mailDraftName(draft.Id))
+	if err != nil {
+		return err
+	}
+	defer release()
+	return self.keepDraft(ctx, draft)
+}
+
+// Replace the sealed draft while holding its own write turn.
+func (self *MailClient) keepDraft(ctx context.Context, draft *MailDraft) error {
 	if draft.About != "" {
 		if _, err := ParseMailMessageRef(draft.About); err != nil {
 			return err
@@ -277,6 +287,11 @@ func (self *MailClient) DropDraft(ctx context.Context, id Id) error {
 	if id == (Id{}) {
 		return fmt.Errorf("%w: a draft has an id", ErrMailClientInvalid)
 	}
+	release, err := self.lockSendUse(ctx, mailDraftName(id))
+	if err != nil {
+		return err
+	}
+	defer release()
 	return self.removeDraft(id)
 }
 

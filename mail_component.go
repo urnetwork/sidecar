@@ -980,6 +980,20 @@ func (self *MailClient) bindFromSidecar(ctx context.Context, env *SidecarEnv) bo
 		binding.PublishBurned = mailBurnedPublisher(env.SidecarApi, self.networkId, self.sidecarId, binding.Sign)
 	}
 	binding.RunTainted = sidecar.RunTainted
+	binding.agentMailInbox = func() (*ApprovalInbox, error) {
+		gate, err := sidecar.ApprovalGate()
+		if err != nil {
+			return nil, err
+		}
+		return gate.Inbox(), nil
+	}
+	binding.agentMailSession = func(runId Id) (Id, error) {
+		runs, err := sidecar.Runs()
+		if err != nil {
+			return Id{}, err
+		}
+		return runs.Session(runId)
+	}
 	// an approved recipient's record counts only under the state the approval gate itself spends under
 	binding.SpendState = sidecar.mailSpendState
 	binding.SendReserved = sidecar.approvalReserved

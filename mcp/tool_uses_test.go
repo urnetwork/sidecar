@@ -1,10 +1,10 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind
 
-// mail_send's uses at the tool framework and the catalog (owner decision 613, QD-1071; §16.5, §16.6's multi-use row):
+// Optional counts at the tool framework and the catalog.
 // a tool whose spec takes uses lists an optional integer of at least 1 beside network, which its handler reads apart
 // from its input (McpUses), 0 where the call names none; a count out of shape is refused with the constant text, and
 // so is uses on a tool that takes none; only a tool that files an outward action may take it, and an input may not
-// name it itself; and the catalog holds §16.5 to one such tool, mail_send, every other O tool filing one use.
+// name it itself. No shipped tool accepts this argument.
 
 package mcp
 
@@ -148,9 +148,8 @@ func TestAddToolHoldsUsesToOutwardTools(t *testing.T) {
 	AddTool(catalog, &McpToolSpec[testToolIn]{Name: "a", Tier: McpTierWrite, MayAct: true, MultiUse: true, Description: "d", Access: none}, echo)
 }
 
-// §16.5 gives uses to mail_send alone (owner decision 613): its row is the one that takes it, a mail_send registered
-// without uses fails the catalog, and so does any other tool registered with it.
-func TestCatalogHoldsUsesToMailSend(t *testing.T) {
+// No shipped tool can ask a person for a blanket approval.
+func TestCatalogKeepsUsesOutOfMail(t *testing.T) {
 	multiUse := []string{}
 	for _, design := range mcpCatalogDesign {
 		if design.multiUse {
@@ -160,7 +159,7 @@ func TestCatalogHoldsUsesToMailSend(t *testing.T) {
 			}
 		}
 	}
-	if len(multiUse) != 1 || multiUse[0] != "mail_send" {
+	if len(multiUse) != 0 {
 		t.Errorf("the tools taking uses: %v", multiUse)
 	}
 
@@ -174,14 +173,14 @@ func TestCatalogHoldsUsesToMailSend(t *testing.T) {
 	AddTool(without, &McpToolSpec[testToolIn]{Name: "mail_send", Tier: McpTierWrite, MayAct: true, Description: "sends", Access: none}, echo)
 	AddTool(without, &McpToolSpec[testToolIn]{Name: "dns_set", Tier: McpTierOutward, MultiUse: true, Description: "sets", Access: none}, echo)
 	err := checkMcpCatalog(without)
-	if err == nil || !strings.Contains(err.Error(), "mail_send takes no uses") || !strings.Contains(err.Error(), "dns_set takes uses") {
+	if err == nil || strings.Contains(err.Error(), "mail_send takes") || !strings.Contains(err.Error(), "dns_set takes uses") {
 		t.Errorf("mail_send without uses and dns_set with them: %v", err)
 	}
 
 	with := NewMcpCatalog(server.settings.Mcp, clock, nil)
 	AddTool(with, &McpToolSpec[testToolIn]{Name: "mail_send", Tier: McpTierWrite, MayAct: true, MultiUse: true, Description: "sends", Access: none}, echo)
-	// the other design names go unregistered here, which the check names; mail_send's uses it does not
-	if err := checkMcpCatalog(with); err != nil && strings.Contains(err.Error(), "mail_send takes") {
+	// The catalog refuses a send with a use count, even if the tool declared one.
+	if err := checkMcpCatalog(with); err == nil || !strings.Contains(err.Error(), "mail_send takes uses") {
 		t.Errorf("mail_send with uses: %v", err)
 	}
 }

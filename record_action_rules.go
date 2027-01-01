@@ -117,6 +117,8 @@ const (
 	canonicalActionVersionCategory = 9
 	// The same for one agent alone, at a level and under a spending limit (acl_agent_request.go).
 	canonicalActionVersionAgentRequest = 10
+	// A complete agent mail. Readers that predate the session choice refuse it.
+	canonicalActionVersionAgentMail = 11
 )
 
 // The byte count of a version-7 re-file's publish_generation, the random nonce naming one live publication on its
@@ -190,7 +192,7 @@ func CanonicalActionVersionKnown(version uint32) bool {
 	switch version {
 	case 1, canonicalActionVersionVersioning, canonicalActionVersionAccessRequest, canonicalActionVersionSealedGrant,
 		canonicalActionVersionCompute, canonicalActionVersionTlsSignIn, canonicalActionVersionTlsRefile, canonicalActionVersionHarnessGrant,
-		canonicalActionVersionCategory, canonicalActionVersionAgentRequest:
+		canonicalActionVersionCategory, canonicalActionVersionAgentRequest, canonicalActionVersionAgentMail:
 		return true
 	}
 	return false
@@ -356,6 +358,10 @@ func canonicalActionCheck(action *protocol.CanonicalAction, known func(version u
 			return fmt.Errorf("%w: malformed Harness grant", ErrCanonicalActionInvalid)
 		}
 		return nil
+	}
+	if version == canonicalActionVersionAgentMail && (!agentMailAction(action) || action.GetScope() ||
+		!strings.HasPrefix(action.GetPreview(), agentMailOnceHeading) && !agentMailSessionOffered(action)) {
+		return fmt.Errorf("%w: missing agent mail or scope", ErrCanonicalActionInvalid)
 	}
 	if version == canonicalActionVersionAgentRequest {
 		if aclAgentRequestTerms(action) == nil {

@@ -31,13 +31,13 @@ var ErrApprovalSessionYes = errors.New("approval: the person already said yes fo
 
 // Whether action asks for a yes that holds for the rest of its session.
 func approvalAsksSessionYes(action *protocol.CanonicalAction) bool {
-	return SidecarActionKind(action.GetKind()) == SidecarActionCalendarWrite &&
+	return agentMailSessionOffered(action) || SidecarActionKind(action.GetKind()) == SidecarActionCalendarWrite &&
 		slices.Contains(action.GetAuto().GetRules(), approvalComputeAutoRuleFirstInSession)
 }
 
 // Whether the person alone decides on action, by their own act on a device, by presence or by this computer's unlock.
 func approvalPersonAloneOn(action *protocol.CanonicalAction) bool {
-	return approvalPersonAlone(SidecarActionKind(action.GetKind())) || approvalAsksSessionYes(action)
+	return approvalPersonAlone(SidecarActionKind(action.GetKind())) || agentMailAction(action) || approvalAsksSessionYes(action)
 }
 
 // Whether every decision kept on request is a person's own yes to all that it showed.
@@ -46,6 +46,9 @@ func approvalWholeYes(state *ApprovalLedgerState, request *StoredApprovalRequest
 	eventCount := len(request.Action.Action.GetCalendarEvents())
 	return !denied && 0 < len(approves) && !slices.ContainsFunc(approves, func(kept *approvalKeptDecision) bool {
 		selected := slices.Clone(kept.decision.Decision.GetSelected())
+		if agentMailAction(request.Action.Action) {
+			return !approvalPersonDecision(kept.decision) || len(selected) != 1 || selected[0] != 0
+		}
 		slices.Sort(selected)
 		return !approvalPersonDecision(kept.decision) || len(slices.Compact(selected)) != eventCount
 	})
@@ -55,7 +58,7 @@ func approvalWholeYes(state *ApprovalLedgerState, request *StoredApprovalRequest
 func (self *ApprovalInbox) sessionYes(kind SidecarActionKind, yes ApprovalSessionYes) (given bool, openId Id) {
 	now := self.args.Clock.Now()
 	for _, request := range self.requestsOf(kind) {
-		if !approvalAsksSessionYes(request.Action.Action) || !yes.AsksSame(recordIdOf(request.Request.GetRunId()), request.Action.Action) {
+		if !(approvalAsksSessionYes(request.Action.Action) || agentMailAction(request.Action.Action)) || !yes.AsksSame(recordIdOf(request.Request.GetRunId()), request.Action.Action) {
 			continue
 		}
 		approvalId := request.ApprovalId()
@@ -67,7 +70,10 @@ func (self *ApprovalInbox) sessionYes(kind SidecarActionKind, yes ApprovalSessio
 		}
 		switch self.statusOf(state, request, now).State {
 		case ApprovalStatusApproved, ApprovalStatusSpent, ApprovalStatusUncertain:
-			if approvalWholeYes(state, request) {
+			if mail, ok := yes.(*mailAgentSend); ok && (!mail.offer || request.Request.GetTainted()) {
+				continue
+			}
+			if approvalAsksSessionYes(request.Action.Action) && state.Cancel == nil && !self.logCancelled(approvalId) && approvalWholeYes(state, request) {
 				return true, Id{}
 			}
 		case ApprovalStatusPending:
@@ -82,7 +88,7 @@ func (self *ApprovalInbox) sessionYes(kind SidecarActionKind, yes ApprovalSessio
 // What stands in the way of filing a request for action, nil for nothing: the yes given meanwhile, or the request of the
 // same session that still waits for it. Under the filing lock.
 func (self *ApprovalInbox) sessionYesStands(action *SidecarAction, stored *StoredCanonicalAction) error {
-	if action.SessionYes == nil || !approvalAsksSessionYes(stored.Action) {
+	if action.SessionYes == nil || !(approvalAsksSessionYes(stored.Action) || agentMailAction(stored.Action)) {
 		return nil
 	}
 	given, openId := self.sessionYes(action.Kind, action.SessionYes)

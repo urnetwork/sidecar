@@ -102,6 +102,7 @@ type DaemonRequestItem struct {
 	EntryId       Id     `json:"entry_id"`
 	Kind          string `json:"kind,omitempty"`
 	Template      bool   `json:"template,omitempty"`
+	MailSession   bool   `json:"mail_session,omitempty"`
 	// The uses the request names, which an approval with no --uses signs (QD-1010): 1 for any action but a template;
 	// 0, left out, for a version-1 template, whose request names none, and a request shown refused.
 	Uses    uint32 `json:"uses,omitempty"`
@@ -313,6 +314,7 @@ func DaemonApprovalRequestMethods(requests *DaemonApprovalRequests) []*DaemonMet
 						replyItem.RequestSha256 = item.RequestSha256
 						replyItem.Kind = item.Render.KindName
 						replyItem.Template = item.Render.Template
+						replyItem.MailSession = item.Render.MailSession
 						replyItem.Uses = item.Render.Uses
 						replyItem.Text = item.Render.Text()
 						if instead := item.Render.instead(); instead != nil {

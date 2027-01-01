@@ -549,6 +549,16 @@ func (self *testUrMailSends) reply() *sidecar.DaemonMailOnApprovalReply {
 func (self *testUrMailSends) methods() []*sidecar.DaemonMethod {
 	decode := func(call *sidecar.DaemonCall, params any) error { return decodeUrParams(call, params) }
 	return []*sidecar.DaemonMethod{
+		{Name: sidecar.DaemonMethodMailAgentSend, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			params := &sidecar.DaemonMailAgentSendParams{}
+			if err := decode(call, params); err != nil {
+				return nil, err
+			}
+			if call.Confirmed || params.Text != "Hello" || !slices.Equal(params.To, []string{"ada@sender.example"}) {
+				return nil, sidecar.ErrMailSendInvalid
+			}
+			return &sidecar.DaemonMailSendReply{ApprovalId: &sidecar.Id{0x73}}, nil
+		}},
 		{Name: sidecar.DaemonMethodMailOnApprovalSend, Confirm: true, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 			params := &sidecar.DaemonMailOnApprovalSendParams{}
 			if err := decode(call, params); err != nil {
@@ -614,7 +624,7 @@ func TestUrMailSendTakesAYesOnTheTerminal(t *testing.T) {
 	}
 	openTty := cli.openTty
 	cli.openTty = func() (urTty, error) { return nil, errors.New("no terminal in this test") }
-	if code, _, stderr := send("Hello", "--to=ada@sender.example"); code != urExitFailed || !strings.Contains(stderr, errUrNoTty.Error()) {
+	if code, stdout, stderr := send("Hello", "--to=ada@sender.example"); code != urExitFailed || !strings.Contains(stderr, "waits for approval") || !strings.Contains(stdout, "Nothing sent") {
 		t.Errorf("with no terminal: exit %d, %q", code, stderr)
 	}
 	cli.openTty = openTty

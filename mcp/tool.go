@@ -32,8 +32,7 @@
 //
 // uses: a tool whose spec takes it (spec.MultiUse) gets an optional uses, an integer of at least 1, which the wrapper
 // adds to its input schema as it adds network and hands its handler apart from In (McpUses): how many distinct actions
-// the agent asks one approval to cover, 2 or more asking for a template (§16.6's multi-use row). Only mail_send takes
-// it (owner decision 613; catalog.go holds every other tool to none), so every other O tool files one use.
+// an approval would cover. No current tool in the catalog takes this argument.
 
 package mcp
 
@@ -98,9 +97,8 @@ type McpToolSpec[In any] struct {
 	// mail_send for outside recipients (§16.5): it sets openWorldHint.
 	MayAct bool
 	// The tool takes an optional uses, the count of distinct actions its agent asks one approval to cover, 2 or more
-	// asking for a template, which the handler reads with McpUses and In never names (§16.5's mail_send; owner
-	// decision 613). Only a tool that files an outward action, O or MayAct, takes it, and §16.5 gives it to mail_send
-	// alone, which the catalog holds (checkMcpCatalog).
+	// asking for a template, which the handler reads with McpUses and In never names.
+	// Only a tool that files an outward action may declare this capability.
 	MultiUse bool
 	// What the call would touch, for McpGuard. Nil touches nothing the guard names.
 	Targets func(call *McpCall, in *In) ([]McpTarget, error)

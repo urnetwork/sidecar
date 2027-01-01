@@ -64,6 +64,8 @@ const (
 	DaemonMethodMailSends = "mail.sends"
 	// A remote-mode app's SidecarMail.Send.
 	DaemonMethodMailSend = "mail.send"
+	// A shell presents a draft, with no authority to approve it.
+	DaemonMethodMailAgentSend = "mail.agent_send"
 	// Who sends the network's mail to outside addresses from here.
 	DaemonMethodMailOutsideSender = "mail.outside_sender"
 	// The member's mail that waits in the outbox.
@@ -542,6 +544,63 @@ func DaemonMailSendMethods(backends *DaemonMailSendBackends) []*DaemonMethod {
 			},
 		},
 		{
+			Name: DaemonMethodMailAgentSend, Network: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				params := &DaemonMailAgentSendParams{}
+				if err := decode(call, params); err != nil {
+					return nil, err
+				}
+				if params.personOnly() || call.mailUpload == nil || call.Sidecar == nil || call.Hello == nil || call.Hello.fromContainer || call.Hello.PeerPid <= 0 {
+					return nil, ErrMailSendPersonOnly
+				}
+				upload := call.mailUpload
+				if params.Part != nil {
+					client, err := mailOf(call.Sidecar)
+					if err != nil {
+						return nil, err
+					}
+					if err := upload.part(call.NetworkId, params.Part, client.draftSettings()); err != nil {
+						*upload = daemonMailUpload{}
+						return nil, err
+					}
+					return &DaemonMailSendReply{}, nil
+				}
+				files := *upload
+				*upload = daemonMailUpload{}
+				if len(files.files) != params.FileCount || params.FileCount > 0 && (files.networkId != call.NetworkId || !files.complete) {
+					return nil, ErrMailSendInvalid
+				}
+				args, err := params.sendArgs()
+				if err != nil {
+					return nil, err
+				}
+				if err := call.bindMailSender(ctx, args); err != nil {
+					return nil, err
+				}
+				if params.FileCount > 0 {
+					if err := args.includeMailFiles(files.names, files.files); err != nil {
+						return nil, err
+					}
+					defer daemonPersonWait(ctx)()
+					var cancel context.CancelFunc
+					ctx, cancel = context.WithTimeout(ctx, daemonMailSendFilesTimeout)
+					defer cancel()
+				}
+				sent, err := sendOf(ctx, call.Sidecar, args)
+				var pending *ApprovalPendingError
+				if errors.As(err, &pending) {
+					return &DaemonMailSendReply{ApprovalId: &pending.ApprovalId}, nil
+				}
+				if err != nil {
+					return nil, err
+				}
+				if sent == nil {
+					return nil, ErrMailSendUncertain
+				}
+				return newDaemonMailSendReply(sent), nil
+			},
+		},
+		{
 			Name:    DaemonMethodMailSend,
 			Network: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
@@ -672,4 +731,75 @@ func newDaemonMailSendReply(result *MailSendResult) *DaemonMailSendReply {
 		reply.Recipients = append(reply.Recipients, &DaemonMailSendRecipient{Address: recipient.Address, Outcome: string(recipient.Outcome), Limit: recipient.Limit})
 	}
 	return reply
+}
+
+// Only the daemon can associate a shell with a connected run. A standalone
+// script may present a single draft. Ambiguous ancestry grants no session.
+func (self *DaemonCall) bindMailSender(ctx context.Context, args *MailSendArgs) error {
+	if self.Hello == nil || self.Hello.PeerPid <= 0 || self.Sidecar == nil || self.Hello.fromContainer {
+		return ErrMailSendPersonOnly
+	}
+	runs, err := self.Sidecar.Runs()
+	if err != nil {
+		return err
+	}
+	args.agentAsksEach = true
+	if self.Agent != nil {
+		args.Action.AgentId = self.Agent.Id
+	}
+	return self.Sidecar.eachAncestorRun(ctx, int(self.Hello.PeerPid), func(current *RunStore, id Id) error {
+		if current != runs || args.Action.RunId != nil && *args.Action.RunId != id {
+			return ErrMailSendPersonOnly
+		}
+		file, err := runs.Get(id)
+		if err != nil {
+			return err
+		}
+		args.Action.RunId = &id
+		args.ConnectedHarness = !file.NativeHarness && !file.Scheduled
+		args.agentAsksEach = !args.ConnectedHarness
+		return nil
+	})
+}
+
+// Submit one file part, or the complete draft after the last part.
+// A shell supplies bytes. It cannot name the person's stored files.
+type DaemonMailAgentSendParams struct {
+	DaemonMailDraftParams
+	Part      *DaemonMailAgentPart `json:"part,omitempty"`
+	FileCount int                  `json:"file_count,omitempty"`
+}
+
+// Ordered parts of one file on the calling control connection.
+type DaemonMailAgentPart struct {
+	Name   string `json:"name"`
+	Index  int    `json:"index"`
+	Offset int64  `json:"offset"`
+	Data   []byte `json:"data"`
+	Last   bool   `json:"last"`
+}
+
+// Hold at most one message on the connection, on a single network.
+func (self *daemonMailUpload) part(network Id, part *DaemonMailAgentPart, settings *MailDraftSettings) error {
+	if len(self.files) == 0 {
+		self.networkId = network
+	}
+	if network == (Id{}) || network != self.networkId || part.Name == "" || len(part.Data) == 0 && !part.Last {
+		return ErrMailSendInvalid
+	}
+	if int64(len(part.Data)) > settings.FilesMaxByteCount-self.byteCount || part.Index >= settings.FileMaxCount {
+		return ErrMailDraftFilesTooLarge
+	}
+	if len(self.files) == 0 || self.complete {
+		self.files = append(self.files, nil)
+		self.names = append(self.names, part.Name)
+	}
+	i := len(self.files) - 1
+	if part.Index != i || int64(len(self.files[i])) != part.Offset || self.names[i] != part.Name {
+		return ErrMailSendInvalid
+	}
+	self.files[i] = append(self.files[i], part.Data...)
+	self.byteCount += int64(len(part.Data))
+	self.complete = part.Last
+	return nil
 }

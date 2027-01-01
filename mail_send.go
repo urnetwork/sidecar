@@ -214,6 +214,13 @@ type MailSendArgs struct {
 	// nil for a person's own command or a host's submission, which are no run and so untainted (§16.6's spend step
 	// 1), the agent's words and a decision in hand.
 	Action MailConfigActionArgs
+	// A connected harness's mail shares the run's first approval with the shell.
+	// The daemon supplies the run. An agent cannot choose this in a tool argument.
+	ConnectedHarness bool
+	// A local agent whose launch did not explicitly ask for mail.
+	agentAsksEach bool
+	agentSend     *mailAgentSend
+	agentFiles    [][]byte
 	// How many mails the agent asks one approval to cover (mail_send's uses; owner decision 613). 2 or more, on a send
 	// that waits on the gate, asks for a template of From and the recipients, To, Cc and Bcc the allowed set
 	// (NewMailTemplateAction), filed in this mail's place where no decision covers the mail, so Send answers
@@ -554,6 +561,9 @@ func (self *MailClient) Send(ctx context.Context, args *MailSendArgs) (result *M
 	if err := self.awaitSeat(ctx, mailSeatSend); err != nil {
 		return nil, err
 	}
+	if args != nil && (args.ConnectedHarness || args.agentAsksEach) && (args.ConnectedHarness && (args.Action.RunId == nil || *args.Action.RunId == (Id{})) || args.Uses > 1 || args.AgainMillis != 0) {
+		return nil, ErrMailSendInvalid
+	}
 	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
 		if err != nil {
 			return nil, err
@@ -595,6 +605,31 @@ func (self *MailClient) sendPlanned(ctx context.Context, plan *mailSendPlan, con
 		return self.gatedSend(ctx, plan, content, action, replan)
 	}
 	outside := plan.outsideRecipients()
+	if draft := content.draft; draft != nil && (draft.ConnectedHarness || draft.agentAsksEach) {
+		if len(outside) > 0 && self.mailWaits() {
+			// A waiting send could go out after the session's approval ends.
+			return nil, ErrMailSendUnavailable
+		}
+		ask, err := self.prepareAgentMail(ctx, plan, draft)
+		if err != nil {
+			return nil, err
+		}
+		if ask {
+			content.asksEach = true
+			return self.gatedSend(ctx, plan, content, action, replan)
+		}
+		if err := draft.agentSend.check(ctx, self, false); err != nil {
+			return nil, err
+		}
+		if !draft.agentSend.stands(ctx, self, plan, draft) {
+			return nil, ErrSidecarGateDenied
+		}
+		result, err := self.deliverSend(ctx, plan, content, mailSendStandingEffectKey(), "")
+		if result != nil && (len(result.Delivered()) != 0 || len(result.EffectKey) != 0) {
+			draft.agentSend.done(ctx, self)
+		}
+		return result, err
+	}
 	if 0 < len(outside) && self.mailWaits() {
 		// the hosted outbox takes no writes in a downgrade's grace: its internet recipients wait, ungated (mail_grace.go)
 		return self.sendWaiting(ctx, plan, content, action, replan)

@@ -94,6 +94,9 @@ func (self *MailClient) gatedSend(ctx context.Context, plan *mailSendPlan, conte
 		// sent once more: a program's asking for it goes to the person
 		asksPerson: content.asksEach || content.draft != nil && 0 < content.draft.AgainMillis && !personStartsKind(ctx, SidecarActionMail),
 	}
+	if content.draft != nil && content.draft.agentSend != nil {
+		action.SessionYes = content.draft.agentSend
+	}
 	if content.draft != nil && 1 < content.draft.Uses {
 		template, err := NewMailTemplateAction(plan.fromAddress, plan.recipients)
 		if err != nil {
@@ -287,6 +290,9 @@ func mailSendUnaskedResult(plan *mailSendPlan, outcome MailSendOutcome, err erro
 // The mail_send action plan's send of args passes the gate as (the file header's action row), held to its kind's
 // row by NewCanonicalAction.
 func mailSendAction(args *MailSendArgs, plan *mailSendPlan, settings *MailSendSettings) (*StoredCanonicalAction, error) {
+	if args.agentSend != nil {
+		return args.agentSend.action(args, plan, settings)
+	}
 	bodyHash := sha256.New()
 	io.WriteString(bodyHash, args.Subject)
 	io.WriteString(bodyHash, "\r\n")
@@ -449,6 +455,12 @@ func (self *mailSendEffect) Run(ctx context.Context, effectKey []byte) ([]byte, 
 		}
 		return nil, fmt.Errorf("%w: %w", ErrSidecarEffectNotDone, err)
 	}
+	draft := self.content.draft
+	if draft != nil && draft.agentSend != nil {
+		if err := draft.agentSend.check(ctx, self.client, false); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrSidecarEffectNotDone, err)
+		}
+	}
 	result, err := self.client.deliverSend(ctx, plan, self.content, effectKey, checkpointName)
 	if errors.Is(err, ErrMailSendUncertain) {
 		return nil, err
@@ -457,6 +469,9 @@ func (self *mailSendEffect) Run(ctx context.Context, effectKey []byte) ([]byte, 
 		return nil, fmt.Errorf("%w: %w", ErrSidecarEffectNotDone, err)
 	}
 	// a use on a device or presence decision approves its internet recipients from now on (owner decision 280)
+	if draft != nil && draft.agentSend != nil && (len(result.Delivered()) != 0 || len(result.EffectKey) != 0) {
+		draft.agentSend.done(ctx, self.client)
+	}
 	if spend, ok := ApprovalSpendFromContext(ctx); ok && !self.content.asksEach {
 		queued := []string{}
 		for _, recipient := range result.Recipients {

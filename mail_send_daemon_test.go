@@ -79,7 +79,7 @@ func testMailSendDaemonRefused(t *testing.T, when string, response *daemonRpcRes
 	}
 }
 
-// Nine methods on a network: six reads, a submission the gate holds, and a person's two own acts, a cancel and mail
+// Ten methods on a network: six reads, two submissions the gate holds, and a person's two own acts, a cancel and mail
 // off, the Confirm ones.
 func TestDaemonMailSendMethodsAreReadsAndASubmission(t *testing.T) {
 	names := []string{}
@@ -89,7 +89,7 @@ func TestDaemonMailSendMethodsAreReadsAndASubmission(t *testing.T) {
 			t.Errorf("%s: network %t, confirm %t", method.Name, method.Network, method.Confirm)
 		}
 	}
-	if !slices.Equal(names, []string{"mail.outside_sender", "mail.waiting_sends", "mail.other_receivers", "mail.disable", "mail.check_send", "mail.send_result", "mail.cancel_send", "mail.sends", "mail.send"}) {
+	if !slices.Equal(names, []string{"mail.outside_sender", "mail.waiting_sends", "mail.other_receivers", "mail.disable", "mail.check_send", "mail.send_result", "mail.cancel_send", "mail.sends", "mail.agent_send", "mail.send"}) {
 		t.Errorf("the methods %v", names)
 	}
 }
@@ -492,4 +492,42 @@ func mustJsonId(t *testing.T, id Id) []byte {
 		t.Fatal(err)
 	}
 	return encoded
+}
+
+// A shell can only supply one bounded, ordered batch on its network.
+func TestDaemonMailAgentFileParts(t *testing.T) {
+	settings := DefaultMailDraftSettings()
+	settings.FilesMaxByteCount = 5
+	network := NewId()
+	for _, change := range []string{"whole", "network", "name", "index", "offset", "length"} {
+		upload := &daemonMailUpload{}
+		part := &DaemonMailAgentPart{Name: "note.txt", Data: []byte("hel")}
+		if err := upload.part(network, part, settings); err != nil {
+			t.Fatal(err)
+		}
+		next := network
+		part.Offset = 3
+		part.Data = []byte("lo")
+		part.Last = true
+		switch change {
+		case "network":
+			next = NewId()
+		case "name":
+			part.Name = "other.txt"
+		case "index":
+			part.Index = 1
+		case "offset":
+			part.Offset = 0
+		case "length":
+			part.Data = []byte("longer")
+		}
+		err := upload.part(next, part, settings)
+		if change == "whole" {
+			if err != nil || !upload.complete || len(upload.files) != 1 || string(upload.files[0]) != "hello" {
+				t.Fatal("incomplete upload", err)
+			}
+		} else if err == nil {
+			t.Errorf("accepted different %s", change)
+		}
+	}
 }

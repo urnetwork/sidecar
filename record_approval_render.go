@@ -139,6 +139,8 @@ type ApprovalRender struct {
 	Preview string
 	// A mail's preview as the action holds it, for the lines of the page (approval_lines.go).
 	mailPreview string
+	// A signed opt-in to later mail in the same connected run.
+	MailSession bool
 	// What a public name's request says beside its action, nil for none, and whether strangers can open the name
 	// (approval_lines_name.go).
 	name      *approvalName
@@ -417,6 +419,7 @@ func approvalRenderHead(request *StoredApprovalRequest) *ApprovalRender {
 	}
 	if render.Kind == SidecarActionMail {
 		render.mailPreview = action.GetPreview()
+		render.MailSession = agentMailSessionOffered(action) && !render.Tainted
 	}
 	render.name, render.strangers = approvalNameOf(request), approvalNameStrangers(protocol.AclAudience(action.GetAudience()))
 	render.Uses, _ = request.Uses()

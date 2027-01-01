@@ -105,6 +105,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"tune.models", "tune.status", "update.caller",
 	},
 	daemonNeedsNoYesAgents: {
+		"mail.agent_send",
 		"files.rg_sparse", "files.script.copy", "files.script.list", "files.script.read", "files.script.repos",
 		"files.script.save", "files.script.stat",
 		"agents.send", "bash.missing.note", "evs.export", "evs.git.credential", "evs.import", "evs.jj.identity", "evs.lfs.download",

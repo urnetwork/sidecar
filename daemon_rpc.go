@@ -57,6 +57,7 @@ type DaemonMethod struct {
 
 // One call of a DaemonMethod.
 type DaemonCall struct {
+	mailUpload *daemonMailUpload
 	// The owner of work that outlives a confirmed call.
 	daemon *Daemon
 	// The session's hello.
@@ -302,7 +303,7 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 	if !request.UrQuiet && !method.KeepsLocks && !self.unlocksKeychain(request.Method) {
 		self.useKeychains(hello)
 	}
-	call := &DaemonCall{daemon: self, Hello: hello, Params: request.Params, Confirmed: confirmed, waits: request.UrWaits, SessionDone: session.done, Notify: session.notify}
+	call := &DaemonCall{daemon: self, mailUpload: &session.mailUpload, Hello: hello, Params: request.Params, Confirmed: confirmed, waits: request.UrWaits, SessionDone: session.done, Notify: session.notify}
 	if method.allNetworks != nil && method.allNetworks(request.Params) {
 		if hello.Mode != DaemonModeControl {
 			return answer(DaemonRpcFailedPrecondition, "host-wide search requires a control session")
@@ -426,4 +427,13 @@ func daemonFailureCode(err error) int {
 		return refusal.code
 	}
 	return DaemonRpcFailed
+}
+
+// Only a control connection can submit the sequence it started.
+type daemonMailUpload struct {
+	networkId Id
+	names     []string
+	files     [][]byte
+	byteCount int64
+	complete  bool
 }

@@ -33,13 +33,10 @@
 //	         recipient address, attachment names and types, goes out between the markers. Same-network mail whose
 //	         signer may send as its From, and this member's sent copies, are a member's (D-MAIL-8); a trust the
 //	         client reports that is neither reads untrusted
-//	send     mail_send(from_alias, to, cc, bcc, subject, text, in_reply_to?, uses?): MailClient.Send with the call's
-//	         run, its session's agent and the uses the call names (McpUses). Mail to members alone in an untainted
-//	         run, or to internet recipients that each hold an approval record that verifies (§15.10's rcpt/; owner
-//	         decision 280), goes at once; any other send waits on §5.4's gate as one mail_send action listing every
-//	         recipient, Bcc included, a tainted run's on a fresh, tainted request (TS1), answering approval_pending
-//	         with the request's id, the template's where uses is 2 or more (owner decision 613), until a person
-//	         decides, and the same call again spends the decision. A send answers each recipient's outcome:
+//	send     mail_send(from_alias, to, cc, bcc, subject, text, in_reply_to?) presents a complete draft.
+//	         The run shares its first approval with the shell only when the person chooses that scope.
+//	         A new recipient or an untrusted read always needs a fresh decision. The same call
+//	         repeated after approval spends the decision. Each recipient has an outcome.
 //	         same-network mail is deposited (MCP-M7-01), internet mail queued at o/<h>/<effect_key> under the use's
 //	         effect key, created only if absent, its §14 outcomes following as the mail_send event (MCP-M9-01; §14.5).
 //	         The W call goes to the sink as a tool_call entry naming every recipient, Bcc included
@@ -1009,13 +1006,11 @@ func addMailTools(catalog *McpCatalog, sessions *mcpAgentsSessions) {
 	})
 
 	AddTool(catalog, &McpToolSpec[mcpMailSendIn]{
-		Name:     "mail_send",
-		Tier:     McpTierWrite,
-		MayAct:   true,
-		MultiUse: true,
-		Description: "Sends a plain-text message from one of this network's addresses. Mail to members alone goes at once; " +
-			"mail to anyone else, or from a run that read untrusted content, is outward and may answer approval_pending until a person decides.",
-		Access: func(call *McpCall, in *mcpMailSendIn) ([]McpAccess, error) { return nil, nil },
+		Name:        "mail_send",
+		Tier:        McpTierWrite,
+		MayAct:      true,
+		Description: "Sends a plain-text message. The first mail in a session needs approval. The person can allow later mail to members and already approved recipients. New recipients and any send after reading untrusted content need a fresh approval. A pending message stays in Drafts until sent.",
+		Access:      func(call *McpCall, in *mcpMailSendIn) ([]McpAccess, error) { return nil, nil },
 	}, func(ctx context.Context, call *McpCall, in *mcpMailSendIn, result *McpResult) (*mcpMailSendOut, error) {
 		client, err := mcpMailClientOf(call)
 		if err != nil {
@@ -1023,21 +1018,19 @@ func addMailTools(catalog *McpCatalog, sessions *mcpAgentsSessions) {
 		}
 		result.SetSource("mail:send")
 		sent, err := client.Send(ctx, &sidecar.MailSendArgs{
-			From:      in.FromAlias,
-			To:        slices.Clone(in.To),
-			Cc:        slices.Clone(in.Cc),
-			Bcc:       slices.Clone(in.Bcc),
-			Subject:   in.Subject,
-			Text:      in.Text,
-			InReplyTo: in.InReplyTo,
-			Action:    mcpMailAction(call),
-			// 2 or more asks for a template of From and every recipient, filed in this mail's place (owner decision 613)
-			Uses: McpUses(ctx),
+			From:             in.FromAlias,
+			To:               slices.Clone(in.To),
+			Cc:               slices.Clone(in.Cc),
+			Bcc:              slices.Clone(in.Bcc),
+			Subject:          in.Subject,
+			Text:             in.Text,
+			InReplyTo:        in.InReplyTo,
+			Action:           mcpMailAction(call),
+			ConnectedHarness: true,
 		})
 		if err != nil {
 			var pending *sidecar.ApprovalPendingError
 			if errors.As(err, &pending) {
-				// the template's id where uses asked for one, which the gate files in this mail's place
 				return &mcpMailSendOut{Status: mcpMailStatusApprovalPending, ApprovalId: pending.ApprovalId.String(), Recipients: []*mcpMailRecipientOut{}}, nil
 			}
 			return nil, mcpMailSendError(err)

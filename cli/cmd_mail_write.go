@@ -9,7 +9,8 @@
 // The text is --file's, else what stdin holds: typed at a terminal, or piped in. ur then asks on /dev/tty, naming who
 // gets it, and sends nothing without a yes. Mail to an address outside the network waits for a person on another device
 // to approve it. ur waits with it and it goes out once it is approved (mail_on_approval_daemon.go), so nothing has to be
-// written twice; Ctrl-C takes it back.
+// written twice. Ctrl-C takes it back. Under a harness or without a terminal, mail send submits the
+// whole draft on the agent path and reports any pending decision. The shell never answers that decision.
 //
 // An answer starts as the apps start one: to the message's Reply-To, else to its sender, from the address it arrived at,
 // with its text quoted below, and in its conversation. Where the Reply-To isn't the sender's own address, the question
@@ -70,11 +71,15 @@ func runUrMailSend(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if len(draft.To)+len(draft.Cc)+len(draft.Bcc) == 0 {
 		return errUrMailNoRecipient
 	}
-	return writeUrMail(ctx, cli, draft, urMailWritingOf(options))
+	writing := urMailWritingOf(options)
+	writing.fresh = true
+	return writeUrMail(ctx, cli, draft, writing)
 }
 
 // What stands beside a message's own fields as it is written.
 type urMailWriting struct {
+	// The shell can only submit a new draft, never one of the person's threads.
+	fresh bool
 	// the text's file, "" for stdin
 	path string
 	// the files to attach
@@ -364,10 +369,6 @@ func writeUrMail(ctx context.Context, cli *urCli, draft *sidecar.DaemonMailDraft
 		}
 		draft.From = from
 	}
-	scope, err := urOwnScope(ctx, cli, draft.Network)
-	if err != nil {
-		return err
-	}
 	if err := checkUrMailInternet(ctx, cli, draft); err != nil {
 		return err
 	}
@@ -388,6 +389,12 @@ func writeUrMail(ctx context.Context, cli *urCli, draft *sidecar.DaemonMailDraft
 		text += writing.quote + "\n"
 	}
 	draft.Text = text
+	if writing.fresh {
+		under, _ := urUpdateDaemonSays(ctx, cli, defaultUrUpdateSettings())
+		if under || sidecar.AgentMarkOf(cli.getenv) != "" {
+			return sendUrAgentMail(ctx, cli, draft, files)
+		}
+	}
 	question := fmt.Sprintf("send this to %s from %s", strings.Join(draft.To, ", "), draft.From)
 	if len(draft.To) == 0 {
 		question = "send this from " + draft.From
@@ -403,12 +410,19 @@ func writeUrMail(ctx context.Context, cli *urCli, draft *sidecar.DaemonMailDraft
 		question = writing.notice + "\n" + question
 	}
 	confirmed, err := confirmOnTty(cli, question+"?")
+	if writing.fresh && errors.Is(err, errUrNoTty) {
+		return sendUrAgentMail(ctx, cli, draft, files)
+	}
 	if err != nil {
 		return err
 	}
 	if !confirmed {
 		cli.printf("nothing sent\n")
 		return nil
+	}
+	scope, err := urOwnScope(ctx, cli, draft.Network)
+	if err != nil {
+		return err
 	}
 	dropFiles, err := attachUrMailFiles(ctx, cli, draft, files)
 	defer dropFiles()
@@ -586,4 +600,49 @@ func printUrMailSent(ctx context.Context, cli *urCli, reply *sidecar.DaemonMailO
 		return &urExitError{code: urExitFailed, err: fmt.Errorf("%d of %d recipients got nothing", failed, len(reply.Send.Recipients))}
 	}
 	return nil
+}
+
+// Submit all parts and the final draft on one connection. The daemon
+// derives the run from the caller. The shell has no confirmation to give.
+func sendUrAgentMail(ctx context.Context, cli *urCli, draft *sidecar.DaemonMailDraftParams, files []*urMailAttachment) error {
+	client, err := cli.connectDaemon(ctx, cli.hello(sidecar.DaemonModeControl), nil)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	call := func(params *sidecar.DaemonMailAgentSendParams, reply *sidecar.DaemonMailSendReply) error {
+		callCtx, cancel := context.WithTimeout(ctx, cli.settings.CallTimeout)
+		defer cancel()
+		return client.Call(callCtx, sidecar.DaemonMethodMailAgentSend, params, false, reply)
+	}
+	for i, file := range files {
+		if file.ofMessage != nil {
+			return sidecar.ErrMailSendPersonOnly
+		}
+		err := file.parts(ctx, cli, func(offset int64, data []byte, last bool) error {
+			return call(&sidecar.DaemonMailAgentSendParams{
+				DaemonMailDraftParams: sidecar.DaemonMailDraftParams{Network: draft.Network},
+				Part:                  &sidecar.DaemonMailAgentPart{Name: file.name, Index: i, Offset: offset, Data: data, Last: last},
+			}, &sidecar.DaemonMailSendReply{})
+		})
+		if err != nil {
+			return err
+		}
+	}
+	reply := &sidecar.DaemonMailSendReply{}
+	if err := call(&sidecar.DaemonMailAgentSendParams{DaemonMailDraftParams: *draft, FileCount: len(files)}, reply); err != nil {
+		return urMailSendError(err)
+	}
+	if reply.ApprovalId != nil {
+		cli.printf("Nothing sent. The draft is waiting for approval. After approval, submit the same message again.\n")
+		return &urExitError{code: urExitFailed, err: errors.New("the message waits for approval")}
+	}
+	if reply.SendId == nil {
+		return sidecar.ErrMailSendUncertain
+	}
+	sent := &sidecar.DaemonMailOnApprovalSendMade{SendId: *reply.SendId, SentBeforeMillis: reply.SentBeforeMillis}
+	for _, to := range reply.Recipients {
+		sent.Recipients = append(sent.Recipients, &sidecar.DaemonMailOnApprovalRecipient{Address: to.Address, Outcome: to.Outcome, Limit: to.Limit})
+	}
+	return printUrMailSent(ctx, cli, &sidecar.DaemonMailOnApprovalReply{Done: true, Send: sent})
 }
