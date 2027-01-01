@@ -94,6 +94,7 @@ var errUrTunHelperLocalBuild = errors.New("local build of ur")
 
 // The helper on this Mac for one person.
 type urTunHelperMac struct {
+	tools *urSystemTools
 	// Populated on a plan-specific copy so a later installation verifies its own executable.
 	verifiedPath string
 	localBuild   bool
@@ -122,39 +123,9 @@ func newUrTunHelperMac(account string) (urTunHelperPlace, error) {
 		}
 	}
 	return &urTunHelperMac{
-		uid: uid,
-		run: func(ctx context.Context, argv []string, input []byte) error {
-			if argv[0] == "codesign" {
-				const tool = "/usr/bin/codesign"
-				err := exec.CommandContext(ctx, tool, argv[1:]...).Run()
-				var exit *exec.ExitError
-				if !errors.As(err, &exit) || exit.ExitCode() <= 0 || argv[len(argv)-2] != urTunHelperRequirement("network.ur.cli") {
-					return err
-				}
-				// Distinguish unsigned and valid ad-hoc builds from a damaged release or an unavailable verifier.
-				path := argv[len(argv)-1]
-				display := exec.CommandContext(ctx, tool, "--display", "--verbose=2", path)
-				display.Env = append(os.Environ(), "LC_ALL=C")
-				output, displayErr := display.CombinedOutput()
-				if displayErr == nil && slices.Contains(strings.Split(string(output), "\n"), "Signature=adhoc") {
-					if verifyErr := exec.CommandContext(ctx, tool, "--verify", "--strict", path).Run(); verifyErr != nil {
-						return verifyErr
-					}
-					return errUrTunHelperLocalBuild
-				}
-				if errors.As(displayErr, &exit) && exit.ExitCode() == 1 && strings.TrimSpace(string(output)) == path+": code object is not signed at all" {
-					return errUrTunHelperLocalBuild
-				}
-				return err
-			}
-			command := exec.CommandContext(ctx, argv[0], argv[1:]...)
-			command.Stdin = bytes.NewReader(input)
-			if argv[0] == "sudo" {
-				// what goes wrong as root is the person's to read. The questions ur asks for itself aren't
-				command.Stderr = os.Stderr
-			}
-			return command.Run()
-		},
+		tools: urTools,
+		uid:   uid,
+		run:   urTunHelperMacRun(urTools),
 		build: func() (int, error) {
 			conn, welcome, _, err := urTunHelperCall(urTunHelperSocketPath(uid), false, defaultUrTunSettings().PlatformTimeout)
 			if err != nil {
@@ -176,6 +147,46 @@ func newUrTunHelperMac(account string) (urTunHelperPlace, error) {
 			return filepath.EvalSymlinks(path)
 		},
 	}, nil
+}
+
+func urTunHelperMacRun(tools *urSystemTools) func(ctx context.Context, argv []string, input []byte) error {
+	return func(ctx context.Context, argv []string, input []byte) error {
+		command, err := tools.command(ctx, argv)
+		if err != nil {
+			return err
+		}
+		command.Stdin = bytes.NewReader(input)
+		if filepath.Base(argv[0]) == "sudo" {
+			// what goes wrong as root is the person's to read. The questions ur asks for itself aren't
+			command.Stderr = os.Stderr
+		}
+		err = command.Run()
+		var exit *exec.ExitError
+		if argv[0] != "codesign" || !errors.As(err, &exit) || exit.ExitCode() <= 0 || argv[len(argv)-2] != urTunHelperRequirement("network.ur.cli") {
+			return err
+		}
+		// Distinguish unsigned and valid ad-hoc builds from a damaged release or an unavailable verifier.
+		path := argv[len(argv)-1]
+		display, displayErr := tools.command(ctx, []string{"codesign", "--display", "--verbose=2", path})
+		if displayErr != nil {
+			return displayErr
+		}
+		output, displayErr := display.CombinedOutput()
+		if displayErr == nil && slices.Contains(strings.Split(string(output), "\n"), "Signature=adhoc") {
+			verify, verifyErr := tools.command(ctx, []string{"codesign", "--verify", "--strict", path})
+			if verifyErr == nil {
+				verifyErr = verify.Run()
+			}
+			if verifyErr != nil {
+				return verifyErr
+			}
+			return errUrTunHelperLocalBuild
+		}
+		if errors.As(displayErr, &exit) && exit.ExitCode() == 1 && strings.TrimSpace(string(output)) == path+": code object is not signed at all" {
+			return errUrTunHelperLocalBuild
+		}
+		return err
+	}
 }
 
 func (self *urTunHelperMac) label() string {
@@ -243,11 +254,11 @@ func (self *urTunHelperMac) Build() (int, error) {
 	return self.build()
 }
 
-func (self *urTunHelperMac) Run(ctx context.Context, sudo []string, step *urTunHelperStep) error {
+func (self *urTunHelperMac) Run(ctx context.Context, silent bool, step *urTunHelperStep) error {
 	if step.check != nil {
 		return step.check(ctx)
 	}
-	argv := append(slices.Clone(sudo), step.argv...)
+	argv := urTunHelperArgv(silent, step)
 	if err := self.run(ctx, argv, step.input); err != nil {
 		return fmt.Errorf("%s: %w", urUpdateQuote(argv), err)
 	}
@@ -295,7 +306,7 @@ func (self *urTunHelperMac) InstallSteps(ctx context.Context) ([]*urTunHelperSte
 		steps = append(steps, &urTunHelperStep{argv: []string{"tee", self.unit()}, input: self.unitText(ctx)},
 			&urTunHelperStep{argv: []string{"launchctl", "bootstrap", "system", self.unit()}})
 	}
-	return steps, nil
+	return urTunHelperFullSteps(self.tools, steps)
 }
 
 // The steps that take this person's helper away, and with the last person's the program.
@@ -309,7 +320,7 @@ func (self *urTunHelperMac) RemoveSteps(ctx context.Context) ([]*urTunHelperStep
 	if !slices.ContainsFunc(units, func(unit string) bool { return unit != self.unit() }) {
 		steps = append(steps, &urTunHelperStep{argv: []string{"rm", "-f", self.program()}})
 	}
-	return steps, nil
+	return urTunHelperFullSteps(self.tools, steps)
 }
 
 // Whether launchd knows the unit, which anybody may ask.

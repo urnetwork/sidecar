@@ -16,6 +16,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/docopt/docopt-go"
@@ -40,11 +43,13 @@ type urTunHelperPlace interface {
 	Silent(err error) string
 	InstallSteps(ctx context.Context) ([]*urTunHelperStep, error)
 	RemoveSteps(ctx context.Context) ([]*urTunHelperStep, error)
-	Run(ctx context.Context, sudo []string, step *urTunHelperStep) error
+	// Runs a step. silent has sudo fail where it would ask.
+	Run(ctx context.Context, silent bool, step *urTunHelperStep) error
 }
 
 // One step: a system command, run as root with input, or a check of ur's own.
 type urTunHelperStep struct {
+	// sudo's full path, but where ur is root, and the command's (system_tools.go)
 	argv  []string
 	input []byte
 	// what a command of ours does, where its name doesn't say it
@@ -67,7 +72,7 @@ type urTunHelperWords struct {
 	// How the system asks for the right, "sudo asks for your password", and the row of ur install's checklist has it.
 	asks    string
 	rowAsks string
-	// What a command shown by --dry-run begins with.
+	// What stands before a command shown by --dry-run that doesn't say itself that it runs as root.
 	runs string
 	// Behind the news that it is installed.
 	installed string
@@ -79,7 +84,6 @@ var urTunHelperSays = urTunHelperWords{
 		"the tunnel carries all internet traffic of this computer, other accounts' too.\n",
 	asks:      "sudo asks for your password",
 	rowAsks:   "asks for your password",
-	runs:      "sudo",
 	installed: " The system may say that a background item was added: that is this helper.",
 }
 
@@ -231,12 +235,11 @@ func runUrTunHelperSteps(ctx context.Context, cli *urCli, place urTunHelperPlace
 	if under, err := urInstallUnderHarness(ctx, cli); err != nil || under {
 		return false, errUrTunHelperHarness
 	}
-	sudo := []string{"sudo"}
-	if tty, err := cli.openTty(); err != nil {
+	tty, ttyErr := cli.openTty()
+	if ttyErr != nil {
 		if !yes {
 			return false, errUrTunHelperNoTty
 		}
-		sudo = append(sudo, "-n")
 	} else {
 		tty.Close()
 		if !yes {
@@ -245,19 +248,47 @@ func runUrTunHelperSteps(ctx context.Context, cli *urCli, place urTunHelperPlace
 			}
 		}
 	}
-	if err := runUrTunHelperStepsAs(ctx, place, sudo, steps); err != nil {
+	if err := runUrTunHelperStepsAs(ctx, place, ttyErr != nil, steps); err != nil {
 		return false, err
 	}
 	return true, nil
 }
 
-func runUrTunHelperStepsAs(ctx context.Context, place urTunHelperPlace, sudo []string, steps []*urTunHelperStep) error {
+func runUrTunHelperStepsAs(ctx context.Context, place urTunHelperPlace, silent bool, steps []*urTunHelperStep) error {
 	for _, step := range steps {
-		if err := place.Run(ctx, sudo, step); err != nil {
+		if err := place.Run(ctx, silent, step); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// Gives each command its full path, and sudo's before it, but where ur is root and needs none: a server may have none.
+func urTunHelperFullSteps(tools *urSystemTools, steps []*urTunHelperStep) ([]*urTunHelperStep, error) {
+	for _, step := range steps {
+		if step.check != nil {
+			continue
+		}
+		if err := tools.full(step.argv); err != nil {
+			return nil, err
+		}
+		if os.Geteuid() != 0 {
+			sudo := []string{"sudo"}
+			if err := tools.full(sudo); err != nil {
+				return nil, err
+			}
+			step.argv = append(sudo, step.argv...)
+		}
+	}
+	return steps, nil
+}
+
+// A step's command as it runs.
+func urTunHelperArgv(silent bool, step *urTunHelperStep) []string {
+	if silent && filepath.Base(step.argv[0]) == "sudo" {
+		return slices.Insert(slices.Clone(step.argv), 1, "-n")
+	}
+	return step.argv
 }
 
 func printUrTunHelperSteps(cli *urCli, steps []*urTunHelperStep) {
@@ -266,9 +297,9 @@ func printUrTunHelperSteps(cli *urCli, steps []*urTunHelperStep) {
 		case step.check != nil:
 			cli.printf("ur %s\n", step.own)
 		case 0 < len(step.input):
-			cli.printf("%s %s   (%d bytes from ur)\n", urTunHelperSays.runs, urUpdateQuote(step.argv), len(step.input))
+			cli.printf("%s%s   (%d bytes from ur)\n", urTunHelperSays.runs, urUpdateQuote(step.argv), len(step.input))
 		default:
-			cli.printf("%s %s\n", urTunHelperSays.runs, urUpdateQuote(step.argv))
+			cli.printf("%s%s\n", urTunHelperSays.runs, urUpdateQuote(step.argv))
 		}
 		for _, does := range step.does {
 			cli.printf("  it %s\n", does)

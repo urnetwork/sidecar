@@ -206,7 +206,7 @@ function Get-Pid {
 $shared = Join-Path $env:PUBLIC "ur-tun-try"
 if ($Undo) {
   if (-not (Test-Elevated)) {
-    Start-Process powershell -Verb RunAs -Wait -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Undo"
+    Start-Process "$PSHOME\powershell.exe" -Verb RunAs -Wait -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Undo"
   } else { Invoke-AsAdministrator "undo" }
   exit
 }
@@ -232,7 +232,7 @@ try {
     $personSid = New-TryAccount $account
   } else {
     Write-Host "Windows asks for permission now, for a second window that does what only an administrator may"
-    Start-Process powershell -Verb RunAs -WindowStyle Minimized -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Administrator `"$shared|$personSid`""
+    Start-Process "$PSHOME\powershell.exe" -Verb RunAs -WindowStyle Minimized -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Administrator `"$shared|$personSid`""
     for ($i = 0; $i -lt 300 -and -not (Test-Path (Join-Path $shared "ready")); $i++) { Start-Sleep -Milliseconds 200 }
   }
 

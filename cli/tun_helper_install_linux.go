@@ -22,7 +22,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"os/user"
 	"path/filepath"
 	"slices"
@@ -53,6 +52,7 @@ const (
 
 // The helper on this computer for one person.
 type urTunHelperLinux struct {
+	tools *urSystemTools
 	// Ask the running manager for the effective fragment, including runtime overrides.
 	unitProperties func(context.Context, string) ([]byte, error)
 	uid            int
@@ -80,15 +80,10 @@ func newUrTunHelperLinux(account string) (urTunHelperPlace, error) {
 		}
 	}
 	return &urTunHelperLinux{
-		uid: uid,
-		unitProperties: func(ctx context.Context, name string) ([]byte, error) {
-			return exec.CommandContext(ctx, "systemctl", "show", "--all", "--property=FragmentPath,DropInPaths,NeedDaemonReload", name).Output()
-		},
-		run: func(ctx context.Context, argv []string, input []byte) error {
-			command := exec.CommandContext(ctx, argv[0], argv[1:]...)
-			command.Stdin, command.Stderr = bytes.NewReader(input), os.Stderr
-			return command.Run()
-		},
+		tools:          urTools,
+		uid:            uid,
+		unitProperties: urTunHelperLinuxProperties(urTools),
+		run:            urTunHelperLinuxRun(urTools),
 		build: func() (int, error) {
 			conn, welcome, _, err := urTunHelperCall(urTunHelperSocketPath(uid), false, defaultUrTunSettings().PlatformTimeout)
 			if err != nil {
@@ -112,6 +107,27 @@ func newUrTunHelperLinux(account string) (urTunHelperPlace, error) {
 			return filepath.EvalSymlinks(path)
 		},
 	}, nil
+}
+
+func urTunHelperLinuxProperties(tools *urSystemTools) func(ctx context.Context, name string) ([]byte, error) {
+	return func(ctx context.Context, name string) ([]byte, error) {
+		command, err := tools.command(ctx, []string{"systemctl", "show", "--all", "--property=FragmentPath,DropInPaths,NeedDaemonReload", name})
+		if err != nil {
+			return nil, err
+		}
+		return command.Output()
+	}
+}
+
+func urTunHelperLinuxRun(tools *urSystemTools) func(ctx context.Context, argv []string, input []byte) error {
+	return func(ctx context.Context, argv []string, input []byte) error {
+		command, err := tools.command(ctx, argv)
+		if err != nil {
+			return err
+		}
+		command.Stdin, command.Stderr = bytes.NewReader(input), os.Stderr
+		return command.Run()
+	}
 }
 
 func (self *urTunHelperLinux) socket() string {
@@ -231,15 +247,11 @@ func (self *urTunHelperLinux) Build() (int, error) {
 	return self.build()
 }
 
-func (self *urTunHelperLinux) Run(ctx context.Context, sudo []string, step *urTunHelperStep) error {
+func (self *urTunHelperLinux) Run(ctx context.Context, silent bool, step *urTunHelperStep) error {
 	if step.check != nil {
 		return step.check(ctx)
 	}
-	argv := append(slices.Clone(sudo), step.argv...)
-	if os.Geteuid() == 0 {
-		// root needs no sudo, which a server may not have
-		argv = step.argv
-	}
+	argv := urTunHelperArgv(silent, step)
 	if err := self.run(ctx, argv, step.input); err != nil {
 		return fmt.Errorf("%s: %w", urUpdateQuote(argv), err)
 	}
@@ -257,7 +269,7 @@ func (self *urTunHelperLinux) InstallSteps(ctx context.Context) ([]*urTunHelperS
 		if err := self.checkUnits(ctx, true); err != nil {
 			return nil, err
 		}
-		return on, nil
+		return urTunHelperFullSteps(self.tools, on)
 	}
 	executable, err := self.executable()
 	if err != nil {
@@ -290,7 +302,7 @@ func (self *urTunHelperLinux) InstallSteps(ctx context.Context) ([]*urTunHelperS
 	for _, name := range []string{urTunHelperName + "@.service", urTunHelperName + "@.socket"} {
 		steps = append(steps, &urTunHelperStep{argv: []string{"tee", filepath.Join(self.root, urTunHelperUnitFolder, name)}, input: units[name]})
 	}
-	return append(append(steps, &urTunHelperStep{argv: []string{"systemctl", "daemon-reload"}}), on...), nil
+	return urTunHelperFullSteps(self.tools, append(append(steps, &urTunHelperStep{argv: []string{"systemctl", "daemon-reload"}}), on...))
 }
 
 // The steps that take this person's helper away, and with the last person's what ur put in place.
@@ -305,13 +317,13 @@ func (self *urTunHelperLinux) RemoveSteps(ctx context.Context) ([]*urTunHelperSt
 		return nil, err
 	}
 	if slices.ContainsFunc(others, func(other string) bool { return other != self.wanted(self.socket()) }) {
-		return steps, nil
+		return urTunHelperFullSteps(self.tools, steps)
 	}
 	// a package's files are the package's to remove
 	units := filepath.Join(self.root, urTunHelperUnitFolder, urTunHelperName)
-	return append(steps,
+	return urTunHelperFullSteps(self.tools, append(steps,
 		&urTunHelperStep{argv: []string{"rm", "-f", units + "@.socket", units + "@.service", self.program()}},
-		&urTunHelperStep{argv: []string{"systemctl", "daemon-reload"}}), nil
+		&urTunHelperStep{argv: []string{"systemctl", "daemon-reload"}}))
 }
 
 func (self *urTunHelperLinux) RootsAlone() error {

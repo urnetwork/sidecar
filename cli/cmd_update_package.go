@@ -43,10 +43,10 @@ type urUpdatePackageOwner struct {
 	vendor  string
 }
 
-// The owner of path by the first package tool on PATH that names one; nil where none does or none is installed.
+// The owner of path by the first package tool of the system's that names one; nil where none does or none is installed.
 func (self *urUpdater) packageOwner(ctx context.Context, path string) (*urUpdatePackageOwner, error) {
 	have := func(name string) bool {
-		_, err := self.host.lookPath(name)
+		_, err := self.host.tool(name)
 		return err == nil
 	}
 	if have("dpkg") {
@@ -123,7 +123,7 @@ func (self *urUpdater) packageFile(owner *urUpdatePackageOwner, version string) 
 // The manager's command that installs the package at path, as it will run after sudo.
 func (self *urUpdater) packageCommand(owner *urUpdatePackageOwner, path string) []string {
 	have := func(name string) bool {
-		_, err := self.host.lookPath(name)
+		_, err := self.host.tool(name)
 		return err == nil
 	}
 	switch owner.manager {
@@ -144,7 +144,7 @@ func (self *urUpdater) packageCommand(owner *urUpdatePackageOwner, path string) 
 // The manager's command that removes owner's package, as uninstall.sh runs it after sudo.
 func (self *urUpdater) packageRemoval(owner *urUpdatePackageOwner) []string {
 	have := func(name string) bool {
-		_, err := self.host.lookPath(name)
+		_, err := self.host.tool(name)
 		return err == nil
 	}
 	switch owner.manager {
@@ -222,10 +222,14 @@ func (self *urUpdater) updatePackage(ctx context.Context, install *urUpdateInsta
 	changes := []string{
 		fmt.Sprintf("the next %s package, %s, installed by its own manager, which replaces its own files", install.owner.manager, name),
 	}
+	sudo, err := self.fullPaths(steps)
+	if err != nil {
+		return err
+	}
 	shown := slices.Concat(steps, []*urUpdateStep{remove})
 	if dryRun {
 		self.cli.printf("ur fetches %s from the release, stopped past its listed %s, and checks it against the signed sums, as you.\n", name, urUpdateByteCount(size))
-		self.printPreview(install, result, changes, shown, "", nil)
+		self.printPreview(install, result, changes, sudo, shown, "", nil)
 		self.cli.printf("Nothing was done (--dry-run).\n")
 		return nil
 	}
@@ -238,8 +242,8 @@ func (self *urUpdater) updatePackage(ctx context.Context, install *urUpdateInsta
 	if err := urUpdateCheckFile(cached, name, sum, size); err != nil {
 		return err
 	}
-	self.printPreview(install, result, changes, shown, "", nil)
-	approved, sudo, err := self.approve(ctx, fmt.Sprintf("Update ur %s to %s?", result.running.text, version), yes)
+	self.printPreview(install, result, changes, sudo, shown, "", nil)
+	approved, sudo, err := self.approve(ctx, sudo, fmt.Sprintf("Update ur %s to %s?", result.running.text, version), yes)
 	if err != nil || !approved {
 		return err
 	}
