@@ -396,6 +396,8 @@ type MemberHarnessConfigRead struct {
 	// whether one of the member's own devices wrote a version that was passed over just now, unlike PassedOverDevices,
 	// which also names those of an earlier write
 	isOwnPassedOver bool
+	// whether a version passed over keeps memory off (isMemoryOffAt)
+	isMemoryOff bool
 	// the file's bytes and its object, nil for the defaults; with the unconfirmed settings at what counts of them where
 	// isShown, the file's own bytes then in stored
 	data    []byte
@@ -936,6 +938,7 @@ func (self *MemberHarnessConfig) readFileBelow(ctx context.Context, place *membe
 	} else if fold != nil {
 		for _, passedOver := range fold.passedOver {
 			read.namePassedOver(passedOver)
+			read.isMemoryOff = read.isMemoryOff || passedOver.isMemoryOff
 		}
 	}
 	return read, nil
@@ -982,8 +985,8 @@ func (self *MemberHarnessConfig) judge(place *memberHarnessConfigPlace, path str
 				}
 				group.Go(func() {
 					settings[i], errs[i] = self.readVersionAt(ctx, place, path, settings[i])
-					if err := errs[i]; errors.Is(err, ErrEvsCollected) || errors.Is(err, ErrEvsContentLost) || errors.Is(err, ErrEvsPathAbsent) || errors.Is(err, ErrEvsKeyMissing) {
-						// nothing brings its bytes back, or none may ever come, and neither locks the settings
+					if isMemberVersionGone(errs[i]) {
+						// that doesn't lock the settings
 						errs[i], isGone[i] = nil, true
 					}
 				})
@@ -998,7 +1001,17 @@ func (self *MemberHarnessConfig) judge(place *memberHarnessConfigPlace, path str
 			if settings[i] != nil && settings[i].Source == MemberHarnessConfigSourceUnreadable {
 				settings[i] = nil
 			}
+			isOff := false
+			if path == harnessMemoryPath && !fold.passes(version.SignerSidecarId) {
+				var err error
+				if isOff, err = self.isMemoryOffAt(ctx, place, version, fold == nil); err != nil {
+					return nil, err
+				}
+			}
 			fold = fold.with(version, settings[i])
+			if isOff {
+				fold.passedOver[len(fold.passedOver)-1].isMemoryOff = true
+			}
 		}
 		return fold, nil
 	}
@@ -1008,6 +1021,34 @@ func (self *MemberHarnessConfig) judge(place *memberHarnessConfigPlace, path str
 		return newerFold.join(olderFold)
 	}
 	return judge
+}
+
+// Whether memory is off in a version passed over, the newest one of its writer. Memory that the person turned off stays
+// off then, as every setting that limits something does (owner decision 1135), until they turn it on. A version whose
+// bytes are gone or don't read leaves memory off where it is the newest of all: each other one was written over, by a
+// device that had read it.
+func (self *MemberHarnessConfig) isMemoryOffAt(ctx context.Context, place *memberHarnessConfigPlace, version *EvsHistoryVersion, isNewest bool) (bool, error) {
+	if version.Removed {
+		return false, nil
+	}
+	read, err := self.readVersionAt(ctx, place, harnessMemoryPath, &MemberHarnessConfigRead{Version: version.Version})
+	if isMemberVersionGone(err) {
+		return isNewest, nil
+	} else if err != nil {
+		return false, err
+	}
+	memory := struct {
+		Disabled bool `json:"disabled"`
+	}{}
+	if raw, held := read.Key("memory"); read.Source == MemberHarnessConfigSourceUnreadable || held && json.Unmarshal(raw, &memory) != nil {
+		return isNewest, nil
+	}
+	return memory.Disabled, nil
+}
+
+// Whether nothing brings a version's bytes back, or none may ever come.
+func isMemberVersionGone(err error) bool {
+	return errors.Is(err, ErrEvsCollected) || errors.Is(err, ErrEvsContentLost) || errors.Is(err, ErrEvsPathAbsent) || errors.Is(err, ErrEvsKeyMissing)
 }
 
 // Fills read with the bytes of the version it names.

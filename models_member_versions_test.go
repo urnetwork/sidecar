@@ -293,6 +293,12 @@ func newTestMemoryUnderVersions(t *testing.T, looseCount int) (*testMemberConfig
 		t.Fatal(err)
 	}
 	world := newTestRemovedPhoneWorld(t, string(data), `{"version":1}`, looseCount)
+	return world, newTestHarnessMemoryStore(t, world), old
+}
+
+// The store of the memory in a world's vault.
+func newTestHarnessMemoryStore(t *testing.T, world *testMemberConfigWorld) *harnessMemoryStore {
+	t.Helper()
 	place, _, err := world.store.place()
 	if err != nil || place == nil {
 		t.Fatal(err)
@@ -302,7 +308,7 @@ func newTestMemoryUnderVersions(t *testing.T, looseCount int) (*testMemberConfig
 	if err != nil {
 		t.Fatal(err)
 	}
-	return world, &harnessMemoryStore{store: world.store, place: place, redactor: redactor,
+	return &harnessMemoryStore{store: world.store, place: place, redactor: redactor,
 		project: func(text []byte) ([]byte, int, error) { return text, 0, nil },
 		current: func(ctx context.Context, storage *harnessMemoryStore) (*MemberHarnessConfigRead, error) {
 			return storage.store.readFileAt(ctx, storage.place, harnessMemoryPath)
@@ -310,7 +316,7 @@ func newTestMemoryUnderVersions(t *testing.T, looseCount int) (*testMemberConfig
 		write: func(ctx context.Context, storage *harnessMemoryStore, change MemberHarnessConfigChange) (*MemberHarnessConfigRead, error) {
 			return storage.store.updateFileAt(ctx, storage.place, harnessMemoryPath, nil, change, nil)
 		},
-	}, old
+	}
 }
 
 // The store's memory below a version, or as it is now for 0.
@@ -363,6 +369,87 @@ func TestHarnessMemoryEditGoesOnOverUnreadVersions(t *testing.T) {
 	// and reading them changed nothing of the memory in use
 	if memory = readTestMemory(t, store, 0); !memory.Disabled || len(memory.Entries) != 0 {
 		t.Fatalf("the notes after reading the older ones: %+v", memory)
+	}
+}
+
+// Memory that the person turned off on a device stays off once that device is removed (owner decision 1135), until they
+// turn it on: also where no version counts, as after a restore. What counts is the last word of each device, so one that
+// turned it on again leaves it on. Where the newest version's bytes are gone memory is off too, and an older one's say
+// nothing.
+func TestHarnessMemoryStaysOffAfterItsDeviceIsRemoved(t *testing.T) {
+	const on, off = `{"version":1,"memory":{"disabled":false,"entries":[]}}`, `{"version":1,"memory":{"disabled":true,"entries":[]}}`
+	for _, row := range []struct {
+		name     string
+		versions []string
+		gone     uint64
+		isOff    bool
+	}{
+		{name: "on", versions: []string{on}},
+		{name: "off", versions: []string{on, off}, isOff: true},
+		{name: "off and on again", versions: []string{off, on}},
+		{name: "the newest is gone", versions: []string{on, on}, gone: 2, isOff: true},
+		{name: "an older one is gone", versions: []string{off, on}, gone: 1},
+		{name: "one that doesn't read", versions: []string{on, `{"version":1,"memory":7}`}, isOff: true},
+	} {
+		for _, isCounted := range []bool{false, true} {
+			world := newTestMemberConfigWorld(t)
+			entries, below := 0, uint64(0)
+			if isCounted {
+				entries, below = 1, 1
+				world.vault.put(world.laptop, fmt.Appendf(nil, `{"version":1,"memory":{"disabled":false,"entries":[{"id":"%s","run":"%s","source":"human","kind":"preference","text":"short answers"}]}}`, NewId(), NewId()))
+			}
+			for _, version := range row.versions {
+				world.vault.put(world.phone, []byte(version))
+			}
+			if row.gone != 0 {
+				world.vault.gone = map[uint64]error{below + row.gone: ErrEvsCollected}
+			}
+			world.vault.writer = world.laptop
+			world.authority.consented[world.phone], world.authority.approvalCapable[world.phone] = false, false
+			world.store = world.storeOf(t, world.laptop)
+			store := newTestHarnessMemoryStore(t, world)
+			if memory := readTestMemory(t, store, 0); memory.Disabled != row.isOff || len(memory.Entries) != entries {
+				t.Errorf("%s, a version that counts %t: %+v", row.name, isCounted, memory)
+				continue
+			}
+			if !row.isOff {
+				continue
+			}
+			note := newTestMemoryNote("use the sample file")
+			if err := store.append(t.Context(), world.vaultId, []HarnessMemoryEntry{note}, DefaultHarnessSettings()); !errors.Is(err, ErrHarnessConfigRefused) || world.vault.writeCount != 0 {
+				t.Errorf("%s: a note while memory is off: %v, %d writes", row.name, err, world.vault.writeCount)
+			}
+			isOff, memory := false, readTestMemory(t, store, 0)
+			memory, err := store.edit(t.Context(), &HarnessMemoryEdit{Vault: memory.Vault, Version: memory.Version, Disable: &isOff}, DefaultHarnessSettings())
+			if err != nil || memory.Disabled || readTestMemory(t, store, 0).Disabled {
+				t.Errorf("%s: turning memory on: %+v, %v", row.name, memory, err)
+			}
+			if err := store.append(t.Context(), world.vaultId, []HarnessMemoryEntry{note}, DefaultHarnessSettings()); err != nil {
+				t.Errorf("%s: a note once memory is on: %v", row.name, err)
+			}
+			// the removed device's last word is heard once: what the person said since stands above it
+			if memory := readTestMemory(t, store, 0); memory.Disabled || len(memory.Entries) != entries+1 {
+				t.Errorf("%s: the memory after the note: %+v", row.name, memory)
+			}
+		}
+	}
+}
+
+// The notes of a phone that wrote many versions are read past with the bytes of its newest alone.
+func TestHarnessMemoryReadsOneVersionOfARemovedDevice(t *testing.T) {
+	world, store, old := newTestMemoryUnderVersions(t, 33)
+	world.vault.put(world.phone, []byte(`{"version":1,"memory":{"disabled":true,"entries":[]}}`))
+	before := world.vault.roundCount
+	if memory := readTestMemory(t, store, 0); !memory.Disabled || !slices.Equal(testMemoryIds(memory), []Id{old.Id}) {
+		t.Fatalf("the memory under 34 versions: %+v", memory)
+	}
+	// the newest version, a round of the history for each other one, and the bytes of the phone's newest and the laptop's
+	if rounds := world.vault.roundCount - before; 34+3 < rounds {
+		t.Errorf("reading past 34 versions took %d rounds", rounds)
+	}
+	before = world.vault.roundCount
+	if memory := readTestMemory(t, store, 0); !memory.Disabled || world.vault.roundCount-before != 1 {
+		t.Errorf("a read of a memory nobody changed: %+v, %d rounds", memory, world.vault.roundCount-before)
 	}
 }
 

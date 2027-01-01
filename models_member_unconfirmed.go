@@ -158,6 +158,8 @@ type MemberSettingNotUsed struct {
 type MemberHarnessConfigPassedOver struct {
 	SidecarId  Id    `json:"sidecar_id"`
 	TimeMillis int64 `json:"time_ms"`
+	// whether memory is off in that version, for the memory's file alone
+	isMemoryOff bool
 }
 
 // How one setting's values are held against each other.
@@ -255,6 +257,11 @@ func (self *memberSettingsFold) unread(isUnread bool) *memberSettingsFold {
 	return fold
 }
 
+// Whether a version of that device's was passed over already.
+func (self *memberSettingsFold) passes(sidecarId Id) bool {
+	return self != nil && slices.ContainsFunc(self.passedOver, func(named *MemberHarnessConfigPassedOver) bool { return named.SidecarId == sidecarId })
+}
+
 // The fold with one more version of a device of the member's own, whose settings read as read, nil where they don't.
 func (self *memberSettingsFold) with(version *EvsHistoryVersion, read *MemberHarnessConfigRead) *memberSettingsFold {
 	fold := &memberSettingsFold{settings: map[string]*memberSettingFold{}}
@@ -265,7 +272,7 @@ func (self *memberSettingsFold) with(version *EvsHistoryVersion, read *MemberHar
 	if fold.newest == nil && read != nil {
 		fold.newest, fold.newestVersion = read, version
 	}
-	if !slices.ContainsFunc(fold.passedOver, func(named *MemberHarnessConfigPassedOver) bool { return named.SidecarId == version.SignerSidecarId }) {
+	if !self.passes(version.SignerSidecarId) {
 		fold.passedOver = append(fold.passedOver, &MemberHarnessConfigPassedOver{SidecarId: version.SignerSidecarId, TimeMillis: version.Time.UnixMilli()})
 	}
 	for _, setting := range memberSettings {
