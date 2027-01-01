@@ -247,7 +247,7 @@ func TestUrMailTlsUsesTheNetworkClock(t *testing.T) {
 	}
 	for _, at := range []string{"2099-02-01T00:00:00-06:00", "2099-07-01T00:00:00-05:00", "2099-07-01T00:00:00.123-05:00"} {
 		if !strings.Contains(tty.written.String(), at) || !strings.Contains(stdout.String(), at) {
-			t.Errorf("missing %s in prompt or list: %q, %q", at, tty.written, stdout)
+			t.Errorf("missing %s in prompt or list: %q, %q", at, tty.written.String(), stdout.String())
 		}
 	}
 }
