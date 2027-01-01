@@ -1,0 +1,27 @@
+package sidecar_test
+
+import (
+	"errors"
+	"github.com/urnetwork/sidecar"
+	"testing"
+)
+
+func TestReviewJournalDuplicateKey(t *testing.T) {
+	world := newTestSessionJournalWorld(t, nil, nil)
+	run := testSessionRun()
+	first := world.journalNodes(run, testSessionMessage("00000001", "", "user", "first question"))
+	world.journalNodes(run, testSessionMessage("00000002", "00000001", "assistant", "first reply"))
+	_, err := world.journal.Journal(t.Context(), run, testSessionMessage("00000001", "00000002", "user", "second question"))
+	if !errors.Is(err, sidecar.ErrSessionNodeRefused) {
+		t.Fatalf("repeat = %v", err)
+	}
+	t.Logf("second question with a repeated key returned %v", err)
+	id, _, held := world.journal.Node(run.RunId, "00000001")
+	if !held || id != first[0].NodeId {
+		t.Fatal("the original node changed")
+	}
+	world.journalNodes(run, testSessionMessage("00000003", "00000002", "user", "second question"))
+	if nodes, _, _ := world.stored(); len(nodes) != 3 {
+		t.Fatalf("retained %d nodes", len(nodes))
+	}
+}

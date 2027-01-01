@@ -192,7 +192,7 @@ func (self *harnessAgent) deliverFileNotices(ctx context.Context) error {
 				if !current {
 					continue
 				}
-				entry := NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), leaf, self.harness.clock.Now(), "file_edit", notice.text, false)
+				entry := NewHarnessPiCustomMessageEntry(self.entryIds.next(), leaf, self.harness.clock.Now(), "file_edit", notice.text, false)
 				marks, err := self.run.Marks()
 				if err != nil {
 					return err

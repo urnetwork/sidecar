@@ -96,3 +96,18 @@ func TestResolvedRefuses(t *testing.T) {
 		t.Fatal("a computer with no bus answered")
 	}
 }
+
+// Resolve ordinary names on the tunnel only while it takes default traffic.
+func TestFullTunnelResolved(t *testing.T) {
+	path, asked := testBus(t, nil)
+	if err := setResolved(path, 90, []string{"plum.ur.network", "."}, netip.MustParseAddr("100.72.0.53"), false); err != nil {
+		t.Fatal(err)
+	}
+	got := []string{}
+	for said := range asked {
+		got = append(got, said)
+	}
+	if !slices.Contains(got, "SetLinkDefaultRoute[90 true]") || !slices.Contains(got, "SetLinkDomains[90 [[plum.ur.network true] [. true]]]") {
+		t.Fatalf("asked %q", got)
+	}
+}

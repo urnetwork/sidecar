@@ -10,10 +10,12 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// A log of count entries over standing devices: people's own devices let in short-lived ones, ticks take them away, an
+// The first count records are replayed. The final base is one more entry.
+// Among the standing devices, people's own devices let in short-lived ones, ticks take them away, an
 // admin's device removes one now and then, and a base folds every 500 entries and at the end. Whoever signs is known.
 func newTestConfigLongLog(t testing.TB, count int, standing int) *testConfigNet {
 	net := newTestConfigNet(t)
@@ -45,19 +47,47 @@ func newTestConfigLongLog(t testing.TB, count int, standing int) *testConfigNet 
 			fold()
 		}
 	}
-	for i := 0; int(net.n) < count-1; i += 1 {
+	// Each retired device leaves a row. Keep at most 5,000 of them so the
+	// base still fits the wire limit. In the 100,000-record run one pair in
+	// ten turns over a device. The others rotate an admin and tick, keeping
+	// a signed statement in each pair without accumulating more rows.
+	turnoverEvery := (count + 9_999) / 10_000
+	retired := 0
+	tick := func() {
+		push(net.makeEntry(bridge.AuthEntryKindTick, testConfigMarshal(t, &bridge.ApiTick{})))
+	}
+	// Keep admission and retirement together. If just one record fits before
+	// a checkpoint or the end, use a tick with no devices to retire.
+	for pair := 0; int(net.n) < count; {
 		if net.n%500 == 499 {
 			fold()
 			continue
 		}
-		owner := members[i%len(members)]
-		device := net.device(fmt.Sprintf("long log worker %d", i), owner.memberId)
+		if net.n%500 == 498 || int(net.n)+1 == count {
+			tick()
+			continue
+		}
+		pair++
+		if (pair-1)%turnoverEvery != 0 {
+			statement(net.owner, bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{
+				Header: net.header(), Owners: [][]byte{net.ownerMemberId.Bytes()},
+				Admins: [][]byte{members[pair%len(members)].memberId.Bytes()},
+			})
+			tick()
+			continue
+		}
+		owner := members[retired%len(members)]
+		device := net.device(fmt.Sprintf("long log worker %d", retired), owner.memberId)
 		statement(owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(device, nil, true, net.timeMs+60*60*1000, 0))
-		if i%8 == 0 {
+		if retired%8 == 0 {
 			statement(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(device, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
 		} else {
 			push(net.makeEntry(bridge.AuthEntryKindTick, testConfigMarshal(t, &bridge.ApiTick{ReapedSidecarIds: [][]byte{device.sidecarId.Bytes()}})))
 		}
+		retired++
+	}
+	if int(net.n) != count {
+		t.Fatalf("prepared %d records for a replay of %d", net.n, count)
 	}
 	fold()
 	return net
@@ -89,8 +119,10 @@ func BenchmarkConfigRecordsReplay(b *testing.B) {
 						if done%every != 0 && done != configRecordsReplayStep {
 							return
 						}
-						b.StopTimer()
-						defer b.StartTimer()
+						if !collect {
+							b.StopTimer()
+							defer b.StartTimer()
+						}
 						if done == configRecordsReplayStep {
 							debug.FreeOSMemory()
 						} else if collect {
@@ -101,7 +133,7 @@ func BenchmarkConfigRecordsReplay(b *testing.B) {
 						if done == configRecordsReplayStep {
 							first = during.HeapAlloc
 							if small {
-								debug.SetMemoryLimit(int64(during.Sys-during.HeapReleased) + 10<<20)
+								debug.SetMemoryLimit(int64(during.Sys-during.HeapReleased) + 10*1024*1024)
 							}
 						}
 						most = max(most, during.HeapAlloc-min(during.HeapAlloc, first))
@@ -118,10 +150,13 @@ func BenchmarkConfigRecordsReplay(b *testing.B) {
 				}
 				b.StopTimer()
 				b.ReportMetric(float64(b.Elapsed().Microseconds())/float64(b.N)/float64(size.records), "µs/record")
-				b.ReportMetric(float64(peak)/(1<<20), "peak-MiB")
+				b.ReportMetric(float64(peak)/(1024*1024), "peak-MiB")
+				elapsed := b.Elapsed()
 				live := starts(8*configRecordsReplayStep, true)
-				b.StopTimer()
-				b.ReportMetric(float64(live)/(1<<20), "live-MiB")
+				if b.Elapsed() != elapsed {
+					b.Fatal("heap sampling changed the timed replay")
+				}
+				b.ReportMetric(float64(live)/(1024*1024), "live-MiB")
 			})
 		}
 	}

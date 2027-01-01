@@ -268,6 +268,9 @@ func computeOpInsert(env operator.Env, ctx context.Context, settings *ComputeLed
 			return err
 		}
 		if result.RowsAffected == 1 {
+			if err := computeAgentOpenInTx(ctx, tx, op); err != nil {
+				return err
+			}
 			inserted = true
 			return nil
 		}
@@ -482,6 +485,9 @@ func ComputeOpSettle(env operator.Env, ctx context.Context, settings *ComputeLed
 		settled.State = ComputeOpStateSettled
 		settled.ProviderRef = nil
 		settled.Outcome = &committed
+		if err := computeAgentFinishInTx(ctx, tx, &settled); err != nil {
+			return err
+		}
 		result.Moved = true
 		result.Op = &settled
 		if overrun := ComputeOpOverrunNanoUsd(&settled); overrun > 0 {
@@ -533,7 +539,7 @@ func ComputeOpVoid(env operator.Env, ctx context.Context, networkId operator.Id,
 		if len(ops) == 1 {
 			result.Moved = true
 			result.Op = ops[0]
-			return nil
+			return computeAgentFinishInTx(ctx, tx, ops[0])
 		}
 		result.Op, err = computeOpQueryOne(ctx, tx, `SELECT `+computeOpColumns+` FROM compute_op WHERE op_key = $1 AND network_id = $2`, opKey, networkId)
 		return err

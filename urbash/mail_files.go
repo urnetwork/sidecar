@@ -52,6 +52,7 @@ type MailFiles struct {
 	mail     Mail
 	settings *Settings
 	now      func() time.Time
+	zone     func() *time.Location
 
 	stateLock sync.Mutex
 	// Each user's address, nil before it is asked for.
@@ -63,7 +64,7 @@ type MailFiles struct {
 }
 
 func NewMailFiles(mail Mail, settings *Settings, now func() time.Time) *MailFiles {
-	return &MailFiles{mail: mail, settings: settings, now: now, addressThreads: map[string]map[string]map[string]*Message{}}
+	return &MailFiles{mail: mail, settings: settings, now: now, zone: func() *time.Location { return time.Local }, addressThreads: map[string]map[string]map[string]*Message{}}
 }
 
 var _ bash.Files = (*MailFiles)(nil)
@@ -134,14 +135,17 @@ func (self *MailFiles) threadsOf(messages []*Message) map[string]map[string]*Mes
 		}
 		keyMessages[key] = append(keyMessages[key], message)
 	}
+	// Keep the order and ids of the original instants. A repeated
+	// local minute still gets distinct names through putNamed.
+	zone := self.zone()
 	threads := map[string]map[string]*Message{}
 	for _, key := range keys {
 		first, nameMessages := keyMessages[key][0], map[string]*Message{}
 		for _, message := range keyMessages[key] {
-			putNamed(nameMessages, message.Time.UTC().Format("20060102-1504")+"-"+self.slug(senderName(message.From), "unknown"), ".eml", message)
+			putNamed(nameMessages, message.Time.In(zone).Format("20060102-1504")+"-"+self.slug(senderName(message.From), "unknown"), ".eml", message)
 		}
 		subject := replyMark().ReplaceAllString(first.Subject, "")
-		putNamed(threads, first.Time.UTC().Format("20060102")+"-"+self.slug(subject, "no-subject"), "", nameMessages)
+		putNamed(threads, first.Time.In(zone).Format("20060102")+"-"+self.slug(subject, "no-subject"), "", nameMessages)
 	}
 	return threads
 }

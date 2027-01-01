@@ -21,7 +21,7 @@ func TestUrMailStatusSaysTheRulesAreMissing(t *testing.T) {
 		{name: "a Member", rules: &sidecar.MailRulesStatus{}, says: []string{"an Owner or Admin adds a rule for mail:autogroup:self"}, not: "ur acl rule add"},
 		{name: "nothing missing"},
 	} {
-		lines := formatUrMailStatus(urMailStatusReplyOf(&sidecar.MailClientStatus{Enabled: true, Rules: c.rules}), "")
+		lines := formatUrMailStatus(nil, urMailStatusReplyOf(&sidecar.MailClientStatus{Enabled: true, Rules: c.rules}), "")
 		said := ""
 		for _, line := range lines {
 			if strings.HasPrefix(line, "rules:") {

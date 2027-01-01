@@ -210,6 +210,7 @@ type sealWriter struct {
 	plaintext       []byte
 	sealed          []byte
 	chunkIndex      uint64
+	storedByteCount int64
 	finished        bool
 	err             error
 }
@@ -226,6 +227,7 @@ func newSealWriter(out io.Writer, header *sealHeader, path string, aead func() (
 		out:             out,
 		header:          header,
 		encodedHeader:   encodedHeader,
+		storedByteCount: int64(len(encodedHeader)),
 		path:            path,
 		plaintextBuffer: plaintextBuffer,
 		sealedBuffer:    sealedBuffer,
@@ -252,6 +254,7 @@ func (self *sealWriter) flushChunk(final bool) error {
 	if _, err := self.out.Write(self.sealed); err != nil {
 		return err
 	}
+	self.storedByteCount += int64(len(self.sealed))
 	clear(self.plaintext)
 	self.plaintext = self.plaintext[:0]
 	self.chunkIndex += 1

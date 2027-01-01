@@ -154,6 +154,20 @@ type IndexJournal struct {
 	nextSeq   uint64
 	// The highest index epoch of ur/index a build has read, which a unit journaled now is stamped with.
 	observedEpoch uint64
+
+	// The store remains authoritative. A nil map means an interrupted
+	// replacement or removal needs a fresh listing before the next use.
+	files     map[uint64]indexJournalFile
+	order     []uint64
+	byteCount int64
+	stripAt   int
+}
+
+// Only metadata lives here. A unit read after restart may still need
+// stripping until its file has been visited once.
+type indexJournalFile struct {
+	byteCount int64
+	stripped  bool
 }
 
 // The journal of repoId in a network's store, its units read back from earlier runs.
@@ -166,14 +180,8 @@ func newIndexJournal(store SidecarStore, repoId Id, settings *SidecarSearchSetti
 		return nil, err
 	}
 	journal := &IndexJournal{store: directory, repoId: repoId, settings: settings, format: format, nextSeq: 1}
-	seqs, err := journal.seqs()
-	if err != nil {
+	if err := journal.recoverWithLock(); err != nil {
 		return nil, err
-	}
-	if 0 < len(seqs) {
-		journal.nextSeq = seqs[len(seqs)-1] + 1
-		// the newest unit's stamp is the epoch the journal had seen last; with none readable, 0, which only strips more
-		journal.observedEpoch = journal.newestEpoch(seqs[len(seqs)-1])
 	}
 	return journal, nil
 }
@@ -206,34 +214,85 @@ func (self *IndexJournal) name(seq uint64) string {
 	return self.prefix() + fmt.Sprintf("%020d", seq)
 }
 
-// The units' sequences, ascending, and what they take in the store.
-func (self *IndexJournal) seqs() ([]uint64, error) {
-	entries, err := self.store.List(self.prefix())
-	if err != nil {
-		return nil, err
+// List once on open and once after an uncertain store result. A commit
+// can take effect even when its acknowledgment failed. In that case its
+// sequence is occupied and must not be reused.
+func (self *IndexJournal) recoverWithLock() error {
+	if self.files != nil {
+		return nil
 	}
-	seqs := []uint64{}
+	prefix := self.prefix()
+	entries, err := self.store.List(prefix)
+	if err != nil {
+		return err
+	}
+	files := make(map[uint64]indexJournalFile, len(entries))
+	order := make([]uint64, 0, len(entries))
+	var total int64
 	for _, entry := range entries {
-		seq, err := strconv.ParseUint(strings.TrimPrefix(entry.Name, self.prefix()), 10, 64)
-		if err == nil {
-			seqs = append(seqs, seq)
+		total += entry.ByteCount
+		seq, err := strconv.ParseUint(strings.TrimPrefix(entry.Name, prefix), 10, 64)
+		if err == nil && self.name(seq) == entry.Name {
+			order = append(order, seq)
+			files[seq] = indexJournalFile{byteCount: entry.ByteCount}
 		}
 	}
-	slices.Sort(seqs)
-	return seqs, nil
+	slices.Sort(order)
+	if len(order) > 0 {
+		newest := order[len(order)-1]
+		self.nextSeq = max(self.nextSeq, newest+1)
+		self.observedEpoch = max(self.observedEpoch, self.newestEpoch(newest))
+	}
+	self.files, self.order, self.byteCount, self.stripAt = files, order, total, 0
+	return nil
+}
+
+// Keep a push scheduled until the journal is known to be empty.
+func (self *IndexJournal) pending() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.recoverWithLock() != nil || len(self.files) > 0
 }
 
 // The bytes the journal's units take in the store.
 func (self *IndexJournal) ByteCount() (int64, error) {
-	entries, err := self.store.List(self.prefix())
-	if err != nil {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err := self.recoverWithLock(); err != nil {
 		return 0, err
 	}
-	byteCount := int64(0)
-	for _, entry := range entries {
-		byteCount += entry.ByteCount
+	return self.byteCount, nil
+}
+
+// Keep holes while removing a batch. Compact only when the live portion
+// has halved, without resetting the position in a long stripped prefix.
+func (self *IndexJournal) compactWithLock() {
+	if self.files == nil || len(self.order) <= 2*len(self.files) {
+		return
 	}
-	return byteCount, nil
+	remaining := make([]uint64, 0, len(self.files))
+	next := 0
+	for i, seq := range self.order {
+		if _, ok := self.files[seq]; ok {
+			remaining = append(remaining, seq)
+			if i < self.stripAt {
+				next++
+			}
+		}
+	}
+	self.order, self.stripAt = remaining, next
+}
+
+// Remove a file and its cached size together. A missing file also leaves
+// the journal. An uncertain removal invalidates the running total.
+func (self *IndexJournal) removeWithLock(seq uint64) error {
+	if err := self.store.Remove(self.name(seq)); err != nil && !errors.Is(err, ErrSidecarStoreAbsent) {
+		self.files = nil
+		return err
+	}
+	self.byteCount -= self.files[seq].byteCount
+	delete(self.files, seq)
+	return nil
 }
 
 // A unit's file.
@@ -341,10 +400,39 @@ func (self *IndexJournal) write(unit *indexJournalUnit) error {
 		return err
 	}
 	defer writer.Close()
-	if _, err := writer.Write(file); err != nil {
+	if n, err := writer.Write(file); err != nil {
+		return err
+	} else if n != len(file) {
+		return io.ErrShortWrite
+	}
+	if err := writer.Commit(); err != nil {
+		self.files = nil
 		return err
 	}
-	return writer.Commit()
+	var size int64
+	if counted, ok := writer.(interface{ committedByteCount() int64 }); ok {
+		size = counted.committedByteCount()
+	} else {
+		// A host-defined store can have its own framing. Ask it for
+		// this file alone rather than assuming the plaintext size.
+		name := self.name(unit.seq)
+		entries, err := self.store.List(name)
+		if err != nil || len(entries) != 1 || entries[0].Name != name {
+			self.files = nil
+			if err != nil {
+				return err
+			}
+			return ErrSidecarStoreAbsent
+		}
+		size = entries[0].ByteCount
+	}
+	before, found := self.files[unit.seq]
+	if !found {
+		self.order = append(self.order, unit.seq)
+	}
+	self.files[unit.seq] = indexJournalFile{byteCount: size, stripped: unit.stripped}
+	self.byteCount += size - before.byteCount
+	return nil
 }
 
 // Appends a committed unit: a version of a content ref this sidecar signed that its replica applied above q_R. The
@@ -352,6 +440,9 @@ func (self *IndexJournal) write(unit *indexJournalUnit) error {
 func (self *IndexJournal) Committed(unit *indexJournalUnit) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if err := self.recoverWithLock(); err != nil {
+		return err
+	}
 	stored := *unit
 	stored.seq = self.nextSeq
 	stored.state = indexJournalCommitted
@@ -368,24 +459,27 @@ func (self *IndexJournal) Committed(unit *indexJournalUnit) error {
 // Past Search.JournalByteCount, strips the oldest units' key sets and rows until the journal fits or none is left to
 // strip.
 func (self *IndexJournal) boundWithLock() error {
-	byteCount, err := self.ByteCount()
-	if err != nil || byteCount <= self.settings.JournalByteCount {
-		return err
+	defer self.compactWithLock()
+	for self.settings.JournalByteCount < self.byteCount && self.stripAt < len(self.order) {
+		seq := self.order[self.stripAt]
+		if file, ok := self.files[seq]; ok && !file.stripped {
+			unit, err := self.readWithLock(seq)
+			if err != nil {
+				return err
+			}
+			if unit != nil && !unit.stripped {
+				unit.stripped = true
+				for _, document := range unit.documents {
+					document.keys, document.row = nil, nil
+				}
+				if err := self.write(unit); err != nil {
+					return err
+				}
+			}
+		}
+		self.stripAt++
 	}
-	return self.eachWithLock(func(unit *indexJournalUnit) (bool, error) {
-		if unit.stripped {
-			return true, nil
-		}
-		unit.stripped = true
-		for _, document := range unit.documents {
-			document.keys, document.row = nil, nil
-		}
-		if err := self.write(unit); err != nil {
-			return false, err
-		}
-		byteCount, err := self.ByteCount()
-		return self.settings.JournalByteCount < byteCount, err
-	})
+	return nil
 }
 
 // Takes epoch, the index epoch a build read at ur/index's head, as seen: units journaled from now are stamped with it.
@@ -427,30 +521,50 @@ func (self *IndexJournal) each(visit func(unit *indexJournalUnit) (bool, error))
 	return self.eachWithLock(visit)
 }
 
-// each, the lock held.
-func (self *IndexJournal) eachWithLock(visit func(unit *indexJournalUnit) (bool, error)) error {
-	seqs, err := self.seqs()
+// Read one live unit and discard an undecodable file. Its push is
+// covered by backfill. Other read errors leave its position for retry.
+func (self *IndexJournal) readWithLock(seq uint64) (*indexJournalUnit, error) {
+	reader, err := self.store.Open(self.name(seq))
+	if errors.Is(err, ErrSidecarStoreAbsent) {
+		self.byteCount -= self.files[seq].byteCount
+		delete(self.files, seq)
+		return nil, nil
+	}
 	if err != nil {
+		return nil, err
+	}
+	file, err := io.ReadAll(reader)
+	reader.Close()
+	if err != nil {
+		return nil, err
+	}
+	unit, err := self.decode(seq, file)
+	if err != nil {
+		return nil, self.removeWithLock(seq)
+	}
+	if unit.stripped {
+		entry := self.files[seq]
+		entry.stripped = true
+		self.files[seq] = entry
+	}
+	return unit, nil
+}
+
+// Visit a stable sequence in publication order, skipping removed units.
+func (self *IndexJournal) eachWithLock(visit func(unit *indexJournalUnit) (bool, error)) error {
+	if err := self.recoverWithLock(); err != nil {
 		return err
 	}
-	for _, seq := range seqs {
-		reader, err := self.store.Open(self.name(seq))
-		if errors.Is(err, ErrSidecarStoreAbsent) {
+	defer self.compactWithLock()
+	for _, seq := range self.order {
+		if _, ok := self.files[seq]; !ok {
 			continue
 		}
+		unit, err := self.readWithLock(seq)
 		if err != nil {
 			return err
 		}
-		file, err := io.ReadAll(reader)
-		reader.Close()
-		if err != nil {
-			return err
-		}
-		unit, err := self.decode(seq, file)
-		if err != nil {
-			if err := self.store.Remove(self.name(seq)); err != nil {
-				return err
-			}
+		if unit == nil {
 			continue
 		}
 		more, err := visit(unit)
@@ -492,8 +606,12 @@ func (self *IndexJournal) setState(seqs []uint64, state indexJournalState, pushI
 func (self *IndexJournal) remove(seqs []uint64) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if err := self.recoverWithLock(); err != nil {
+		return err
+	}
+	defer self.compactWithLock()
 	for _, seq := range seqs {
-		if err := self.store.Remove(self.name(seq)); err != nil && !errors.Is(err, ErrSidecarStoreAbsent) {
+		if err := self.removeWithLock(seq); err != nil {
 			return err
 		}
 	}
@@ -511,7 +629,7 @@ func (self *IndexJournal) removeListed(listed func(document *indexJournalDocumen
 			return true, nil
 		}
 		if len(kept) == 0 {
-			return true, self.store.Remove(self.name(unit.seq))
+			return true, self.removeWithLock(unit.seq)
 		}
 		unit.documents = kept
 		return true, self.write(unit)

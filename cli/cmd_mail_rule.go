@@ -107,8 +107,9 @@ func runUrMailRule(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if 0 < rule.DoneCount || rule.On {
 		cli.printf("  unsubscribed: %d, %d of them today\n", rule.DoneCount, rule.TodayCount)
 	}
+	clock := cli.mailClock(ctx, network)
 	if 0 < rule.LastRun {
-		cli.printf("  last looked: %s\n", urMailTime(uint64(rule.LastRun)))
+		cli.printf("  last looked: %s\n", clock.message(uint64(rule.LastRun)))
 	}
 	if rule.NotHere != "" {
 		words := urMailRuleNotHereWords[rule.NotHere]
@@ -190,13 +191,14 @@ func turnOnUrMailRule(ctx context.Context, cli *urCli, network string, keeps []s
 	if len(preview.Lists) == 0 {
 		cli.printf("there is no list it would leave today\n")
 	}
+	clock := cli.mailClock(ctx, network)
 	for _, list := range preview.Lists {
 		words := "leaves"
 		if slices.Contains(keepKeys, list.Key) {
 			words = "keeps"
 		}
 		cli.printf("%s\n", sidecar.HarnessSanitizeLine(fmt.Sprintf("%s  %s  <%s>  %d messages, none opened, the last %s  (%s)",
-			words, list.Name, list.Address, list.MessageCount, urMailTime(uint64(max(list.LastMillis, 0))), list.Key)))
+			words, list.Name, list.Address, list.MessageCount, clock.message(uint64(max(list.LastMillis, 0))), list.Key)))
 	}
 	question := fmt.Sprintf("Turn on \"%s\"? It unsubscribes from %d now, and from lists like these later, at most %d a day, without asking again.", urMailRuleName, leaveCount, rule.DayMaxCount)
 	confirmed, err := confirmOnTty(cli, question)

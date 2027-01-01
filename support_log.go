@@ -913,7 +913,7 @@ func (self *SupportLog) appendWithFileLock(now int64, records []byte) error {
 			return err
 		}
 		newest.byteCount = int64(len(supportLogSegmentMagic))
-		self.current = supportLogAppendFile{file}
+		self.current = supportLogAppendFile{File: file}
 		self.segments = append(self.segments, newest)
 	}
 	if self.current == nil {
@@ -922,7 +922,7 @@ func (self *SupportLog) appendWithFileLock(now int64, records []byte) error {
 			newest.appendable = false
 			return err
 		}
-		self.current = supportLogAppendFile{file}
+		self.current = supportLogAppendFile{File: file}
 	}
 	count, err := self.current.Write(records)
 	if err != nil {

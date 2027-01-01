@@ -16,6 +16,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -587,5 +588,24 @@ func TestHarnessMailReferencePresence(t *testing.T) {
 		if err := presence.Stands(context.Background(), c.reference); !errors.Is(err, c.want) {
 			t.Errorf("%s: %v, want %v", c.name, err, c.want)
 		}
+	}
+}
+
+// An agent sees the same message time in a list and in a read. The
+// details for a card keep the original milliseconds.
+func TestHarnessMailNetworkTime(t *testing.T) {
+	mail := newTestHarnessMail(t, nil)
+	mail.deposit(testMailIngestMessage("News", "hello"))
+	run := newTestHarnessMailRun()
+	zone := &TimeZone{Name: "Asia/Kolkata", Location: time.FixedZone("Asia/Kolkata", 19800), IsNetworks: true}
+	mail.tools.zone = func() *TimeZone { return zone }
+	page := testHarnessMailListed(t, mustHarnessMail(t)(mail.tools.List(t.Context(), run.env, []byte(`{}`))))
+	if len(page.Messages) != 1 || page.TimeZone != zone.Text() {
+		t.Fatal("missing the message or the network zone")
+	}
+	row := page.Messages[0]
+	read := testHarnessMailRead(t, mustHarnessMail(t)(mail.tools.Read(t.Context(), run.env, []byte(`{"id":"`+row.Id+`"}`))))
+	if !strings.HasSuffix(row.Time, "+05:30") || read.Time != row.Time || read.TimeZone != zone.Text() {
+		t.Fatalf("different times on list and read: %q, %q in %q", row.Time, read.Time, read.TimeZone)
 	}
 }

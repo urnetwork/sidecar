@@ -64,6 +64,8 @@ type testSshDevices struct {
 	local   *sshDeviceIdentity
 	desktop testConfigDevice
 	server  *SshDeviceEndpoint
+	// Optional observation of each distinct server connection.
+	accepted func(*testSshDeviceConn)
 	// guards the receipts and their actions: connections that end together append side by side, as RecordWriter allows
 	receiptLock sync.Mutex
 	receipts    []*protocol.ReachReceipt
@@ -146,8 +148,12 @@ func (self *testSshDevices) connect(t *testing.T) (context.Context, net.Conn, <-
 	caller, host := NewHarnessAttachPipe(nil, nil)
 	t.Cleanup(func() { caller.Close() })
 	done := make(chan error, 1)
+	peer := &testSshDeviceConn{HarnessAttachLink: host}
+	if self.accepted != nil {
+		self.accepted(peer)
+	}
 	go func() {
-		done <- self.server.Serve(ctx, &testSshDeviceConn{HarnessAttachLink: host})
+		done <- self.server.Serve(ctx, peer)
 	}()
 	return ctx, &testSshDeviceConn{HarnessAttachLink: caller}, done
 }

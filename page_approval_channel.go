@@ -56,6 +56,8 @@ type PageApprovalItem struct {
 	Decisions    []string             `json:"decisions"`
 	Confirmation string               `json:"confirmation"`
 	Calendar     *CalendarActionCards `json:"calendar,omitempty"`
+	// The card offers this browser a separate choice for the rest of the session.
+	MailSession bool `json:"mail_session,omitempty"`
 	// A teammate's request for a repo (SidecarApprovalAccessRequest); nil for any other kind.
 	Access *PageApprovalAccess `json:"access,omitempty"`
 	// Such a request in the lines that the key origin's sheet says (harness_save_facts.go), whom the signed policy names among
@@ -311,7 +313,7 @@ func (self *PageApprovalChannel) pending(ctx context.Context) (*PageApprovalView
 		view := PageApprovalItem{Id: item.ApprovalId.String(), Kind: SidecarApprovalRequest,
 			SidecarId: item.Render.RequesterSidecarId.String(), Action: item.Render.KindName, Channel: approvalChannelName(item.Channel),
 			Text: item.Render.Text(), Meaning: item.Render.Meaning, Page: item.Render.Page(), Decisions: append([]string{}, item.Decisions...),
-			Calendar: item.Calendar, Retired: item.Retired, AnswerUnsent: item.AnswerUnsent,
+			Calendar: item.Calendar, MailSession: item.Render.MailSession, Retired: item.Retired, AnswerUnsent: item.AnswerUnsent,
 			entry: &pageApprovalEntryRef{LogId: item.LogId, EntryId: item.EntryId, RequestSha256: item.RequestSha256}}
 		view.Worded = view.Page.Worded(view.Calendar)
 		if !item.RaisedAt.IsZero() {
@@ -609,7 +611,8 @@ func (self *PageApprovalChannel) decide(ctx context.Context, decision PageApprov
 					return nil, ErrApprovalSelected
 				}
 			}
-		} else if decision.Selected != nil {
+		} else if decision.Selected != nil && !(item.MailSession && decision.Decision == SidecarDecisionApprove &&
+			len(decision.Selected) == 1 && decision.Selected[0] == 0) {
 			return nil, ErrApprovalSelected
 		}
 		var run func(ctx context.Context, check SidecarPresenceCheck) error

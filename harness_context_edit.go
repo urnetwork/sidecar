@@ -384,7 +384,9 @@ func (self *harnessAgent) commitContextEdit(ctx context.Context, journal harness
 	tainted := self.run.Tainted()
 	runId := self.run.Id()
 	// a copy's id is new to the whole run, the branches off the path included, not just to the path
-	nextId := harnessContextEditIds(func(id string) bool { return journal.holdsKey(runId, id) })
+	nextId := harnessContextEditIds(func(id string) bool {
+		return journal.holdsKey(runId, id) || !self.entryIds.reserve(id)
+	})
 	branch, err := planHarnessContextEdit(path, system, pending.turnId, pending.args, tainted, marks,
 		self.harness.settings.ContextEditSummaryByteCount, self.harness.clock.Now(), nextId)
 	if err == nil {

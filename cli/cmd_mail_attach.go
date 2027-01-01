@@ -137,41 +137,57 @@ func urMailAttachmentWords(files []*urMailAttachment) string {
 
 // Copies one file to the draft draftId, part by part.
 func attachUrMailFile(ctx context.Context, cli *urCli, network string, draftId sidecar.Id, file *urMailAttachment) (*sidecar.MailDraftFile, error) {
+	upload := sidecar.NewId()
+	var attached *sidecar.MailDraftFile
+	err := file.parts(ctx, cli, func(offset int64, data []byte, last bool) error {
+		reply := &urMailAttachFileReply{}
+		if err := cli.callDaemon(ctx, urMethodMailAttachFile, &urMailAttachFileParams{
+			Network: network, DraftId: &draftId, Upload: &upload, Name: file.name, Offset: offset, Data: data, Last: last,
+		}, false, reply); err != nil {
+			return err
+		}
+		switch {
+		case reply.Reason == urMailAttachTooLarge:
+			return errUrMailFilesTooLarge
+		case reply.Reason != "", last && reply.File == nil:
+			return errors.New("the daemon did not take the file, so nothing was sent")
+		case last:
+			attached = reply.File
+		}
+		return nil
+	})
+	return attached, err
+}
+
+// Read one file on the spot. Stop if the size we announced changed.
+func (self *urMailAttachment) parts(ctx context.Context, cli *urCli, send func(offset int64, data []byte, last bool) error) error {
 	var source io.Reader
-	if file.ofMessage != nil {
-		params := *file.ofMessage
-		source = &urMailMessageFileReader{ctx: ctx, cli: cli, params: &params, byteCount: file.byteCount}
+	if self.ofMessage != nil {
+		params := *self.ofMessage
+		source = &urMailMessageFileReader{ctx: ctx, cli: cli, params: &params, byteCount: self.byteCount}
 	} else {
-		opened, err := os.Open(file.path)
+		opened, err := os.Open(self.path)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		defer opened.Close()
 		source = opened
 	}
-	upload, part := sidecar.NewId(), make([]byte, urMailAttachPartByteCount)
+	part := make([]byte, urMailAttachPartByteCount)
 	for offset := int64(0); ; {
 		count, err := io.ReadFull(source, part)
 		last := errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 		if err != nil && !last {
-			return nil, err
+			return err
 		}
-		if file.byteCount < offset+int64(count) || last && offset+int64(count) != file.byteCount {
-			return nil, errUrMailFileChanged
+		if self.byteCount < offset+int64(count) || last && offset+int64(count) != self.byteCount {
+			return errUrMailFileChanged
 		}
-		reply := &urMailAttachFileReply{}
-		if err := cli.callDaemon(ctx, urMethodMailAttachFile, &urMailAttachFileParams{
-			Network: network, DraftId: &draftId, Upload: &upload, Name: file.name, Offset: offset, Data: part[:count], Last: last,
-		}, false, reply); err != nil {
-			return nil, err
+		if err := send(offset, part[:count], last); err != nil {
+			return err
 		}
-		switch {
-		case reply.Reason == urMailAttachTooLarge:
-			return nil, errUrMailFilesTooLarge
-		case reply.Reason != "", last && reply.File == nil:
-			return nil, errors.New("the daemon did not take the file, so nothing was sent")
-		case last:
-			return reply.File, nil
+		if last {
+			return nil
 		}
 		offset += int64(count)
 	}

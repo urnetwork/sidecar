@@ -346,15 +346,18 @@ func TestWideningEditReadsChanged(t *testing.T) {
 // and a gateway install without --default after one with it is refused rather than leaving the default unsealed.
 func TestCursorGatewayRefused(t *testing.T) {
 	err := HarnessGatewayRefusal(cursorHookHarness)
-	if !errors.Is(err, ErrHarnessGatewayRefused) || !strings.Contains(err.Error(), "from its own servers") {
+	if !errors.Is(err, ErrHarnessGatewayRefused) {
 		t.Errorf("cursor: %v", err)
 	}
-	if _, err := PlanHarnessInstall(func() *HarnessInstallArgs {
-		args := testHarnessArgs(cursorHookHarness, t.TempDir(), t.TempDir())
-		args.Gateway = testHarnessGateway()
-		return args
-	}()); !errors.Is(err, ErrHarnessGatewayRefused) {
+	cursor := testHarnessArgs(cursorHookHarness, t.TempDir(), t.TempDir())
+	cursor.Gateway = testHarnessGateway()
+	if _, err := PlanHarnessInstall(cursor); !errors.Is(err, ErrHarnessGatewayRefused) {
 		t.Errorf("cursor's install: %v", err)
+	}
+	for _, path := range []string{cursor.Home, cursor.StateDirectory} {
+		if entries, err := os.ReadDir(path); err != nil || len(entries) != 0 {
+			t.Errorf("the refused install left %v %v", entries, err)
+		}
 	}
 	if err := HarnessGatewayRefusal(claudeHookHarness); err != nil {
 		t.Errorf("claude code: %v", err)

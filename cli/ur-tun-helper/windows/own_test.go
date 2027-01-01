@@ -106,8 +106,17 @@ func TestOwnRangesBesideALocalNetwork(t *testing.T) {
 			caller.open()
 			wanted := testSet()
 			wanted.Own, wanted.Routes, wanted.DefaultTraffic = testRanges(c.own), c.routes, traffic == with
+			wanted.TunnelDns = wanted.DefaultTraffic
 			done := caller.set(wanted)
-			if done.LeftCount != c.left || done.FailedCount != 0 || done.Names == c.nameless || (done.DefaultTraffic == tunhelper.DefaultOn) != wanted.DefaultTraffic {
+			wantDefault := ""
+			if wanted.DefaultTraffic {
+				wantDefault = tunhelper.DefaultOn
+				if c.nameless {
+					// A tunnel without its resolver can only carry device traffic.
+					wantDefault = tunhelper.DefaultRefused
+				}
+			}
+			if done.LeftCount != c.left || done.FailedCount != 0 || done.Names == c.nameless || done.DefaultTraffic != wantDefault {
 				t.Errorf("%s: done %+v, %s", name, done, done.Why())
 			}
 			if (len(system.zones[0]) == 0) != c.nameless {

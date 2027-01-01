@@ -68,7 +68,7 @@ func TestHarnessToolsLoadRebindsSignedSystemPatches(t *testing.T) {
 	accepted[0] = "other"
 	selection.Entry.Remote.InputNanoUsdPerMillion++
 	// the split composition's systemEntries planner is not on this line; the loop's own patch builder is
-	entries := harnessPiSystemEntries(leaf, patch.sections, harnessPiToolRuns(patch.tools, settings.SystemToolByteCount), host.clock.Now())
+	entries := harnessPiSystemEntries(NewHarnessPiEntryId, leaf, patch.sections, harnessPiToolRuns(patch.tools, settings.SystemToolByteCount), host.clock.Now())
 	if len(entries) != 2 {
 		t.Fatalf("got %d system items", len(entries))
 	}

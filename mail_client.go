@@ -159,6 +159,9 @@ type MailBinding struct {
 	// Whether a run read untrusted content or lost hook coverage (Sidecar.RunTainted, I-9): its sends each take the
 	// gate, records approving none. Nil reads every run untainted, as a host that runs no agents binds.
 	RunTainted func(runId Id) bool
+	// The local ledger and the top run that owns a connected harness.
+	agentMailInbox   func() (*ApprovalInbox, error)
+	agentMailSession func(runId Id) (Id, error)
 	// P, for re-verifying an approved recipient's record at each use (mail_approved.go): nil approves no record. A
 	// running Sidecar answers with what its installed approval gate reads, and with no gate approves none.
 	SpendState func() (SpendState, error)

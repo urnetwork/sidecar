@@ -33,7 +33,7 @@ func TestProgramTemplateSharedCopy(t *testing.T) {
 	router := newHarnessScriptedRouter(t, testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh))
 	world := newTestProgramImportWorld(t, newHarnessTestWorld(t, router, tools, nil))
 	sheet := world.review(t, testImportFile(t, original, nil))
-	if sheet.TemplateOrigin != "Guardrails 1.0, unchanged" || sheet.Trusted || sheet.Agents[0].Profile != HarnessProfileEnclave ||
+	if sheet.TemplateOrigin != "Guardrails "+original.Template.Version+", unchanged" || sheet.Trusted || sheet.Agents[0].Profile != HarnessProfileEnclave ||
 		!slices.Equal(sheet.Agents[0].Tools, original.Agents[0].Spec.Tools) || len(sheet.Agents[0].DroppedTools) != 0 {
 		t.Fatalf("import sheet %+v", sheet)
 	}
@@ -49,7 +49,7 @@ func TestProgramTemplateSharedCopy(t *testing.T) {
 	stored.Template.Install[0].Content += "\n# Personal changes\n"
 	stored.Template.Selection.Original = stored.templateOrigin()
 	edited := world.review(t, testImportFile(t, stored, nil))
-	if edited.TemplateOrigin != "changed from Guardrails 1.0" || edited.Trusted {
+	if edited.TemplateOrigin != "changed from Guardrails "+original.Template.Version || edited.Trusted {
 		t.Fatalf("edited import %+v", edited)
 	}
 }
@@ -58,7 +58,8 @@ func TestProgramTemplateSharedCopy(t *testing.T) {
 func TestProgramTemplateInstructionsEdited(t *testing.T) {
 	router := newHarnessScriptedRouter(t, testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh))
 	world := newTestProgramImportWorld(t, newHarnessTestWorld(t, router, map[string]*HarnessToolSpec{}, nil))
-	sheet := world.review(t, testImportFile(t, testSharedTemplate(t), nil))
+	original := testSharedTemplate(t)
+	sheet := world.review(t, testImportFile(t, original, nil))
 	imported, err := world.importer.Import(t.Context(), sheet.ReviewId, nil, true)
 	if err != nil {
 		t.Fatal(err)
@@ -69,7 +70,7 @@ func TestProgramTemplateInstructionsEdited(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if origin := world.store.program(imported.ProgramId).templateProvenance(); origin != "Guardrails 1.0, unchanged" {
+	if origin := world.store.program(imported.ProgramId).templateProvenance(); origin != "Guardrails "+original.Template.Version+", unchanged" {
 		t.Fatalf("the copy reads %q", origin)
 	}
 	if result, err := list.SetInstructions(t.Context(), imported.ProgramId, &ProgramInstructionsChange{Version: review.Version,
@@ -77,7 +78,7 @@ func TestProgramTemplateInstructionsEdited(t *testing.T) {
 		t.Fatalf("the edit answered %+v %v", result, err)
 	}
 	stored := world.store.program(imported.ProgramId)
-	if origin := stored.templateProvenance(); origin != "changed from Guardrails 1.0" || stored.Trusted {
+	if origin := stored.templateProvenance(); origin != "changed from Guardrails "+original.Template.Version || stored.Trusted {
 		t.Fatalf("the edited copy reads %q, trusted %t", origin, stored.Trusted)
 	}
 }
@@ -88,7 +89,8 @@ func TestProgramTemplateUpdateOffer(t *testing.T) {
 	original := testSharedTemplate(t)
 	world.versions = []*ProgramVersion{{Program: original, EntryId: NewId()}}
 	list := world.list(t)
-	for _, version := range []string{"1.0", "1.0.0", "2.0", "10.0", "02", "v1", "0."} {
+	current := original.Template.Version
+	for _, version := range []string{current, current + ".0", "2.0", "10.0", "02", "v1", "0."} {
 		original.Template.Version = version
 		page, err := list.Show(t.Context(), original.Id)
 		if err != nil || page.TemplateUpdate != nil {
@@ -106,7 +108,7 @@ func TestProgramTemplateUpdateOffer(t *testing.T) {
 			original.Agents[0].Spec.Instructions += "\nKeep this choice."
 		}
 		page, err := list.Show(t.Context(), original.Id)
-		if err != nil || page.TemplateUpdate == nil || page.TemplateUpdate.Version != "1.0" || page.TemplateUpdate.Repository != "acme/service" || page.TemplateUpdate.Proposal != (scenario != "unchanged") {
+		if err != nil || page.TemplateUpdate == nil || page.TemplateUpdate.Version != current || page.TemplateUpdate.Repository != "acme/service" || page.TemplateUpdate.Proposal != (scenario != "unchanged") {
 			t.Fatalf("upgrade for %s %+v %v", scenario, page, err)
 		}
 	}

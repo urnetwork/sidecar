@@ -78,7 +78,11 @@ func TestProgramTemplateArchiveAndBody(t *testing.T) {
 
 // A digest in an archive never authenticates itself.
 func TestProgramTemplateReleaseIntegrity(t *testing.T) {
-	files := fstest.MapFS{}
+	manifest, err := templateRelease.ReadFile("programtemplates/manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := fstest.MapFS{"programtemplates/manifest.json": {Data: manifest}}
 	for _, id := range []string{"guardrails", "ci-gate"} {
 		name := "programtemplates/" + id + ".agentx"
 		data, err := templateRelease.ReadFile(name)

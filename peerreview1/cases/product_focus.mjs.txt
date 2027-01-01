@@ -1,0 +1,25 @@
+
+test("A closed caption cannot take keyboard focus inside its hidden text", {timeout: 480_000}, async () => {
+  const { page, errors } = await open({width:1440,height:900}, true);
+  const results=[];
+  try {
+    for(const width of [1440,360,1024,320]) {
+      await page.setViewportSize({width,height:900});
+      await page.waitForTimeout(900);
+      const captions = await page.locator("[data-cap]").evaluateAll(cs=>cs.map(c=>({key:c.dataset.cap,links:c.querySelectorAll("[data-cap-body] a[href]").length,open:c.querySelector("[data-cap-main]").ariaExpanded, height:c.querySelector("[data-cap-body]").clientHeight,shown:!!c.offsetWidth})));
+      const c=captions.find(x=>x.links && x.open==="false" && !x.height && x.shown);
+      assert.ok(c, JSON.stringify(captions));
+      await page.locator('[data-cap="'+c.key+'"] [data-cap-main]').focus();
+      await page.keyboard.press("Tab");
+      await page.waitForTimeout(250);
+      const state=await page.evaluate(()=>{
+        const el=document.activeElement, c=el.closest('[data-cap]'), body=el.closest('[data-cap-body]');
+        return {key:c?.dataset.cap, element:el.tagName, linked:el.hasAttribute('href'), inBody:!!body, height:body?.clientHeight, expanded:c?.querySelector('[data-cap-main]')?.ariaExpanded};
+      });
+      results.push({width,from:c.key,...state});
+    }
+    console.log(JSON.stringify(results));
+    assert.deepEqual(errors,[]);
+    assert.deepEqual(results.filter(r=> r.inBody && r.height===0),[]);
+  } finally {await page.close();}
+});

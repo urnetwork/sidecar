@@ -281,7 +281,7 @@ func (self *harnessAgent) beforeDeadlineCall(ctx context.Context, messages *[]*H
 	leaf := self.leafNodeId
 	self.stateLock.Unlock()
 	const kind = harnessDeadlineCustomType
-	entry := NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), leaf, now, kind, text, false)
+	entry := NewHarnessPiCustomMessageEntry(self.entryIds.next(), leaf, now, kind, text, false)
 	if err := self.journalWith(ctx, entry, nil, false, ""); err != nil {
 		return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 	}

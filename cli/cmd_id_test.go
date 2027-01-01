@@ -343,7 +343,7 @@ func TestUrMailEnableAndStatus(t *testing.T) {
 		!strings.Contains(out, "older TLS:  3 deliveries") {
 		t.Fatalf("status printed %q", out)
 	}
-	if lines := strings.Join(formatUrMailStatus(&urMailStatusReply{Enabled: true}, ""), "\n"); strings.Contains(lines, "older TLS") {
+	if lines := strings.Join(formatUrMailStatus(nil, &urMailStatusReply{Enabled: true}, ""), "\n"); strings.Contains(lines, "older TLS") {
 		t.Fatalf("a receiver that took no such delivery printed %q", lines)
 	}
 }

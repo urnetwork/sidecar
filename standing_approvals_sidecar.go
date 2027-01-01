@@ -69,7 +69,7 @@ func (self *Sidecar) StandingApprovals() (*StandingApprovals, error) {
 	} else {
 		add(assistants.standing(identity.SidecarId, self.clock))
 	}
-	add(&standingApprovalSource{kinds: []StandingApprovalKind{StandingApprovalTemplate}, read: approvals.templates})
+	add(&standingApprovalSource{kinds: []StandingApprovalKind{StandingApprovalTemplate, StandingApprovalMailSession}, read: approvals.templates})
 	// nil on a device that finishes nothing itself, which may still end what another one does
 	harness, _ := self.Harness()
 	add(standingFinishes(identity.SidecarId, harness))

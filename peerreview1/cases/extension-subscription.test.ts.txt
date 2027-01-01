@@ -1,0 +1,24 @@
+// Place under extension/tests as extension-subscription.test.ts.
+// The fetch stub and browser mocks are local to the test process.
+import { expect, it, vi } from "vitest";
+import { installChromeMock } from "./chrome-mock";
+import { subscriptionBalance, subscriptionWindows } from "../src/bridge/api";
+
+it("uses the caller's account snapshot in both subscription reads", async () => {
+  installChromeMock();
+  const account = "subscription-fixture";
+  const forwarded: boolean[] = [];
+  vi.stubGlobal("fetch", async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const headers = new Headers(init?.headers);
+    forwarded.push(headers.get("Authorization") === "Bearer " + account);
+    return Response.json({
+      balance_byte_count: 42,
+      subscriptions: [{ store: "example", cadence: "MONTHLY", end_time: "2026-12-25T00:00:00Z" }],
+    });
+  });
+  const balance = await subscriptionBalance(account);
+  const windows = await subscriptionWindows(account);
+  expect(balance).not.toBeNull();
+  expect(windows?.[0]).toMatchObject({ store: "example", cadence: "monthly" });
+  expect(forwarded).toEqual([true, true]);
+});

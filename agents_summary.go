@@ -559,7 +559,7 @@ func (self *harnessAgent) deliverWorkPlanReminder(ctx context.Context, newMessag
 		return self.leafNodeId
 	}()
 	now := self.harness.clock.Now()
-	entry := NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), leaf, now,
+	entry := NewHarnessPiCustomMessageEntry(self.entryIds.next(), leaf, now,
 		agentWorkPlanReminderType, agentWorkPlanReminderText, false)
 	if err := self.journalWith(ctx, entry, nil, false, ""); err != nil {
 		self.harness.log.Warningf("[harness]a work plan reminder was not journaled: %v", err)

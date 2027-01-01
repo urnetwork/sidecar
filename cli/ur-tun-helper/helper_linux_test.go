@@ -63,11 +63,17 @@ type testKernel struct {
 // where that isn't 0, as Linux finds it (fib_rules_lookup, fib_table_lookup): rule by rule in their order, the main
 // table's own last. A bound socket passes over the routes of other interfaces. 0 is no way at all.
 func (self *testKernel) way(to string, bound int) int {
+	return self.wayToPort(to, bound, 443)
+}
+
+// A packet for a particular port. A more specific split vpn rule
+// ahead of the tunnel continues to select that vpn's own table.
+func (self *testKernel) wayToPort(to string, bound int, port uint16) int {
 	address := netip.MustParseAddr(to)
 	rules := append(slices.Clone(self.heldRules), heldRule{rule: rule{Ipv6: address.Is6(), Priority: 32766, Table: unix.RT_TABLE_MAIN}})
 	slices.SortStableFunc(rules, func(a, b heldRule) int { return cmp.Compare(a.Priority, b.Priority) })
 	for _, rule := range rules {
-		if rule.Ipv6 != address.Is6() {
+		if rule.Ipv6 != address.Is6() || rule.Table == dnsTable && port != 53 {
 			continue
 		}
 		var best *heldRoute
@@ -163,7 +169,7 @@ func (self *testKernel) address(index int, address netip.Addr, on bool) error {
 }
 
 func (self *testKernel) route(route route, on bool) error {
-	where := map[uint32]string{unix.RT_TABLE_MAIN: "main", ownTable: "own"}[route.Table]
+	where := map[uint32]string{unix.RT_TABLE_MAIN: "main", ownTable: "own", dnsTable: "dns"}[route.Table]
 	if route.Index == 0 {
 		where += " throw"
 	}
@@ -179,10 +185,10 @@ func (self *testKernel) route(route route, on bool) error {
 			return unix.EEXIST
 		}
 		kind := map[bool]uint8{true: unix.RTN_THROW, false: unix.RTN_UNICAST}[route.Index == 0]
-		self.held = append(self.held, heldRoute{route: route, protocol: protocol, kind: kind})
+		self.held = append(self.held, heldRoute{route: route, protocol: route.owner(), kind: kind})
 		return nil
 	}
-	if at < 0 || self.held[at].route != route || self.held[at].protocol != protocol {
+	if at < 0 || self.held[at].route != route || self.held[at].protocol != route.owner() {
 		return unix.ESRCH
 	}
 	self.held = slices.Delete(self.held, at, at+1)
@@ -367,8 +373,8 @@ func testSet(defaultTraffic bool) *tunhelper.Set {
 		Routes:         []netip.Prefix{netip.MustParsePrefix("100.72.0.0/16")},
 		Zones:          []string{"plum.ur.network"},
 		Resolver:       netip.MustParseAddr("100.72.0.53"),
-		DefaultTraffic: defaultTraffic,
-		Keep:           []netip.Addr{netip.MustParseAddr("198.51.100.53"), netip.MustParseAddr("2001:db8::53"), netip.MustParseAddr("fe80::1")},
+		DefaultTraffic: defaultTraffic, TunnelDns: defaultTraffic,
+		Keep: []netip.Addr{netip.MustParseAddr("198.51.100.53"), netip.MustParseAddr("2001:db8::53"), netip.MustParseAddr("fe80::1")},
 	}
 }
 
@@ -410,10 +416,12 @@ func TestDefaultTrafficGoesOnWholeAndComesOffWhole(t *testing.T) {
 	if done := caller.set(testSet(true)); !reflect.DeepEqual(done, &tunhelper.Done{Names: true, DefaultTraffic: tunhelper.DefaultOn}) {
 		t.Fatalf("done %+v", done)
 	}
-	if !slices.Equal(kernel.asked, []string{
-		"+main 100.72.0.0/16", "+own 0.0.0.0/0", "+own ::/0", "+own throw 198.51.100.53/32", "+own throw 2001:db8::53/128",
-		"+rule 32762 ipv6 false", "+rule 32763 ipv6 false", "+rule 32762 ipv6 true", "+rule 32763 ipv6 true",
-	}) {
+	routes := []string{"+main 100.72.0.0/16", "+own 0.0.0.0/0", "+own ::/0", "+dns 0.0.0.0/0", "+dns ::/0"}
+	for _, local := range tunhelper.LocalRoutes() {
+		routes = append(routes, "+own throw "+local.String())
+	}
+	routes = append(routes, "+rule 32762 ipv6 false", "+rule 32763 ipv6 false", "+rule 32762 ipv6 true", "+rule 32763 ipv6 true")
+	if !slices.Equal(kernel.asked, routes) {
 		t.Fatalf("asked %q", kernel.asked)
 	}
 	kernel.asked = nil
@@ -424,10 +432,11 @@ func TestDefaultTrafficGoesOnWholeAndComesOffWhole(t *testing.T) {
 	if done := caller.set(testSet(false)); done.DefaultTraffic != "" {
 		t.Fatalf("done %+v", done)
 	}
-	if !slices.Equal(kernel.asked, []string{
-		"-rule 32763 ipv6 true", "-rule 32762 ipv6 true", "-rule 32763 ipv6 false", "-rule 32762 ipv6 false",
-		"-own throw 2001:db8::53/128", "-own throw 198.51.100.53/32", "-own ::/0", "-own 0.0.0.0/0",
-	}) {
+	reverse := []string{}
+	for _, operation := range slices.Backward(routes[1:]) {
+		reverse = append(reverse, "-"+operation[1:])
+	}
+	if !slices.Equal(kernel.asked, reverse) {
 		t.Fatalf("asked %q", kernel.asked)
 	}
 	if err := caller.end(); err != nil {
@@ -579,7 +588,10 @@ func TestOneTunnelCarriesDefaultTraffic(t *testing.T) {
 		t.Fatalf("done %+v", done)
 	}
 	defer secondCaller.open().Close()
-	other := &tunhelper.Set{DefaultTraffic: true}
+	other := testSet(true)
+	other.Addresses = []netip.Addr{netip.MustParseAddr("100.74.3.7")}
+	other.Routes = []netip.Prefix{netip.MustParsePrefix("100.74.0.0/16")}
+	other.Resolver = netip.MustParseAddr("100.74.0.53")
 	ruleCount := len(kernel.heldRules)
 	if done := secondCaller.set(other); done.DefaultTraffic != tunhelper.DefaultHalfInUse || len(kernel.heldRules) != ruleCount {
 		t.Fatalf("done %+v, rules %v", done, kernel.heldRules)
@@ -620,8 +632,7 @@ func TestNextRunTakesOffWhatACrashLeft(t *testing.T) {
 }
 
 // The root cause of traffic beside the tunnel while systemd-networkd starts: it takes off every rule that isn't its own or
-// the kernel's. Nobody has to hear of it, and no moment passes: the rules stay. The throws go, and what kept its own way
-// goes into the tunnel, not beside it, until ur's next set.
+// the kernel's. The fixed local prefixes and the dns rule have to stay too.
 func TestNothingLeavesBesideTheTunnelWhenNetworkdStarts(t *testing.T) {
 	helper, kernel := newTestHelper(t, true)
 	caller := callTestHelper(t, helper)
@@ -629,11 +640,11 @@ func TestNothingLeavesBesideTheTunnelWhenNetworkdStarts(t *testing.T) {
 	caller.set(testSet(true))
 	const out, in = 4, testTunnelIndex
 	kernel.requireWays(t, "with default traffic", map[string]int{
-		"203.0.113.9": in, "2001:db8:9::9": in, "198.51.100.53": out, "2001:db8::53": out, "192.0.2.77": out,
+		"203.0.113.9": in, "2001:db8:9::9": in, "198.51.100.53": in, "2001:db8::53": in, "192.0.2.77": in, "10.1.2.3": out, "fd00::a": out,
 	})
 	kernel.networkdStarts()
 	kernel.requireWays(t, "after networkd's start", map[string]int{
-		"203.0.113.9": in, "2001:db8:9::9": in, "198.51.100.53": in, "2001:db8::53": in, "192.0.2.77": out,
+		"203.0.113.9": in, "2001:db8:9::9": in, "198.51.100.53": in, "2001:db8::53": in, "192.0.2.77": in, "10.1.2.3": out, "fd00::a": out,
 	})
 	if way := kernel.way("203.0.113.9", out); way != out {
 		t.Errorf("ur's own socket goes by interface %d", way)
@@ -641,7 +652,7 @@ func TestNothingLeavesBesideTheTunnelWhenNetworkdStarts(t *testing.T) {
 	if done := caller.set(testSet(true)); done.DefaultTraffic != tunhelper.DefaultOn || done.FailedCount != 0 {
 		t.Fatalf("done %+v", done)
 	}
-	kernel.requireWays(t, "after ur's next set", map[string]int{"203.0.113.9": in, "198.51.100.53": out, "2001:db8::53": out})
+	kernel.requireWays(t, "after ur's next set", map[string]int{"203.0.113.9": in, "198.51.100.53": in, "2001:db8::53": in})
 }
 
 // The root cause of traffic beside the tunnel each time a computer changes its network: between the two it has no default
@@ -665,7 +676,7 @@ func TestNothingLeavesBesideTheTunnelBetweenTwoNetworks(t *testing.T) {
 	if done := caller.set(testSet(true)); done.DefaultTraffic != tunhelper.DefaultOn {
 		t.Fatalf("done %+v", done)
 	}
-	wants["198.51.100.53"], wants["2001:db8::53"] = next, next
+	wants["198.51.100.53"], wants["2001:db8::53"] = testTunnelIndex, testTunnelIndex
 	kernel.requireWays(t, "after ur's next set", wants)
 	if done := caller.set(testSet(false)); done.DefaultTraffic != "" {
 		t.Fatalf("done %+v", done)
@@ -706,8 +717,12 @@ func TestRulesThatAreGoneGoOnAgain(t *testing.T) {
 	if done := caller.set(testSet(true)); done.DefaultTraffic != tunhelper.DefaultOn || done.FailedCount != 0 {
 		t.Fatalf("done %+v", done)
 	}
-	if !slices.Equal(kernel.asked, []string{"+own throw 198.51.100.53/32", "+own throw 2001:db8::53/128",
-		"+rule 32763 ipv6 false", "+rule 32762 ipv6 true", "+rule 32763 ipv6 true"}) {
+	restored := []string{}
+	for _, local := range tunhelper.LocalRoutes() {
+		restored = append(restored, "+own throw "+local.String())
+	}
+	restored = append(restored, "+rule 32763 ipv6 false", "+rule 32762 ipv6 true", "+rule 32763 ipv6 true")
+	if !slices.Equal(kernel.asked, restored) {
 		t.Fatalf("asked %q", kernel.asked)
 	}
 }
@@ -736,14 +751,6 @@ func TestWhatOthersHaveStaysTheirs(t *testing.T) {
 	requireNothingLeft(t, kernel, before)
 }
 
-func testPrefixes(texts ...string) []netip.Prefix {
-	prefixes := []netip.Prefix{}
-	for _, text := range texts {
-		prefixes = append(prefixes, netip.MustParsePrefix(text))
-	}
-	return prefixes
-}
-
 func TestAnotherAccountIsNotHeard(t *testing.T) {
 	if os.Getuid() == 0 {
 		t.Skip("root is heard whoever the tunnel is for")
@@ -751,7 +758,7 @@ func TestAnotherAccountIsNotHeard(t *testing.T) {
 	helper, kernel := newTestHelper(t, false)
 	helper.uid += 1
 	caller := callTestHelper(t, helper)
-	caller.send(&tunhelper.Hello{Protocol: tunhelper.Protocol, Open: true})
+	// The helper rejects the peer before reading a hello. Wait for that rejection.
 	if err := caller.wait(); err == nil || err.Error() != "another account called" || kernel.packets != nil {
 		t.Fatalf("%v", err)
 	}
@@ -1108,12 +1115,12 @@ func TestFormerOwnerCannotWithdrawSuccessorsRules(t *testing.T) {
 	h, k := newTestHelper(t, true)
 	first := &tunnel{helper: h, index: testTunnelIndex}
 	next := &tunnel{helper: h, index: testTunnelIndex + 1}
-	want := &tunhelper.Set{DefaultTraffic: true, Keep: []netip.Addr{netip.MustParseAddr("198.51.100.53")}}
+	want := testSet(true)
 	if first.set(want).DefaultTraffic != tunhelper.DefaultOn {
 		t.Fatal("setup")
 	}
 	k.refuse = func(what string) bool {
-		return what == "-rule 32763 ipv6 false" || what == "-own throw 198.51.100.53/32"
+		return what == "-rule 32763 ipv6 false" || what == "-own throw 10.0.0.0/8"
 	}
 	if got := first.set(&tunhelper.Set{}); got.FailedCount != 2 {
 		t.Fatalf("withdraw %+v", got)
@@ -1124,7 +1131,7 @@ func TestFormerOwnerCannotWithdrawSuccessorsRules(t *testing.T) {
 	}
 	first.set(&tunhelper.Set{})
 	first.close()
-	k.requireWays(t, "after handoff", map[string]int{"198.51.100.7": next.index, "198.51.100.53": 4})
+	k.requireWays(t, "after handoff", map[string]int{"198.51.100.7": next.index, "198.51.100.53": next.index, "10.0.0.53": 4})
 	next.close()
 }
 
@@ -1156,7 +1163,7 @@ func TestDisabledIpv6RequiresOnlyIpv4(t *testing.T) {
 	k.disabled = true
 	link := &tunnel{helper: h, index: testTunnelIndex}
 	defer link.close()
-	if got := link.set(&tunhelper.Set{DefaultTraffic: true}); got.DefaultTraffic != tunhelper.DefaultOn || len(k.heldRules) != 2 {
+	if got := link.set(testSet(true)); got.DefaultTraffic != tunhelper.DefaultOn || len(k.heldRules) != 2 {
 		t.Fatalf("%+v rules %v", got, k.heldRules)
 	}
 }
@@ -1231,6 +1238,115 @@ func TestUnreadableThrowStaysRecorded(t *testing.T) {
 	k.unreadable = nil
 	h.clearLeft()
 	requireNothingLeft(t, k, before)
+}
+
+// Renewing host resolvers cannot select an exception in the tunnel's table.
+// Narrower public routes in main must not win the first lookup.
+func TestFullTunnelNameRoute(t *testing.T) {
+	helper, kernel := newTestHelper(t, true)
+	kernel.held = append(kernel.held, testHeld(unix.RT_TABLE_MAIN, "198.51.100.0/24", 4))
+	before := slices.Clone(kernel.held)
+	caller := callTestHelper(t, helper)
+	defer caller.open().Close()
+	wanted := testSet(true)
+	for _, address := range []string{"198.51.100.53", "2001:db8::53", "10.0.0.53"} {
+		wanted.Keep = []netip.Addr{netip.MustParseAddr(address)}
+		if done := caller.set(wanted); done.DefaultTraffic != tunhelper.DefaultOn || !done.Names {
+			t.Fatal("full tunnel", done)
+		}
+		if !slices.Contains(kernel.zones, ".") || !slices.Contains(kernel.zones, wanted.Zones[0]) {
+			t.Errorf("zones %v", kernel.zones)
+		}
+		for _, held := range kernel.held {
+			if held.Table == ownTable && held.Index == 0 && held.To.IsSingleIP() && held.To.Contains(wanted.Keep[0]) {
+				t.Errorf("host resolver retained %v", held.To)
+			}
+		}
+		for _, held := range kernel.heldRules {
+			if held.Table == unix.RT_TABLE_MAIN && held.Priority <= ownTableAfter {
+				t.Error("main routes override capture")
+			}
+		}
+	}
+	if done := caller.set(testSet(false)); done.DefaultTraffic != "" || !slices.Equal(kernel.zones, wanted.Zones) {
+		t.Fatal("split DNS", done, kernel.zones)
+	}
+	if err := caller.end(); err != nil {
+		t.Fatal(err)
+	}
+	requireNothingLeft(t, kernel, before)
+}
+
+// A port rule must match dns alone, including on a local subnet. Only
+// a socket bound to the physical link or a prior split vpn rule wins.
+func TestFullTunnelDirectDns(t *testing.T) {
+	helper, kernel := newTestHelper(t, true, testHeld(52, "100.100.100.100/32", 7))
+	kernel.heldRules = []heldRule{{rule: rule{Table: 52, Priority: 5270}, all: true}}
+	caller := callTestHelper(t, helper)
+	defer caller.open().Close()
+	if done := caller.set(testSet(true)); done.DefaultTraffic != tunhelper.DefaultOn || !done.Names {
+		t.Fatal(done)
+	}
+	for _, address := range []string{"192.168.1.1", "100.70.1.11", "fc00::1", "fe80::1"} {
+		if kernel.wayToPort(address, 0, 53) != testTunnelIndex || kernel.wayToPort(address, 0, 54) != 4 || kernel.wayToPort(address, 4, 53) != 4 {
+			t.Errorf("wrong local, resolver or bound route for %s", address)
+		}
+	}
+	if kernel.wayToPort("100.100.100.100", 0, 53) != 7 {
+		t.Error("took another VPN's split resolver")
+	}
+	for _, ipv6 := range []bool{false, true} {
+		wanted := rule{Ipv6: ipv6, Priority: mainFirst, Table: dnsTable}
+		body := ruleBody(wanted)
+		attributes := parseAttributes(body[ruleHeaderByteCount:])
+		got := parseRule(body[:ruleHeaderByteCount], attributes)
+		if !got.is(wanted) || got.all || !got.ours() {
+			t.Fatalf("port rule changed on read, %+v", got)
+		}
+		attributes[unix.FRA_DPORT_RANGE] = number(54<<16 | 53)
+		got = parseRule(body[:ruleHeaderByteCount], attributes)
+		if got.is(wanted) || got.ours() {
+			t.Fatal("accepted a different rule")
+		}
+	}
+	if err := caller.end(); err != nil {
+		t.Fatal(err)
+	}
+	if kernel.wayToPort("192.168.1.1", 0, 53) != 4 || kernel.wayToPort("100.100.100.100", 0, 53) != 7 {
+		t.Fatal("previous routing did not return")
+	}
+}
+
+// Never turn on routes alone, or give up a working route during a
+// temporary resolver failure. A second attempt should repair the pair.
+func TestFullTunnelResolverRepair(t *testing.T) {
+	helper, kernel := newTestHelper(t, true)
+	caller := callTestHelper(t, helper)
+	defer caller.open().Close()
+	wanted := testSet(true)
+	wanted.TunnelDns = false
+	if got := caller.set(wanted); got.DefaultTraffic != tunhelper.DefaultRefused {
+		t.Fatal("accepted an old client", got)
+	}
+	wanted.TunnelDns = true
+	kernel.nameError = unix.EIO
+	if got := caller.set(wanted); got.DefaultTraffic != tunhelper.DefaultRefused || got.Names || len(kernel.heldRules) != 0 {
+		t.Fatal("incomplete setup", got)
+	}
+	for range 2 {
+		kernel.nameError = nil
+		if got := caller.set(wanted); got.DefaultTraffic != tunhelper.DefaultOn || !got.Names {
+			t.Fatal("setup", got)
+		}
+		kernel.nameError = unix.EIO
+		if got := caller.set(wanted); got.DefaultTraffic != tunhelper.DefaultRefused || got.Names || kernel.wayToPort("10.0.0.53", 0, 53) != testTunnelIndex {
+			t.Fatal("lost the DNS rule", got)
+		}
+	}
+	kernel.nameError = nil
+	if err := caller.end(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func testJoined(to string, address string) []heldRoute {

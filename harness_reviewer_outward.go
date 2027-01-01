@@ -17,7 +17,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// QD-2180. A native mail send has a distinct explicit declaration.
+// QD-2180. A native draft has a separate approval path.
 // Its private method stays unavailable to outside tools.
 type harnessMailGate interface {
 	authorizeMail(context.Context, *HarnessCall, *HarnessAuthorizeRequest) (*SidecarOutcome, error)
@@ -132,6 +132,7 @@ func (self *harnessAgent) reviewPreview(request *HarnessAuthorizeRequest) (strin
 		plan := &mailSendPlan{fromAddress: parsed.Action.GetAlias(), recipients: parsed.Action.GetRecipients()}
 		check, err := mailSendAction(draft, plan, DefaultMailSendSettings())
 		if err != nil || !slices.Equal(check.Action.GetBodySha256(), parsed.Action.GetBodySha256()) ||
+			agentMailAction(parsed.Action) && !slices.Equal(check.Bytes, parsed.Bytes) ||
 			draft.Category || len(draft.Cc) != 0 || len(draft.Bcc) != 0 || draft.InReplyTo != "" || draft.ReplySubject != "" || len(draft.References) != 0 || len(draft.Files) != 0 || draft.Uses > 1 ||
 			draft.From != plan.fromAddress || !slices.Equal(draft.To, plan.recipients) {
 			return "", ErrHarnessReviewBlocked

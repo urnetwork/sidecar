@@ -300,7 +300,7 @@ var canonicalActionKindRows = append([]*CanonicalActionKindFields{
 		Kind:             SidecarActionMail,
 		Required:         []protoreflect.FieldNumber{2, 3, 22},
 		Optional:         []protoreflect.FieldNumber{4},
-		Versions:         []uint32{1},
+		Versions:         []uint32{1, canonicalActionVersionAgentMail},
 		TemplateRequired: []protoreflect.FieldNumber{2, 22},
 		TemplateEmpty:    []protoreflect.FieldNumber{3, 4},
 	},

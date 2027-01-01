@@ -1,0 +1,21 @@
+--- a/harness_record_render_test.go
++++ b/harness_record_render_test.go
+@@ -474,7 +474,7 @@
+ 	at := time.UnixMilli(1_800_000_000_000)
+ 	keys := []string{}
+ 	add := func(build func(id string, parentId string) *HarnessPiEntry) {
+-		entry := build(NewHarnessPiEntryId(), args.InputNodeId)
++		entry := build(fmt.Sprintf("%08x", len(keys)+1), args.InputNodeId)
+ 		encoded, err := entry.Json()
+ 		if err != nil {
+ 			b.Fatal(err)
+--- a/evs_verify_format2_test.go
++++ b/evs_verify_format2_test.go
+@@ -726,6 +726,7 @@
+ 	client := &EvsClient{
+ 		args: &EvsClientArgs{Config: func() GkmAuthView { return world.config }}, settings: DefaultEvsSettings(), log: NewNoopLogger(),
+ 	}
++	client.format2Reads = evsNewFormat2Reader()
+ 	verifier := newEvsVerifier(client)
+ 	start := EvsChainStart(world.repoId, world.refId)
+ 	b.ResetTimer()

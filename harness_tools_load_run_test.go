@@ -524,7 +524,7 @@ func TestHarnessToolsLoadReopenCutsAnIncompletePatch(t *testing.T) {
 	}
 	patch := func(parent string, tools ...[]*HarnessPiTool) []*HarnessPiEntry {
 		startId := NewHarnessPiEntryId()
-		entries := harnessPiSystemEntries(startId, nil, tools, now)
+		entries := harnessPiSystemEntries(NewHarnessPiEntryId, startId, nil, tools, now)
 		tail, _ := json.Marshal(entries[len(entries)-1].Id())
 		return append([]*HarnessPiEntry{NewHarnessPiCustomEntry(startId, parent, now, harnessToolsLoadCustomType, tail)}, entries...)
 	}

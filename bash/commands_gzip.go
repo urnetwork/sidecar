@@ -1,3 +1,4 @@
+// Compression, member validation and file replacement for gzip, gunzip and zcat.
 package bash
 
 import (
@@ -6,6 +7,7 @@ import (
 	"cmp"
 	"compress/flate"
 	"context"
+	"crypto/rand"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -128,7 +130,7 @@ func (self *gzipper) stream(ctx context.Context) {
 	if self.lists {
 		content, err := call.hold(call.Stdin)
 		if err == nil {
-			err = self.listContent(content, "stdout")
+			err = self.listContent(ctx, content, "stdout")
 		}
 		if err != nil {
 			self.failRead("stdin", err)
@@ -256,7 +258,7 @@ func (self *gzipper) file(ctx context.Context, name string) {
 	if self.lists {
 		content, err := call.hold(reader)
 		if err == nil {
-			err = self.listContent(content, target)
+			err = self.listContent(ctx, content, target)
 		}
 		if err != nil {
 			self.failRead(name, err)
@@ -289,7 +291,7 @@ func (self *gzipper) replace(ctx context.Context, name string, target string, in
 	call := self.call
 	buffered := bufio.NewReader(reader)
 	if self.unpacks {
-		head, err := readGzipHead(buffered)
+		head, err := readGzipHead(ctx, buffered, call.Settings.HoldByteCount)
 		if err != nil {
 			self.failRead(name, err)
 			return
@@ -304,42 +306,69 @@ func (self *gzipper) replace(ctx context.Context, name string, target string, in
 		if self.named && !head.changed.IsZero() {
 			info = &Info{EntryName: info.Name(), ByteCount: info.Size(), FileMode: info.Mode(), Changed: head.changed}
 		}
-		reader = io.MultiReader(bytes.NewReader(head.bytes), buffered)
 	}
 	if self.verbose {
 		fmt.Fprintf(call.Stderr, "%s:\t", name)
 	}
-	if _, err := call.Files.Lstat(ctx, call.Path(target)); err == nil {
+	// Unlike force in some gzip versions, never erase the archive by restoring its own name.
+	if call.entryPath(ctx, target) == call.entryPath(ctx, name) {
+		self.fail(1, "gzip: %s: input and output are the same file", name)
+		return
+	}
+	output := call.Path(target)
+	destination, err := call.Files.Lstat(ctx, output)
+	if err == nil {
 		if !self.force {
 			self.fail(2, "gzip: %s already exists;\tnot overwritten", target)
 			return
 		}
-		if err := call.Files.Remove(ctx, call.Path(target)); err != nil {
-			self.fail(1, "gzip: %s: %s", target, errorText(err))
+		if destination.IsDir() {
+			self.fail(1, "gzip: %s: %s", target, errorText(ErrIsDirectory))
 			return
 		}
+		// Keep the old destination until the new file is complete and closed.
+		output = path.Join(path.Dir(output), ".gzip-"+rand.Text())
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		self.fail(1, "gzip: %s: %s", target, errorText(err))
+		return
 	}
-	file, err := call.openStream(ctx, target, writeNew)
+	file, err := call.openStream(ctx, output, writeNew)
 	if err != nil {
 		self.fail(1, "gzip: %s: %s", target, errorText(err))
 		return
 	}
-	sizes, err := self.convert(ctx, reader, file, &gzipSizes{name: path.Base(name), changed: info.ModTime()})
-	if closeErr := file.Close(); err == nil {
+	committed := false
+	defer func() {
+		if !committed {
+			_ = call.Files.Remove(context.WithoutCancel(ctx), output)
+		}
+	}()
+	var sizes *gzipSizes
+	if self.unpacks {
+		sizes, err = call.gunzipMembers(ctx, buffered, file, true)
+	} else {
+		sizes, err = self.convert(ctx, reader, file, &gzipSizes{name: path.Base(name), changed: info.ModTime()})
+	}
+	if closeErr := file.Close(); closeErr != nil && (err == nil || err == errGzipTrash) {
 		err = closeErr
 	}
 	if err != nil {
 		self.failRead(name, err)
 		if err != errGzipTrash {
-			// half a file is no file
-			_ = call.Files.Remove(ctx, call.Path(target))
 			return
 		}
 	}
 	if info.Mode().Perm() != 0o644 {
-		_ = call.setModeOf(ctx, target, info.Mode())
+		_ = call.setModeOf(ctx, output, info.Mode())
 	}
-	_ = call.Files.SetTime(ctx, call.Path(target), info.ModTime())
+	_ = call.Files.SetTime(ctx, output, info.ModTime())
+	if output != call.Path(target) {
+		if err := call.Files.Rename(ctx, output, call.Path(target)); err != nil {
+			self.fail(1, "gzip: %s: %s", target, errorText(err))
+			return
+		}
+	}
+	committed = true
 	what := " -- replaced with "
 	if self.keeps {
 		what = " -- created "
@@ -420,73 +449,112 @@ func gzipTo(ctx context.Context, reader io.Reader, writer io.Writer, level int, 
 
 // What stands before a packed content.
 type gzipHead struct {
-	name    string
-	changed time.Time
-	// As it was read.
-	bytes []byte
+	name      string
+	changed   time.Time
+	byteCount int64
 }
 
-func readGzipHead(reader *bufio.Reader) (*gzipHead, error) {
+// Consume one header. Keep only the file name and feed each optional field to the
+// checksum once, including its length or terminating zero.
+func readGzipHead(ctx context.Context, reader *bufio.Reader, limit int64) (*gzipHead, error) {
 	head := &gzipHead{}
-	take := func(count int) ([]byte, error) {
-		data := make([]byte, count)
-		read, err := io.ReadFull(reader, data)
-		head.bytes = append(head.bytes, data[:read]...)
+	var sum uint32
+	var checked bool
+	consume := func(data []byte, err error) error {
+		if err == io.EOF || err == io.ErrUnexpectedEOF {
+			return errGzipEnd
+		}
 		if err != nil {
-			return nil, errGzipEnd
+			return err
 		}
-		return data, nil
-	}
-	word := func() (text string, err error) {
-		for {
-			c, err := take(1)
-			if err != nil || c[0] == 0 {
-				return text, err
-			}
-			text += string(c)
+		if err := ctx.Err(); err != nil {
+			return err
 		}
+		head.byteCount += int64(len(data))
+		if limit < head.byteCount {
+			return errHoldLimit
+		}
+		if checked {
+			sum = crc32.Update(sum, crc32.IEEETable, data)
+		}
+		return nil
 	}
-	mark, err := take(2)
-	if err != nil {
-		return nil, err
+	fixed := make([]byte, gzipHeadByteCount)
+	if _, err := io.ReadFull(reader, fixed[:2]); err != nil {
+		return nil, consume(nil, err)
 	}
-	if mark[0] != 0x1f || mark[1] != 0x8b {
+	if fixed[0] != 0x1f || fixed[1] != 0x8b {
 		return nil, errNotGzip
 	}
-	fixed, err := take(gzipHeadByteCount - 2)
-	if err != nil {
-		return nil, err
+	if _, err := io.ReadFull(reader, fixed[2:]); err != nil {
+		return nil, consume(nil, err)
 	}
-	if fixed[0] != 8 {
+	if fixed[2] != 8 {
 		return nil, errGzipMethod
 	}
-	if seconds := binary.LittleEndian.Uint32(fixed[2:]); seconds != 0 {
+	if seconds := binary.LittleEndian.Uint32(fixed[4:]); seconds != 0 {
 		head.changed = time.Unix(int64(seconds), 0)
 	}
-	flags := fixed[1]
+	flags := fixed[3]
+	checked = flags&2 != 0
+	if err := consume(fixed, nil); err != nil {
+		return nil, err
+	}
 	if flags&4 != 0 {
-		size, err := take(2)
-		if err != nil {
+		size := fixed[:2]
+		_, err := io.ReadFull(reader, size)
+		if err := consume(size, err); err != nil {
 			return nil, err
 		}
-		if _, err := take(int(binary.LittleEndian.Uint16(size))); err != nil {
-			return nil, err
-		}
-	}
-	if flags&8 != 0 {
-		if head.name, err = word(); err != nil {
-			return nil, err
-		}
-		head.name = path.Base(head.name)
-	}
-	if flags&16 != 0 {
-		if _, err := word(); err != nil {
-			return nil, err
+		for left := int(binary.LittleEndian.Uint16(size)); left > 0; {
+			if _, err := reader.Peek(1); err != nil {
+				return nil, consume(nil, err)
+			}
+			n := min(left, reader.Buffered())
+			if err := consume(reader.Peek(n)); err != nil {
+				return nil, err
+			}
+			_, _ = reader.Discard(n)
+			left -= n
 		}
 	}
-	if flags&2 != 0 {
-		if _, err := take(2); err != nil {
+	for _, flag := range []byte{8, 16} {
+		if flags&flag == 0 {
+			continue
+		}
+		var name strings.Builder
+		for {
+			data, err := reader.ReadSlice(0)
+			more := err == bufio.ErrBufferFull
+			if more {
+				err = nil
+			}
+			if err := consume(data, err); err != nil {
+				return nil, err
+			}
+			if flag == 8 {
+				if !more {
+					data = data[:len(data)-1]
+				}
+				name.Write(data)
+			}
+			if !more {
+				break
+			}
+		}
+		if name.Len() != 0 {
+			head.name = path.Base(name.String())
+		}
+	}
+	if checked {
+		checked = false
+		stored := fixed[:2]
+		_, err := io.ReadFull(reader, stored)
+		if err := consume(stored, err); err != nil {
 			return nil, err
+		}
+		if binary.LittleEndian.Uint16(stored) != uint16(sum) {
+			return nil, errGzipSum
 		}
 	}
 	return head, nil
@@ -513,19 +581,36 @@ func (self *countedReader) ReadByte() (byte, error) {
 
 // Unpacks every member of an input. passes lets one that isn't packed through as it is.
 func (self *Call) gunzip(ctx context.Context, reader *bufio.Reader, writer io.Writer, passes bool) (*gzipSizes, error) {
-	sizes, left := &gzipSizes{}, self.Settings.UnpackByteCount
-	if mark, _ := reader.Peek(2); passes && !bytes.Equal(mark, []byte{0x1f, 0x8b}) {
-		_, err := io.Copy(struct{ io.Writer }{writer}, struct{ io.Reader }{reader})
-		return sizes, err
+	if passes {
+		mark, err := reader.Peek(2)
+		if err != nil && err != io.EOF {
+			return nil, err
+		}
+		if !bytes.Equal(mark, []byte{0x1f, 0x8b}) {
+			_, err := io.Copy(struct{ io.Writer }{Writer: writer}, struct{ io.Reader }{Reader: reader})
+			return &gzipSizes{}, err
+		}
 	}
+	return self.gunzipMembers(ctx, reader, writer, false)
+}
+
+// File replacement has already read the first header to choose the destination.
+func (self *Call) gunzipMembers(ctx context.Context, reader *bufio.Reader, writer io.Writer, firstHeadRead bool) (*gzipSizes, error) {
+	sizes, left := &gzipSizes{}, self.Settings.UnpackByteCount
 	for member := 0; ; member++ {
 		if 0 < member {
 			// zeros fill a tape up, and are nothing
 			skipped := false
 			for {
+				if err := ctx.Err(); err != nil {
+					return sizes, err
+				}
 				next, err := reader.Peek(1)
-				if err != nil {
+				if err == io.EOF {
 					return sizes, nil
+				}
+				if err != nil {
+					return sizes, err
 				}
 				if next[0] != 0 {
 					break
@@ -533,7 +618,10 @@ func (self *Call) gunzip(ctx context.Context, reader *bufio.Reader, writer io.Wr
 				skipped = true
 				_, _ = reader.Discard(1)
 			}
-			mark, _ := reader.Peek(2)
+			mark, err := reader.Peek(2)
+			if err != nil && err != io.EOF {
+				return sizes, err
+			}
 			if len(mark) < 2 {
 				return sizes, errGzipEnd
 			}
@@ -541,8 +629,10 @@ func (self *Call) gunzip(ctx context.Context, reader *bufio.Reader, writer io.Wr
 				return sizes, errGzipTrash
 			}
 		}
-		if _, err := readGzipHead(reader); err != nil {
-			return sizes, err
+		if member > 0 || !firstHeadRead {
+			if _, err := readGzipHead(ctx, reader, self.Settings.HoldByteCount); err != nil {
+				return sizes, err
+			}
 		}
 		counted := &countedReader{Reader: reader}
 		unpacked, sum, byteCount := flate.NewReader(counted), crc32.NewIEEE(), int64(0)
@@ -595,20 +685,21 @@ func isUnpacked(reader io.Reader) bool {
 	return err == io.EOF
 }
 
-func (self *gzipper) listContent(content []byte, name string) error {
+// Read the bounded header and trailer for a listing without inflating the payload.
+func (self *gzipper) listContent(ctx context.Context, content []byte, name string) error {
 	reader := bufio.NewReader(bytes.NewReader(content))
-	head, err := readGzipHead(reader)
+	head, err := readGzipHead(ctx, reader, self.call.Settings.HoldByteCount)
 	if err != nil {
 		return err
 	}
-	if len(content) < len(head.bytes)+gzipTailByteCount {
+	if int64(len(content)) < head.byteCount+gzipTailByteCount {
 		return errGzipEnd
 	}
 	if self.named && head.name != "" {
 		name = head.name
 	}
 	tail := content[len(content)-gzipTailByteCount:]
-	plain, heads := int64(binary.LittleEndian.Uint32(tail[4:])), int64(len(head.bytes)+gzipTailByteCount)
+	plain, heads := int64(binary.LittleEndian.Uint32(tail[4:])), head.byteCount+gzipTailByteCount
 	self.packedSum, self.plainSum, self.headSum, self.fileCount = self.packedSum+int64(len(content)), self.plainSum+plain, self.headSum+heads, self.fileCount+1
 	if !self.listed && !self.quiet {
 		if self.verbose {

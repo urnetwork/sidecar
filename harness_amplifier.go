@@ -93,7 +93,7 @@ func (self *harnessAgent) steerAmplifier(ctx context.Context, point *harnessTurn
 		point = active
 	}
 	const kind = harnessGuardCustomType
-	entry := NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), point.leaf, self.harness.clock.Now(), kind, text, false)
+	entry := NewHarnessPiCustomMessageEntry(self.entryIds.next(), point.leaf, self.harness.clock.Now(), kind, text, false)
 	if err := self.appendJournalNode(ctx, entry, nil, false, "", nil); err != nil {
 		return err
 	}

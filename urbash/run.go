@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync"
 	"time"
 
 	"github.com/urnetwork/sidecar/bash"
@@ -36,6 +37,9 @@ type Args struct {
 	Interfaces func(ctx context.Context) ([]*bash.Interface, error)
 	Now        func() time.Time
 	Zone       *time.Location
+	// The caller can ask for the network zone lazily. A run uses
+	// the same answer for dates and the names in its mailbox.
+	OwnZone func() *time.Location
 	// Nil for the defaults.
 	Settings     *Settings
 	BashSettings *bash.Settings
@@ -135,8 +139,20 @@ func (self *Args) prepare(stop func(ctx context.Context, err error)) (evsFiles *
 		return max(status, call.FailFiles("/evs", err))
 	}
 	nameFiles := map[string]bash.Files{"evs": evsFiles, "tmp": self.Temporary}
+	zone := sync.OnceValue(func() *time.Location {
+		if self.OwnZone != nil {
+			if location := self.OwnZone(); location != nil {
+				return location
+			}
+		}
+		if self.Zone != nil {
+			return self.Zone
+		}
+		return time.Local
+	})
 	if self.Mail != nil {
 		mailFiles, beginFiles := NewMailFiles(self.Mail, settings, self.Now), begin
+		mailFiles.zone = zone
 		begin = func() {
 			beginFiles()
 			mailFiles.begin()
@@ -145,7 +161,7 @@ func (self *Args) prepare(stop func(ctx context.Context, err error)) (evsFiles *
 	}
 	return evsFiles, begin, &bash.Args{
 		Settings: bashSettings, Files: bash.NewTreeFiles(bashSettings, nameFiles, self.Now),
-		Dir: dir, Env: self.Env, Name: self.Name, Words: self.Words, IsFile: self.IsFile, Commands: commands, Missing: self.Missing, User: self.User, Host: self.Host, Interfaces: self.Interfaces, Now: self.Now, Zone: self.Zone,
+		Dir: dir, Env: self.Env, Name: self.Name, Words: self.Words, IsFile: self.IsFile, Commands: commands, Missing: self.Missing, User: self.User, Host: self.Host, Interfaces: self.Interfaces, Now: self.Now, OwnZone: zone,
 		Stdin: self.Stdin, Stdout: self.Stdout, Stderr: stderr, Builtins: self.Builtins, Columns: self.Columns, Crashed: self.Crashed,
 	}, nil
 }

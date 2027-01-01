@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/timezone"
 )
 
 // What an outside message tries on a terminal: colour, clearing the screen, a link under another's text, going back over
@@ -549,6 +550,16 @@ func (self *testUrMailSends) reply() *sidecar.DaemonMailOnApprovalReply {
 func (self *testUrMailSends) methods() []*sidecar.DaemonMethod {
 	decode := func(call *sidecar.DaemonCall, params any) error { return decodeUrParams(call, params) }
 	return []*sidecar.DaemonMethod{
+		{Name: sidecar.DaemonMethodMailAgentSend, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			params := &sidecar.DaemonMailAgentSendParams{}
+			if err := decode(call, params); err != nil {
+				return nil, err
+			}
+			if call.Confirmed || params.Text != "Hello" || !slices.Equal(params.To, []string{"ada@sender.example"}) {
+				return nil, sidecar.ErrMailSendInvalid
+			}
+			return &sidecar.DaemonMailSendReply{ApprovalId: &sidecar.Id{0x73}}, nil
+		}},
 		{Name: sidecar.DaemonMethodMailOnApprovalSend, Confirm: true, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 			params := &sidecar.DaemonMailOnApprovalSendParams{}
 			if err := decode(call, params); err != nil {
@@ -614,7 +625,7 @@ func TestUrMailSendTakesAYesOnTheTerminal(t *testing.T) {
 	}
 	openTty := cli.openTty
 	cli.openTty = func() (urTty, error) { return nil, errors.New("no terminal in this test") }
-	if code, _, stderr := send("Hello", "--to=ada@sender.example"); code != urExitFailed || !strings.Contains(stderr, errUrNoTty.Error()) {
+	if code, stdout, stderr := send("Hello", "--to=ada@sender.example"); code != urExitFailed || !strings.Contains(stderr, "waits for approval") || !strings.Contains(stdout, "Nothing sent") {
 		t.Errorf("with no terminal: exit %d, %q", code, stderr)
 	}
 	cli.openTty = openTty
@@ -668,7 +679,7 @@ func TestUrMailSendTakesAYesOnTheTerminal(t *testing.T) {
 // never that a message went out.
 func TestUrMailSaysWhenTheInternetOpens(t *testing.T) {
 	start := time.Now().Add(72 * time.Hour).Truncate(time.Minute)
-	from := start.Local().Format("2006-01-02 15:04")
+	from := start.Local().Format(time.RFC3339)
 	for name, testCase := range map[string]struct {
 		standing *sidecar.AbuseStatus
 		allowed  bool
@@ -714,11 +725,13 @@ func TestUrMailSaysWhenTheInternetOpens(t *testing.T) {
 
 // The same message once more, which the gate answers from its record: ur says that nothing was sent now, and when it was.
 func TestUrMailSendSaysWhenItWasSentBefore(t *testing.T) {
-	at := time.Date(2026, 12, 26, 15, 4, 0, 0, time.Local)
+	at := time.Date(2026, 12, 26, 15, 4, 0, 0, timezone.DeviceLocation())
+	device := &sidecar.TimeZone{Name: timezone.Device(), Location: timezone.DeviceLocation()}
+	local := at.Format(time.RFC3339) + " (" + device.Text() + ")"
 	for _, test := range []struct {
 		sentBefore int64
 		says       string
-	}{{says: "sent\n"}, {sentBefore: at.UnixMilli(), says: "not sent again: this same message was already sent on 2026-12-26 15:04\n"}} {
+	}{{says: "sent\n"}, {sentBefore: at.UnixMilli(), says: "not sent again: this same message was already sent on " + local + "\n"}} {
 		sends := &testUrMailSends{sentBefore: test.sentBefore}
 		cli, terminal := startTestUrMailTerminal(t, newTestUrMailTerminalClient(), sends.methods(), "y")
 		cli.stdin = strings.NewReader("Hello")
@@ -733,7 +746,7 @@ func TestUrMailSendSaysWhenItWasSentBefore(t *testing.T) {
 // nobody is asked nothing and reads no text, and one that also goes to somebody inside names who won't get it.
 func TestUrMailSendSaysBeforeTheTextThatTheInternetIsClosed(t *testing.T) {
 	start := time.Now().Add(72 * time.Hour).Truncate(time.Minute)
-	from := start.Local().Format("2006-01-02 15:04")
+	from := start.Local().Format(time.RFC3339)
 	check := &sidecar.DaemonMethod{Name: sidecar.DaemonMethodMailCheckSend, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 		return &sidecar.DaemonMailSendCheckReply{Domains: []*sidecar.DaemonMailDomainCheck{{Domain: "outside.example"}}}, nil
 	}}

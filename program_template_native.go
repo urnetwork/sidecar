@@ -189,7 +189,7 @@ func (self *programTemplateNative) agentsContainer() (HarnessContainer, error) {
 func templateOfferNames(tree *programTemplateTree) ([]string, error) {
 	// the measured line goes at the end of AGENTS.md (§41.13)
 	written, read := map[string]bool{"agents.md": true}, map[string]bool{}
-	for _, program := range readTemplateRelease(templateReleaseFiles()) {
+	for _, program := range templateDefinitions() {
 		for _, file := range program.Template.Install {
 			written[strings.ToLower(file.Path)] = true
 		}

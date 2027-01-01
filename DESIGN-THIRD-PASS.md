@@ -1290,7 +1290,7 @@ the rest   date cal sleep timeout env printenv yes true false test printf echo w
            nproc tty logname groups
 ```
 
-- **As GNU does it:** the same options, output, messages and exit status, in the C locale, each tested against the GNU command over the same inputs (SHL-9). An option we don't have is refused by name, never ignored.
+- **As GNU does it:** the same options, output, messages and exit status, in the C locale, each tested against the GNU command over the same inputs (SHL-9). An option we don't have is refused by name, never ignored. One deliberate exception protects the only copy of a file. If the name stored in a gzip header resolves to the archive itself, `gunzip -fN` fails with status 1 and keeps the archive. A failed read or checksum also leaves any previous destination intact.
 - **What bash has and ours lacks is refused before the first command runs,** by its line and name: `PIPESTATUS` and `BASHPID`, file numbers above 2, `declare -i`, `coproc`, and `-v` with an array's element. Each would otherwise answer something else in silence, or stop a script halfway.
 - **`jq` keeps the order of names,** as jq does, so that changing one value of a file moves nothing else.
 - **What the tree can't hold** is said plainly. EVS has no owners, modes or device files, so `chown`, `chgrp`, `mkfifo` and `mknod` answer that, and `chmod` takes only what lets a file be read and run (`+x`, `755`, `644`), which every file here already is. A mode that would hide a file is refused, so that no script thinks it did. `shred` names what really erases (`ur evs erase`), and `ln` makes symbolic links alone.

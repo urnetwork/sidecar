@@ -394,7 +394,11 @@ func (self *windowsSystem) names(number int, zones []string, resolver netip.Addr
 	}
 	suffixes := []string{}
 	for _, zone := range zones {
-		suffixes = append(suffixes, "."+zone)
+		if zone == "." {
+			suffixes = append(suffixes, zone)
+		} else {
+			suffixes = append(suffixes, "."+zone)
+		}
 	}
 	if err := errors.Join(
 		key.SetDWordValue("Version", 2),

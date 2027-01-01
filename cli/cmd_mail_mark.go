@@ -69,8 +69,9 @@ func runUrMailCodes(ctx context.Context, cli *urCli, options docopt.Opts) error 
 	if len(reply.Codes) == 0 {
 		cli.printf("no codes came by mail in the last hour\n")
 	}
+	clock := cli.mailClock(ctx, params.Network)
 	for _, code := range reply.Codes {
-		cli.printf("%s\n", sidecar.HarnessSanitizeLine(fmt.Sprintf("%s  %s  %s", code.Code, urMailTime(uint64(max(code.TimeMs, 0))), code.Address)))
+		cli.printf("%s\n", sidecar.HarnessSanitizeLine(fmt.Sprintf("%s  %s  %s", code.Code, clock.message(uint64(max(code.TimeMs, 0))), code.Address)))
 	}
 	return nil
 }
@@ -134,8 +135,9 @@ func runUrMailUnsubscribe(ctx context.Context, cli *urCli, options docopt.Opts) 
 	if where != "" {
 		return &urExitError{code: urExitFailed, err: fmt.Errorf("the list wasn't asked yet: run %s, then this command again", where)}
 	}
+	clock := cli.mailClock(ctx, network)
 	if 0 < reply.AskedBeforeMillis {
-		cli.printf("the list isn't asked again: it was asked on %s\n", urMailTime(uint64(reply.AskedBeforeMillis)))
+		cli.printf("the list isn't asked again: it was asked on %s\n", clock.message(uint64(reply.AskedBeforeMillis)))
 	}
 	words, ok := urMailUnsubscribeWords[reply.State]
 	if !ok {

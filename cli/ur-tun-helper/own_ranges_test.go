@@ -12,6 +12,15 @@ import (
 	"github.com/urnetwork/sidecar/tunhelper"
 )
 
+// Parse the local and tunnel routes used by both platforms.
+func testPrefixes(texts ...string) []netip.Prefix {
+	prefixes := []netip.Prefix{}
+	for _, text := range texts {
+		prefixes = append(prefixes, netip.MustParsePrefix(text))
+	}
+	return prefixes
+}
+
 // The pieces of a range that are left without some addresses, as ur asks for it once it knows the local network.
 func testWithout(whole string, addresses ...string) []netip.Prefix {
 	pieces := testPrefixes(whole)
@@ -115,11 +124,19 @@ func TestTheNetworksOwnRangesBesideALocalNetwork(t *testing.T) {
 			own := newTestOwn(t, vpn, more...)
 			done := own.caller.set(&tunhelper.Set{
 				Addresses: []netip.Addr{netip.MustParseAddr("100.72.3.7"), netip.MustParseAddr("fd12:3456:789a::1")},
-				Own:       testPrefixes(c.own), Routes: c.routes, DefaultTraffic: traffic,
+				Own:       testPrefixes(c.own), Routes: c.routes, DefaultTraffic: traffic, TunnelDns: traffic,
 				Zones: []string{"plum.ur.network"}, Resolver: netip.MustParseAddr("100.72.0.53"),
 			})
 			name := fmt.Sprintf("%s, default traffic %v", c.name, traffic)
-			if done.LeftCount != c.left || done.FailedCount != 0 || done.Names == c.nameless || (done.DefaultTraffic == tunhelper.DefaultOn) != traffic {
+			wantDefault := ""
+			if traffic {
+				wantDefault = tunhelper.DefaultOn
+				if c.nameless {
+					// A tunnel without its resolver can only carry device traffic.
+					wantDefault = tunhelper.DefaultRefused
+				}
+			}
+			if done.LeftCount != c.left || done.FailedCount != 0 || done.Names == c.nameless || done.DefaultTraffic != wantDefault {
 				t.Errorf("%s: %+v", name, done)
 			}
 			if own.named() == c.nameless {

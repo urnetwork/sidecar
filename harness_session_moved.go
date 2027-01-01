@@ -181,8 +181,8 @@ func (self *harnessAgent) onceSessionAsked(ctx context.Context, start func(ctx c
 }
 
 // The last entry of a run whose session went on on deviceId, beside the node of parentKey.
-func newHarnessMovedEntry(runId Id, agentId Id, deviceId Id, parentKey string, at time.Time) (*HarnessPiEntry, error) {
-	return newHarnessActEntry(&harnessActMark{Run: runId, Agent: agentId, Act: NewId(), State: harnessActMoved, Device: &deviceId}, parentKey, at)
+func newHarnessMovedEntry(id string, runId Id, agentId Id, deviceId Id, parentKey string, at time.Time) (*HarnessPiEntry, error) {
+	return newHarnessActEntry(id, &harnessActMark{Run: runId, Agent: agentId, Act: NewId(), State: harnessActMoved, Device: &deviceId}, parentKey, at)
 }
 
 // Ends the run of an agent that closes: its session went on on deviceId.
@@ -193,7 +193,7 @@ func (self *harnessAgent) endMoved(deviceId Id) error {
 // Writes the run's last entry, which mark is.
 func (self *harnessAgent) journalEnd(mark *harnessActMark) error {
 	mark.Run, mark.Agent, mark.Act = self.run.Id(), self.id, NewId()
-	entry, err := newHarnessActEntry(mark, self.turnPoint().leaf, self.harness.clock.Now())
+	entry, err := newHarnessActEntry(self.entryIds.next(), mark, self.turnPoint().leaf, self.harness.clock.Now())
 	if err != nil {
 		return err
 	}
@@ -243,7 +243,9 @@ func (self *Harness) journalMoved(ctx context.Context, open *harnessOpenRun, dev
 	if resumer, ok := self.journal.(harnessRunResumer); ok {
 		resumer.resumed(open.RunId, open.AgentId, open.Model, nodes, recorded)
 	}
-	entry, err := newHarnessMovedEntry(open.RunId, open.AgentId, deviceId, last.Entry.Id(), self.clock.Now())
+	var entryIds harnessEntryIds
+	entryIds.restore(nodes)
+	entry, err := newHarnessMovedEntry(entryIds.next(), open.RunId, open.AgentId, deviceId, last.Entry.Id(), self.clock.Now())
 	if err != nil {
 		return err
 	}

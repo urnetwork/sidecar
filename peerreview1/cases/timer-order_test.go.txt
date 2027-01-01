@@ -1,0 +1,76 @@
+package sidecar
+
+import (
+	"testing"
+	"time"
+)
+
+// Hold AfterFunc just after the fake clock tells the test about its wait.
+type reviewWait struct {
+	*testRevokeWaits
+	resume chan struct{}
+}
+
+func (r *reviewWait) AfterFunc(delay time.Duration, f func()) func() bool {
+	stop := r.testRevokeWaits.AfterFunc(delay, f)
+	<-r.resume
+	return stop
+}
+
+// Exercise only the timer handshake. The writer's wake channel has capacity one.
+// A barrier controls when the callback can signal, like waiting to acquire a lock.
+func TestReviewWakeOrder(t *testing.T) {
+	for _, early := range []bool{true, false} {
+		writer := &recordWriter{wake: make(chan struct{}, 1)}
+		timer := &reviewWait{
+			testRevokeWaits: &testRevokeWaits{
+				identityTestClock: newIdentityTestClock(), set: make(chan time.Duration, 64),
+			},
+			resume: make(chan struct{}),
+		}
+		registered := make(chan struct{})
+		maySignal := make(chan struct{})
+		done := make(chan struct{})
+		go func() {
+			ClockAfterFuncAtAsync(timer, timer.Now().Add(30*time.Second), func() {
+				<-maySignal
+				writer.signal()
+				close(done)
+			})
+			close(registered)
+		}()
+		wait := <-timer.set
+		if wait != 30*time.Second {
+			t.Fatal(wait)
+		}
+		if !early {
+			close(timer.resume)
+			<-registered
+			close(maySignal)
+		}
+		timer.advance(wait)
+		timer.fire()
+		observed := false
+		select {
+		case <-writer.wake:
+			observed = true
+		default:
+		}
+		if early {
+			close(timer.resume)
+			<-registered
+			close(maySignal)
+		}
+		<-done
+		if observed == early {
+			t.Fatalf("early %v, observed on return %v", early, observed)
+		}
+		if !observed {
+			select {
+			case <-writer.wake:
+			default:
+				t.Fatal("no signal by callback completion")
+			}
+		}
+	}
+}

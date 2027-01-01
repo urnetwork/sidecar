@@ -416,7 +416,7 @@ func (self *harnessAgent) changePlan(ctx context.Context, change harnessPlanChan
 	self.stateLock.Lock()
 	leaf := self.leafNodeId
 	self.stateLock.Unlock()
-	entry := NewHarnessPiCustomEntry(NewHarnessPiEntryId(), leaf, at, change.entry, data)
+	entry := NewHarnessPiCustomEntry(self.entryIds.next(), leaf, at, change.entry, data)
 	if err := self.appendJournalNode(ctx, entry, nil, false, "", nil); err != nil {
 		return err
 	}

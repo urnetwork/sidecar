@@ -43,6 +43,8 @@ var errUrTunHelperOld = errors.New("ur tun's helper is older than this ur, so no
 
 // What the helper's half of a system does its own way.
 type urTunHelperHost struct {
+	// The build in the welcome for this connection.
+	build    int
 	settings *urTunSettings
 	// The system's name, which a refusal of its begins with.
 	name string
@@ -88,8 +90,9 @@ type urTunHelperDevice interface {
 	Close() error
 }
 
+var errUrTunNoHelper = errors.New("default traffic needs the current ur tunnel helper for routes and DNS")
+
 var _ urTunNamedInterface = (*urTunHelperInterface)(nil)
-var _ urTunCarvedInterface = (*urTunHelperInterface)(nil)
 var _ urTunTranslatorInterface = (*urTunHelperInterface)(nil)
 
 // A tunnel the helper opened. Its configuration calls are serialized.
@@ -186,6 +189,7 @@ func (self *urTunHelperInterface) askWithLock() (*tunhelper.Done, error) {
 		return nil, errUrTunClosed
 	}
 	wanted := self.wanted
+	wanted.TunnelDns = wanted.DefaultTraffic
 	wanted.Addresses = slices.Clone(wanted.Addresses)
 	if self.ownIpv4.IsValid() && !slices.ContainsFunc(wanted.Addresses, netip.Addr.Is4) && (0 < len(wanted.Routes) || wanted.DefaultTraffic) {
 		wanted.Addresses = append(wanted.Addresses, self.ownIpv4)
@@ -337,7 +341,7 @@ func (self *urTunHelperInterface) SetResolver(resolver netip.Addr, zones []strin
 		}
 	}
 	self.wanted.Zones, self.wanted.Resolver = allowedZones, resolver
-	if len(allowedZones) == 0 {
+	if !tunhelper.AddressAllowed(resolver) {
 		self.wanted.Resolver = netip.Addr{}
 	}
 	done, err := self.askWithLock()
@@ -350,6 +354,10 @@ func (self *urTunHelperInterface) SetResolver(resolver netip.Addr, zones []strin
 // Asks for default traffic, connect's sockets bound first, or for none, and lets them go after. It answers whether the
 // default route rides the tunnel, and why not where it was asked for.
 func (self *urTunHelperInterface) SetExits(exits bool) (bool, error) {
+	// Older readers reject an unknown field by closing the tunnel.
+	if exits && self.host.build < tunhelper.BuildTunnelDns {
+		return false, fmt.Errorf("%w. Run ur tun helper install to update it", errUrTunNoHelper)
+	}
 	rebound, on, err := func() (bool, bool, error) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -357,7 +365,13 @@ func (self *urTunHelperInterface) SetExits(exits bool) (bool, error) {
 		off := func(reason error) (bool, bool, error) {
 			self.wanted.DefaultTraffic = false
 			done, err := self.askWithLock()
-			if done != nil && 0 < done.FailedCount {
+			// The first attempt may have published dns before the
+			// helper refused a route. Keep the binding through rollback.
+			restore := wasOn || self.boundIndex4 != 0 || self.boundIndex6 != 0
+			if restore && done != nil && !done.Names {
+				err = errors.Join(err, errors.New("the tunnel helper could not restore split DNS"))
+			}
+			if done == nil || 0 < done.FailedCount || restore && !done.Names {
 				// a part may still be on, and the daemon's own sockets must go round it
 				self.wanted.DefaultTraffic = wasOn
 				return false, false, errors.Join(reason, err)
@@ -398,6 +412,9 @@ func (self *urTunHelperInterface) SetExits(exits bool) (bool, error) {
 		}
 		switch done.DefaultTraffic {
 		case tunhelper.DefaultOn:
+			if !done.Names {
+				err = errors.Join(err, errors.New("the tunnel helper did not cover ordinary DNS"))
+			}
 			// Older helpers can acknowledge a failed repair. Keep the request and the socket bindings until a clean reply.
 			if err != nil {
 				return rebound || !wasOn, false, errors.Join(err, readErr)
@@ -437,18 +454,6 @@ func (self *urTunHelperInterface) bind(index4 uint32, index6 uint32) bool {
 	self.host.setEgressInterface(index4, index6)
 	self.boundIndex4, self.boundIndex6 = index4, index6
 	return true
-}
-
-// The addresses that keep the host's own way while default traffic rides the tunnel.
-func (self *urTunHelperInterface) SetCarved(addresses []netip.Addr) error {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.wanted.Keep = urTunCarvedHostAddrs(addresses)
-	if !self.wanted.DefaultTraffic {
-		return nil
-	}
-	_, err := self.askWithLock()
-	return err
 }
 
 // The translator's own address and the range of the instances' (urTunTranslatorInterface).

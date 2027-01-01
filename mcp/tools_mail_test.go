@@ -8,7 +8,7 @@
 // returns, fenced, and a failed taint returning nothing; §22.5's small and over-limit mail_read at every MCP version,
 // the reference followed; a mail hit opening its message alone; member mail going at once; every recipient, Bcc
 // included, in the action and the call's entry; a tainted run's send waiting on a fresh, tainted request (TS1); a
-// templated send (owner decision 613); an alias created once under retry; and ur://mail/{alias}'s read, subscribe and
+// refused multi-use request; an alias created once under retry; and ur://mail/{alias}'s read, subscribe and
 // update. MAIL's own client, its outbox and mailcfg writes run in MAIL's tests (mail_send_*_test.go,
 // mail_config_write_test.go); a composed run of these tools on MAIL's client over T2's engines is the review phase's.
 
@@ -225,7 +225,7 @@ func (self *fakeMcpMailClient) Send(ctx context.Context, args *sidecar.MailSendA
 		}
 	}
 	tainted := args.Action.RunId != nil && self.runTainted(*args.Action.RunId)
-	if !tainted && (outside == 0 || outsideApproved) {
+	if !args.ConnectedHarness && !tainted && (outside == 0 || outsideApproved) {
 		return result(sidecar.NewId()), nil
 	}
 	body := sha256.Sum256([]byte(args.Subject + "\r\n" + args.Text))
@@ -376,6 +376,7 @@ func (self *fakeMcpMailClient) hold(read *sidecar.MailReadResult) {
 
 // A tool network with the fake mail client, or an error in place of it.
 type fakeMcpMailNetwork struct {
+	zone *sidecar.TimeZone
 	*fakeMcpToolNetwork
 	mail    *fakeMcpMailClient
 	mailErr error
@@ -502,7 +503,7 @@ func (self *testMailToolEnv) approve(approvalIdText string, uses uint32) sidecar
 	return approvalId
 }
 
-// The six tools carry §16.5's tiers and hints, mail_send takes uses, and the daemon's catalog holds them registered,
+// The six tools carry §16.5's tiers and hints, mail_send refuses uses, and the daemon's catalog holds them registered,
 // none listed unbuilt.
 func TestMailToolTiers(t *testing.T) {
 	env := newTestMailToolEnv(t)
@@ -540,7 +541,7 @@ func TestMailToolTiers(t *testing.T) {
 		if tool.Annotations.ReadOnlyHint != hints[0] || tool.Annotations.OpenWorldHint == nil || *tool.Annotations.OpenWorldHint != hints[1] {
 			t.Errorf("%s's hints %+v", tool.Name, tool.Annotations)
 		}
-		if _, takes := tool.InputSchema.Properties["uses"]; takes != (tool.Name == "mail_send") {
+		if _, takes := tool.InputSchema.Properties["uses"]; takes {
 			t.Errorf("%s takes uses: %v", tool.Name, takes)
 		}
 	}
@@ -879,21 +880,20 @@ func TestMailReadOpensAMailHit(t *testing.T) {
 	wantMcpError(t, env.callTool(conn, "2025-11-25", "mail_read", map[string]any{"hit": "mail-1", "repo": opened.Repo}), McpCodeInvalidArguments, "a hit names what it opens")
 }
 
-// Mail to members alone, in an untainted run, goes at once (W): each recipient delivered, no action handed to the
-// gate, the call bound to the session's run and agent and recorded as a W call.
-func TestMailSendToMembersGoesAtOnce(t *testing.T) {
+// The connected caller identifies its own run and waits for the first
+// member send. The real ledger tests cover subsequent calls and revocation.
+func TestMailSendToMembersAsksFirst(t *testing.T) {
 	env := newTestMailToolEnv(t)
 	conn := env.conn("2025-11-25")
 	out, envelope := testMailData[mcpMailSendOut](t, env.callTool(conn, "2025-11-25", "mail_send", map[string]any{
 		"from_alias": testMailAddress("me"), "to": []string{testMailAddress("ana")}, "cc": []string{testMailAddress("bo")},
 		"subject": "standup", "text": "moved to ten",
 	}))
-	if out.Status != mcpMailStatusSent || out.MessageId == "" || out.ApprovalId != "" || len(out.Recipients) != 2 ||
-		out.Recipients[0].Outcome != "delivered" || !out.SentCopy || out.SentCopyCheck != "unavailable" || envelope.Trust != McpTrustOwn || envelope.Source != "mail:send" {
-		t.Fatalf("the send: %+v, %+v", out, envelope)
+	if out.Status != mcpMailStatusApprovalPending || out.ApprovalId == "" || out.MessageId != "" || len(out.Recipients) != 0 || envelope.Source != "mail:send" {
+		t.Fatal("first mail did not wait for approval")
 	}
-	if gated := env.mail.gated(); len(gated) != 0 {
-		t.Fatalf("a member-only send went to the gate: %d", len(gated))
+	if len(env.mail.gated()) != 1 || env.world.Sink(sidecar.SidecarActionMail).EffectCount() != 0 {
+		t.Fatal("the first request did not go to the gate exactly once")
 	}
 	sent := env.mail.sent()
 	agentId, err := env.tools.ResolveAgentId("builder")
@@ -901,7 +901,7 @@ func TestMailSendToMembersGoesAtOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(sent) != 1 || sent[0].Action.RunId == nil || *sent[0].Action.RunId != env.runId || sent[0].Action.AgentId == nil ||
-		*sent[0].Action.AgentId != agentId || sent[0].Uses != 0 || sent[0].From != testMailAddress("me") {
+		*sent[0].Action.AgentId != agentId || !sent[0].ConnectedHarness || sent[0].Uses != 0 || sent[0].From != testMailAddress("me") {
 		t.Fatalf("what the client got: %+v", sent)
 	}
 	if calls := env.sink.sunk(); len(calls) != 1 || calls[0].toolName != "mail_send" || calls[0].err != nil {
@@ -1006,56 +1006,16 @@ func TestTaintedRunSendNeedsTaintedRequest(t *testing.T) {
 	}
 }
 
-// A templated mail_send (owner decision 613): uses of 3 files a template of the From and every recipient in the
-// mail's place and answers its id; once approved for 3, this mail and two later ones to subsets each spend a use, a
-// fourth asking afresh, and a mail to a recipient outside the template files a request of its own; effects never pass
-// uses (AU1, FS-25's mail count).
-func TestTemplatedMailSendSpendsItsUses(t *testing.T) {
+// Only the person may choose how long the decision stands.
+func TestMailSendRejectsUses(t *testing.T) {
 	env := newTestMailToolEnv(t)
 	conn := env.conn("2025-11-25")
-	recipients := []string{"a@outside.example", "b@outside.example", "c@outside.example"}
-	send := func(to []string, subject string, uses int) *mcpMailSendOut {
-		t.Helper()
-		arguments := map[string]any{"from_alias": testMailAddress("me"), "to": to, "subject": subject, "text": "weekly figures"}
-		if uses != 0 {
-			arguments["uses"] = uses
-		}
-		out, _ := testMailData[mcpMailSendOut](t, env.callTool(conn, "2025-11-25", "mail_send", arguments))
-		return out
+	for _, count := range []int{1, 3} {
+		args := map[string]any{"from_alias": testMailAddress("me"), "to": []string{testMailAddress("ana")}, "subject": "News", "text": "Progress", "uses": count}
+		wantMcpError(t, env.callTool(conn, "2025-11-25", "mail_send", args), McpCodeInvalidArguments, "do not fit")
 	}
-	pending := send(recipients, "week 1", 3)
-	if pending.Status != mcpMailStatusApprovalPending {
-		t.Fatalf("a templated send: %+v", pending)
-	}
-	if sent := env.mail.sent(); sent[0].Uses != 3 {
-		t.Fatalf("the uses the client got: %d", sent[0].Uses)
-	}
-	templateId, _ := sidecar.ParseId(pending.ApprovalId)
-	request := env.world.Log().Request(templateId)
-	if request == nil || !request.Action.Action.GetScope() || request.Request.GetUses() != 3 || len(request.Action.Action.GetBodySha256()) != 0 {
-		t.Fatalf("the filed template: %+v", request)
-	}
-	env.approve(pending.ApprovalId, 3)
-	if first := send(recipients, "week 1", 3); first.Status != mcpMailStatusSent {
-		t.Fatalf("the first mail under the template: %+v", first)
-	}
-	if second := send(recipients[:1], "week 2", 0); second.Status != mcpMailStatusSent {
-		t.Fatalf("a mail to a subset: %+v", second)
-	}
-	if outsider := send([]string{"d@outside.example"}, "week 2", 0); outsider.Status != mcpMailStatusApprovalPending || outsider.ApprovalId == pending.ApprovalId {
-		t.Fatalf("a mail outside the template: %+v", outsider)
-	}
-	if third := send(recipients[1:], "week 3", 0); third.Status != mcpMailStatusSent {
-		t.Fatalf("the third mail: %+v", third)
-	}
-	if fourth := send(recipients[:2], "week 4", 0); fourth.Status != mcpMailStatusApprovalPending || fourth.ApprovalId == pending.ApprovalId {
-		t.Fatalf("a mail past the template's uses: %+v", fourth)
-	}
-	if effects := env.world.Sink(sidecar.SidecarActionMail).EffectCount(); effects != 3 {
-		t.Fatalf("%d sends under 3 uses", effects)
-	}
-	if err := env.world.CheckEffects(true); err != nil {
-		t.Fatal(err)
+	if len(env.mail.sent()) != 0 {
+		t.Fatal("forwarded an agent-selected approval count")
 	}
 }
 
@@ -1320,5 +1280,31 @@ func TestMcpMailReadsNoted(t *testing.T) {
 		if !whole || !strings.HasSuffix(key, "/"+testMailIdOf(read)) {
 			t.Errorf("a read noted %q whole %v", key, whole)
 		}
+	}
+}
+
+// Use the caller's clock, just as the live network does.
+func (self *fakeMcpMailNetwork) TimeZone() *sidecar.TimeZone {
+	return self.zone
+}
+
+// A device fallback must identify itself. Listing and opening a
+// message must retain its sealed instant and original month key.
+func TestMailUsesDeviceTimeUntilTheNetworkHasAZone(t *testing.T) {
+	env := newTestMailToolEnv(t)
+	location := time.FixedZone("Asia/Kolkata", 19800)
+	env.mailNetwork.zone = &sidecar.TimeZone{Name: "Asia/Kolkata", Location: location}
+	entry, message := env.message(testMailAddress("ana"), "a plan", "a note", true)
+	env.mail.setPage("", entry)
+	conn := env.conn("2025-11-25")
+	page, _ := testMailData[mcpMailListOut](t, env.callTool(conn, "2025-11-25", "mail_list", map[string]any{}))
+	if len(page.Messages) != 1 || !strings.Contains(page.TimeZone, "this device's own") {
+		t.Fatal("missing device clock")
+	}
+	id := testMailIdOf(message)
+	read, _ := testMailData[mcpMailReadOut](t, env.callTool(conn, "2025-11-25", "mail_read", map[string]any{"id": id}))
+	want := time.UnixMilli(int64(entry.Entry.GetTime())).In(location).Format(time.RFC3339)
+	if page.Messages[0].Id != id || page.Messages[0].Time != want || read.Time != want || read.TimeZone != page.TimeZone {
+		t.Errorf("list and read times %q and %q, want %q in %q", page.Messages[0].Time, read.Time, want, page.TimeZone)
 	}
 }

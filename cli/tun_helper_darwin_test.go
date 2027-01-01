@@ -150,10 +150,6 @@ func TestTunHelperBindsBeforeDefaultTraffic(t *testing.T) {
 		}
 		return done
 	}
-	resolver := netip.MustParseAddr("198.51.100.53")
-	if err := iface.SetCarved([]netip.Addr{resolver}); err != nil {
-		t.Fatal(err)
-	}
 	if on, err := iface.SetExits(true); !on || err != nil {
 		t.Fatalf("%v, %v", on, err)
 	}
@@ -161,7 +157,7 @@ func TestTunHelperBindsBeforeDefaultTraffic(t *testing.T) {
 		t.Fatal("default traffic was asked for before the binding")
 	}
 	<-world.kicks
-	if got := helper.last(t); !got.DefaultTraffic || !slices.Equal(got.Keep, []netip.Addr{resolver}) {
+	if got := helper.last(t); !got.DefaultTraffic || !got.TunnelDns || len(got.Keep) != 0 {
 		t.Fatalf("asked for %+v", got)
 	}
 	// the same again binds nothing anew and asks once more, for the helper to follow the default route
@@ -222,7 +218,7 @@ func TestTunHelperHoldsDefaultTraffic(t *testing.T) {
 			if wanted.DefaultTraffic {
 				return &tunhelper.Done{DefaultTraffic: word}
 			}
-			return &tunhelper.Done{}
+			return &tunhelper.Done{Names: true}
 		}
 		on, err := iface.SetExits(true)
 		if on || err == nil || want != nil && !errors.Is(err, want) {
@@ -234,7 +230,9 @@ func TestTunHelperHoldsDefaultTraffic(t *testing.T) {
 	}
 }
 
-func TestTunHelperIsNotAskedByRoot(t *testing.T) {
+// Root uses the same policy as the logged-in account. Without the
+// helper its direct interface is available only for private devices.
+func TestTunHelperPrivilegedDefault(t *testing.T) {
 	world, helper := newTestDarwinWorld(t), newTestTunHelper(t)
 	system := testTunHelperSystem(world, helper)
 	system.privileged = func() bool { return true }
@@ -243,11 +241,17 @@ func TestTunHelperIsNotAskedByRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer iface.Close()
-	if _, ok := iface.(*urTunDarwinInterface); !ok {
-		t.Fatalf("root's tunnel is a %T", iface)
+	if calls, opens := helper.counts(); calls != 1 || opens != 1 {
+		t.Fatal("did not use the installed helper")
 	}
-	if calls, _ := helper.counts(); calls != 0 {
-		t.Fatal("root asked the helper")
+	system.socketPath += "x"
+	direct, err := system.Open("ur-test", connect.DefaultTunnelMtu)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer direct.Close()
+	if on, err := direct.SetExits(true); on || !errors.Is(err, errUrTunNoHelper) {
+		t.Fatalf("direct full tunnel %v %v", on, err)
 	}
 }
 
@@ -363,7 +367,7 @@ func TestTunHelperRetainsCaptureOnRepairFailure(t *testing.T) {
 	calls := 0
 	helper.answer = func(wanted *tunhelper.Set) *tunhelper.Done {
 		if !wanted.DefaultTraffic {
-			return &tunhelper.Done{}
+			return &tunhelper.Done{Names: true}
 		}
 		calls++
 		switch calls {
@@ -372,7 +376,7 @@ func TestTunHelperRetainsCaptureOnRepairFailure(t *testing.T) {
 		case 3:
 			return &tunhelper.Done{DefaultTraffic: tunhelper.DefaultOn, FailedCount: 1}
 		}
-		return &tunhelper.Done{DefaultTraffic: tunhelper.DefaultOn}
+		return &tunhelper.Done{DefaultTraffic: tunhelper.DefaultOn, Names: true}
 	}
 	if on, err := iface.SetExits(true); !on || err != nil {
 		t.Fatal(err)

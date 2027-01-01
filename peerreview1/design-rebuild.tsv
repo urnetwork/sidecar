@@ -1,0 +1,13 @@
+commit	build_inputs	DESIGN.md	DESIGN-DEFER.md	method
+c55134a3b99e	299	matches	matches	native --check
+b4dac6fb6f08	299	same inputs	same inputs	identical to c55134a3b99e
+ecd9dbb83495	299	matches	matches	native --check
+944dbe5ba4b1	299	same inputs	same inputs	identical to ecd9dbb83495
+e05822d1c012	211	matches	matches	compared generated files
+160701370dba	196	matches	matches	compared generated files
+160ad8e79664	256	matches	matches	compared generated files
+7801cddc81a9	189	matches	matches	compared generated files
+04f215d6c317	187	matches	matches	compared generated files
+e0c2a5a89abc	198	+29 -11	matches	compared generated files
+edf35a32344c	190	matches	matches	compared generated files
+ea684bb9f7c8	292	+1 -1	matches	compared generated files

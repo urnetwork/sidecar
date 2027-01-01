@@ -156,7 +156,7 @@ row is a test of the suite's own, or of a server package. A test without a row h
 | `feedback` | 1 | 1 |
 | `mxedgehost` | 2 | 2 |
 | `quotahost` | 2 | 2 |
-| `sidecare2e` | 40 | 288 |
+| `sidecare2e` | 41 | 291 |
 | `sidecarhost` | 2 | 2 |
 | `smtpedgehost` | 2 | 2 |
 | `socketshost` | 2 | 2 |
@@ -165,8 +165,10 @@ row is a test of the suite's own, or of a server package. A test without a row h
 | `tlsedgehost` | 2 | 2 |
 <!-- /schedule -->
 
-The tables here and in section 11 come from `sidecare2e/schedule_tables.py`, which reads the schedule. After a change
-of the schedule, `sidecare2e/schedule_tables.py --into <this file>` writes them again.
+The server generates this table, the section 10 inventory summary and the section 11 tables from the same inputs.
+From the server checkout at the candidate revision, run
+`python3 sidecare2e/schedule_tables.py --into ../sidecar/INTEGRATION.md` after a schedule change.
+Use `--check` in place of `--into` to check for drift without writing the plan.
 
 **Build tags.** Every file carries `sidecar_e2e && sidecar_pending`, almost all `sidecar_localstack`. A user row's build
 adds `sidecar_testhooks` and `sidecar_native_s5`, and a row can ask for more. Most user tests carry
@@ -398,7 +400,11 @@ all the end to end integration tests. These tests should tie together the sdk an
 that we can make sure the real flows are working. I want to map out at least 24 end to end integration tests, but
 ideally even more."*
 
-This section plans **619 tests** in 51 areas: 294 P0, 304 P1 and 21 P2. It assumes the first version is all of
+<!-- schedule: overview -->
+The server inventory covers **620 cases** in 51 areas with 295 P0, 304 P1 and 21 P2.
+<!-- /schedule -->
+
+The detailed plan also includes checks outside the server inventory. The first version assumes all of
 DESIGN.md (M0 to M10) and DESIGN-COMPUTE.md (M11 to M16). Each test is one use case from the designs, followed from a
 person's first act to the result they see. Every one has its test since 2026-12-24, and [section
 11](#11-the-schedule-area-by-area) says which are scheduled. A test's "Builds on" line names what it stands on.
@@ -467,7 +473,7 @@ hold and its sources. Thirteen joined later that day for CO-105, Linux updates, 
 updating itself: UPD-1 to UPD-13. UPD-1 to UPD-11 and UPD-13 gate version 0, since entry 17 of the second pass's
 addendum is built before the merge with DESIGN's M6, as the owner decided (CO-107); UPD-12, `ur doctor`'s and the
 uninstall script's part, gates the second pass with entry 8. No test already in INTEGRATION.md changed with them.
-The ten cases of CO-108, Google AI plans, joined on 2026-12-10 and were taken out on 2026-12-27 (DESIGN.md owner decision 1599).
+The ten cases of CO-108, Google AI plans, joined on 2026-12-10 and were taken out on 2026-12-27 (see [the withdrawal in §46](DESIGN-COMPUTE.md#46-google-ai-plans)).
 SITE-7 changed a hold and its sources with them both times, for Antigravity in "Works with", which has its mark "API plans only" again.
 SITE-7 changed its title, steps, holds and sources on 2026-12-31, for the CLI page that the owner approved on 2026-12-29:
 the nine points, the number, "Works with" and the boxes left the page, and the test now holds what the page claims to its
@@ -1931,8 +1937,8 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-105 | Linux updates: ur checks the signed sums and updates itself | [UPD-1](#upd-1), [UPD-2](#upd-2), [UPD-3](#upd-3), [UPD-4](#upd-4), [UPD-5](#upd-5), [UPD-6](#upd-6), [UPD-7](#upd-7), [UPD-8](#upd-8), [UPD-9](#upd-9), [UPD-10](#upd-10), [UPD-11](#upd-11), [UPD-12](#upd-12), [UPD-13](#upd-13) |
 | CO-106 | The owner's answer on direct-call overruns: built in the second pass, on M12b, which until then builds the absorption and the second-mismatch refusal the current design describes | [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-5](#ovr-5) |
 | CO-107 | The owner's answer on Linux updates: built before the merge, with DESIGN's M6, so the first release anyone installs on Linux already updates itself | [UPD-1](#upd-1), [UPD-5](#upd-5), [UPD-11](#upd-11) |
-| CO-108 | Connect a Google AI Ultra plan the way ChatGPT and Grok plans connect: taken out (DESIGN.md owner decision 1599); an open Antigravity session takes a run | [SITE-7](#site-7), [BOT-6](#bot-6) |
-| CO-109 | The owner's answer on Google AI plans, replaced by DESIGN.md owner decision 1599 | [SITE-7](#site-7) |
+| CO-108 | Connecting a Google AI Ultra plan was [retired in §46](DESIGN-COMPUTE.md#46-google-ai-plans). An open Antigravity session can still take a run | [SITE-7](#site-7), [BOT-6](#bot-6) |
+| CO-109 | The owner's answer on Google AI plans, superseded by [the withdrawal in §46](DESIGN-COMPUTE.md#46-google-ai-plans) | [SITE-7](#site-7) |
 | CO-110 | Block Wizard: clean up Burner one sender at a time, and refuse mail from blocked senders | [BW-1](#bw-1), [BW-2](#bw-2), [BW-3](#bw-3), [BW-4](#bw-4), [BW-5](#bw-5), [BW-6](#bw-6), [BW-7](#bw-7), [BW-8](#bw-8), [BW-9](#bw-9), [BW-10](#bw-10), [BW-11](#bw-11), [BW-12](#bw-12), [BW-13](#bw-13), [BW-14](#bw-14), [BW-15](#bw-15), [BW-16](#bw-16) |
 | CO-111 | The owner's answer on Block Wizard: every block bounces, a person's included, refused in the session with the same neutral text, and the sheet that blocks a person says first that they'll be told | [BW-2](#bw-2), [BW-15](#bw-15) |
 | CO-112 | Frontier labs: each route to one named before its first use, and TEE only closing every route sidecar opens to one | [FL-1](#fl-1), [FL-2](#fl-2), [FL-3](#fl-3), [FL-4](#fl-4), [FL-5](#fl-5), [FL-6](#fl-6), [FL-7](#fl-7), [FL-8](#fl-8), [FL-9](#fl-9), [FL-10](#fl-10) |
@@ -18797,7 +18803,7 @@ off stops it; the security page's ends with Create a team.
 
 1. The Bot page's Where your words go lists On your device, In a TEE, Direct, Your own plans, Your own harnesses, Web
    search and URnetwork, in that order.
-2. Your own plans names OpenAI and xAI, and no plan of Google's, since none is offered (DESIGN.md owner decision 1599);
+2. Your own plans lists OpenAI and xAI (see [decision 1707](DESIGN.md#od-1707)).
    Your own harnesses names Anthropic, OpenAI, SpaceXSI, Google and GitHub. Each says that turning Not private off,
    the apps' name for TEE only, stops it.
 3. The security page shows the same table, then Create a team.
@@ -24518,7 +24524,7 @@ runs under `sidecare2e/bounce1-private.sh` alone, in a Linux image that has both
 
 ## 11. The schedule, area by area
 
-*Generated 2026-12-29 from `scheduled-tests.txt` and `user-tests.tsv` by `sidecare2e/schedule_tables.py` (5.2), at the
+*Generated from `scheduled-tests.txt` and `user-tests.tsv` by `sidecare2e/schedule_tables.py` (5.2), at the
 server revision that holds the script. These tables replace the build targets of 2026-12-16, whose assessment of each
 test (what it drives, its harness, what it waited on) is in this file at sidecar `ff4c68448`.*
 
@@ -24542,8 +24548,8 @@ an optimized build's; it passed by itself on such a build of the same day (serve
 That makes 601 planned tests that have passed here and 22 that cannot.
 <!-- /pass -->
 
-That pass was before the two lines of work were joined on 2026-12-27: its plan still held the ten GPLAN cases, none of
-which could pass here, that owner decision 1599 took out (10.1).
+That pass still included the ten GPLAN cases. They could not run here and were
+[retired on 2026-12-27](DESIGN-COMPUTE.md#46-google-ai-plans).
 
 - [11.1](#111-how-to-read-the-tables) says how to read the tables.
 - [11.2](#112-the-counts) counts the cases, variants and tests by area.
@@ -24576,7 +24582,7 @@ which could pass here, that owner decision 1599 took out (10.1).
 | HOME | 13 | 4 | 8 | 1 | 18 | 18 | 55 | 0 | 1 |
 | TEAM | 9 | 3 | 5 | 1 | 9 | 9 | 26 | 0 | 3 |
 | WEB | 6 | 3 | 3 | 0 | 11 | 11 | 16 | 0 | 2 |
-| WASM | 2 | 2 | 0 | 0 | 2 | 2 | 0 | 0 | 1 |
+| WASM | 3 | 3 | 0 | 0 | 3 | 3 | 0 | 0 | 1 |
 | MAIL | 8 | 3 | 4 | 1 | 14 | 14 | 17 | 0 | 3 |
 | NET | 7 | 3 | 4 | 0 | 11 | 11 | 13 | 0 | 0 |
 | REC | 7 | 2 | 5 | 0 | 12 | 12 | 14 | 0 | 6 |
@@ -24622,7 +24628,7 @@ which could pass here, that owner decision 1599 took out (10.1).
 | ATTACH | 17 | 11 | 6 | 0 | 17 | 17 | 4 | 0 | 0 |
 | NOTICE | 14 | 11 | 3 | 0 | 14 | 14 | 2 | 0 | 0 |
 | BOUNCE | 1 | 1 | 0 | 0 | 1 | 1 | 0 | 0 | 0 |
-| **All** | **619** | **294** | **304** | **21** | **709** | **702** | **643** | **30** | **53** |
+| **All** | **620** | **295** | **304** | **21** | **710** | **703** | **643** | **30** | **53** |
 <!-- /schedule -->
 
 The last pass by area, on the build and in the time that the head of this section names. A planned test has passed when
@@ -25665,6 +25671,7 @@ WASM-1 and WASM-14 run on the stack. What holds the others stands with each of t
 | Test | Pri. | Scheduled | Further tests | Not scheduled, and why |
 | --- | --- | --- | --- | --- |
 | [WASM-1](#wasm-1) | P0 | hosted | — | live leg: the phone apps |
+| [WASM-15](#wasm-15) | P0 | hosted | — | — |
 | [WASM-14](#wasm-14) | P0 | default | — | — |
 <!-- /schedule -->
 

@@ -91,3 +91,20 @@ func TestARepositoryCalledMailKeepsItsPlace(t *testing.T) {
 		t.Errorf("%q, %v", stdout, err)
 	}
 }
+
+// Both the thread day and the message time follow the network. The
+// first message here is still on the previous day in Honolulu.
+func TestMailNamesUseTheNetworksDay(t *testing.T) {
+	zone, err := time.LoadLocation("Pacific/Honolulu")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+	_, err = Run(t.Context(), &Args{
+		Evs: newFakeEvs(), Mail: &fakeMail{}, Zone: zone, Now: time.Now,
+		Temporary: bash.NewMemoryFiles(bash.DefaultSettings(), time.Now), Stdout: stdout, Stderr: stderr,
+	}, "head -n 1 /evs/mail/sam/20261218-lamps-for-saturday/20261218-2300-ines-alder.eml")
+	if err != nil || stdout.String() != "Id: 202612/m2\n" || stderr.Len() != 0 {
+		t.Fatalf("mail by the network's date: %q, %q, %v", stdout, stderr, err)
+	}
+}

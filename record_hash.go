@@ -799,6 +799,13 @@ func CheckApprovalDecisionSelection(decision *StoredApprovalDecision, action *St
 	}
 	body := decision.Decision
 	selected := body.GetSelected()
+	if agentMailSessionOffered(action.Action) && protocol.ApprovalVerdict(body.GetDecision()) == protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE &&
+		len(selected) == 1 && selected[0] == 0 && body.GetUses() == 1 {
+		switch protocol.ApprovalChannel(body.GetChannel()) {
+		case protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE, ApprovalChannelUnlock:
+			return nil
+		}
+	}
 	if SidecarActionKind(action.Action.GetKind()) != SidecarActionCalendarWrite {
 		if len(selected) != 0 || body.GetVersion() == approvalDecisionVersionSelected {
 			return fmt.Errorf("%w: a selection on an action of kind %d", ErrRecordStoredInvalid, action.Action.GetKind())

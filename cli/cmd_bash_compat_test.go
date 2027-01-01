@@ -207,7 +207,9 @@ func newTestCompatNetwork(t *testing.T, ctx context.Context, net *sidecartest.Ne
 			self.saved[name] = true
 		}
 	}
-	self.restore()
+	if err := self.restore(); err != nil {
+		t.Fatal(err)
+	}
 	self.socketPath = startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
 		if err := daemon.AddSidecar(networkId, running); err != nil {
 			t.Fatal(err)
@@ -307,30 +309,23 @@ func (self *testCompatNetwork) changed() (names []string, folders []string) {
 	return names, folders
 }
 
-// What EVS has at a file's name, nil for no file.
-func (self *testCompatNetwork) content(name string) []byte {
-	self.t.Helper()
+// One verified read distinguishes files, folders, absence and read failures.
+// An empty file has a non-nil byte slice.
+func (self *testCompatNetwork) content(name string) ([]byte, bool, error) {
 	repo, inner := testCompatPlace(name)
-	content := bytes.Buffer{}
+	var content bytes.Buffer
 	_, err := self.evs.Repo(self.repoIds[repo]).ReadHead(self.ctx, &sidecar.EvsReadArgs{Path: inner}, &content)
-	if errors.Is(err, sidecar.ErrEvsPathAbsent) || err != nil && self.isFolder(name) {
-		return nil
+	if _, folder := sidecar.EvsOtherKind(err); folder || errors.Is(err, sidecar.ErrEvsPathAbsent) {
+		return nil, folder, nil
 	}
 	if err != nil {
-		self.t.Fatalf("%s: %v", name, err)
+		return nil, false, fmt.Errorf("read %s: %w", name, err)
 	}
-	return append([]byte{}, content.Bytes()...)
-}
-
-// Whether EVS has a folder of a name.
-func (self *testCompatNetwork) isFolder(name string) bool {
-	repo, inner := testCompatPlace(name)
-	_, err := self.evs.Repo(self.repoIds[repo]).List(self.ctx, &sidecar.EvsReadArgs{Path: inner})
-	return err == nil
+	return append([]byte{}, content.Bytes()...), false, nil
 }
 
 // Puts the tree back: in EVS only what was saved since, and all of /tmp.
-func (self *testCompatNetwork) restore() {
+func (self *testCompatNetwork) restore() error {
 	self.t.Helper()
 	repoWrites, repoFiles := map[string][]*sidecar.EvsPathWrite{}, map[string][]string{}
 	add := func(name string, write *sidecar.EvsPathWrite) {
@@ -342,19 +337,26 @@ func (self *testCompatNetwork) restore() {
 	for _, name := range names {
 		if one := self.tree[name]; one != nil {
 			add(name, &sidecar.EvsPathWrite{Content: bytes.NewReader(one.content)})
-		} else if self.content(name) != nil {
+		} else if content, _, err := self.content(name); err != nil {
+			return err
+		} else if content != nil {
 			add(name, &sidecar.EvsPathWrite{Remove: true})
 		}
 	}
 	for _, name := range folders {
-		if self.tree[name] == nil && self.isFolder(name) {
+		if self.tree[name] != nil {
+			continue
+		}
+		if _, folder, err := self.content(name); err != nil {
+			return err
+		} else if folder {
 			add(name, &sidecar.EvsPathWrite{Remove: true})
 		}
 	}
 	for repo, writes := range repoWrites {
 		written, err := self.evs.Repo(self.repoIds[repo]).WritePaths(self.ctx, &sidecar.EvsWritePathsArgs{Writes: writes})
 		if err != nil {
-			self.t.Fatalf("put %s back, %q: %v", repo, repoFiles[repo], err)
+			return fmt.Errorf("put %s back, %q: %w", repo, repoFiles[repo], err)
 		}
 		self.stateLock.Lock()
 		for i, name := range repoFiles[repo] {
@@ -362,28 +364,31 @@ func (self *testCompatNetwork) restore() {
 		}
 		self.stateLock.Unlock()
 	}
-	self.restoreTemporary()
+	if err := self.restoreTemporary(); err != nil {
+		return err
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	clear(self.saved)
 	clear(self.changedFolders)
+	return nil
 }
 
-func (self *testCompatNetwork) restoreTemporary() {
-	self.t.Helper()
-	check := func(err error) {
-		if err != nil {
-			self.t.Helper()
-			self.t.Fatal(err)
+// Restore the original modes and modification times in the worker's own folder.
+func (self *testCompatNetwork) restoreTemporary() error {
+	entries, err := os.ReadDir(self.temporary)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if err := os.RemoveAll(filepath.Join(self.temporary, entry.Name())); err != nil {
+			return err
 		}
 	}
-	entries, err := os.ReadDir(self.temporary)
-	check(err)
-	for _, entry := range entries {
-		check(os.RemoveAll(filepath.Join(self.temporary, entry.Name())))
-	}
 	root, folders := self.tree["/tmp"], []string{}
-	check(os.Chmod(self.temporary, root.mode.Perm()))
+	if err := os.Chmod(self.temporary, root.mode.Perm()); err != nil {
+		return err
+	}
 	for _, name := range slices.Sorted(maps.Keys(self.tree)) {
 		inner, ok := strings.CutPrefix(name, "/tmp/")
 		if !ok {
@@ -392,25 +397,35 @@ func (self *testCompatNetwork) restoreTemporary() {
 		place, one := filepath.Join(self.temporary, filepath.FromSlash(inner)), self.tree[name]
 		switch {
 		case one.link != "":
-			check(os.Symlink(one.link, place))
+			if err := os.Symlink(one.link, place); err != nil {
+				return err
+			}
 			continue
 		case one.mode.IsDir():
-			check(os.Mkdir(place, one.mode.Perm()))
+			if err := os.Mkdir(place, one.mode.Perm()); err != nil {
+				return err
+			}
 			folders = append(folders, name)
 			continue
 		}
-		check(os.WriteFile(place, one.content, one.mode.Perm()))
-		check(os.Chtimes(place, one.changed, one.changed))
+		if err := os.WriteFile(place, one.content, one.mode.Perm()); err != nil {
+			return err
+		}
+		if err := os.Chtimes(place, one.changed, one.changed); err != nil {
+			return err
+		}
 	}
 	for _, name := range slices.Backward(folders) {
 		place, one := filepath.Join(self.temporary, filepath.FromSlash(strings.TrimPrefix(name, "/tmp/"))), self.tree[name]
-		check(os.Chtimes(place, one.changed, one.changed))
+		if err := os.Chtimes(place, one.changed, one.changed); err != nil {
+			return err
+		}
 	}
-	check(os.Chtimes(self.temporary, root.changed, root.changed))
+	return os.Chtimes(self.temporary, root.changed, root.changed)
 }
 
 // Runs a case's script as ur bash -c does, and answers what came out and what it left.
-func (self *testCompatNetwork) run(script string) *compat.Answer {
+func (self *testCompatNetwork) run(script string) (*compat.Answer, error) {
 	self.t.Helper()
 	cli, stdout, stderr := newTestUrCli(self.socketPath)
 	cli.settings.ScriptTemporary, cli.settings.ScriptFolder = self.temporary, compat.StartFolder
@@ -418,41 +433,48 @@ func (self *testCompatNetwork) run(script string) *compat.Answer {
 	cli.settings.ScriptTimeout = 2 * time.Minute
 	// the person is there, and says yes to a removal of many files
 	cli.openTty = func() (urTty, error) { return &testTty{lines: slices.Repeat([]string{"yes"}, 10)}, nil }
+	began := time.Now()
 	status := cli.main(self.ctx, []string{"ur", "bash", "-c", script})
+	commandTime := time.Since(began)
+	readback := time.Now()
+	defer func() {
+		elapsed := time.Since(readback)
+		if commandTime+elapsed > 3*time.Second {
+			self.t.Logf("%s\\ncommand %s, readback %s", script, commandTime, elapsed)
+		}
+	}()
 	answer := &compat.Answer{Stdout: compat.Text(stdout.Bytes()), Stderr: compat.Text(stderr.Bytes()), Status: status}
 	after := maps.Clone(self.before)
 	names, folders := self.changed()
-	for _, name := range names {
-		if delete(after, name); self.isFolder(name) {
-			after[name] = "folder"
-		} else if content := self.content(name); content != nil {
-			after[name] = compat.FileText(content)
+	for _, name := range slices.Concat(names, folders) {
+		delete(after, name)
+		content, folder, err := self.content(name)
+		if err != nil {
+			return nil, err
 		}
-	}
-	for _, name := range folders {
-		if delete(after, name); self.isFolder(name) {
+		if folder {
 			after[name] = "folder"
-		} else if content := self.content(name); content != nil {
+		} else if content != nil {
 			after[name] = compat.FileText(content)
 		}
 	}
 	maps.DeleteFunc(after, func(name string, _ string) bool { return strings.HasPrefix(name, "/tmp/") })
 	local, err := bash.NewLocalFiles(self.temporary)
 	if err != nil {
-		self.t.Fatal(err)
+		return nil, err
 	}
 	defer local.Close()
 	files := bash.NewTreeFiles(bash.DefaultSettings(), map[string]bash.Files{"tmp": local}, time.Now)
 	if err := compat.Unlock(self.ctx, files, "/tmp"); err != nil {
-		self.t.Fatalf("%s\nleft /tmp unreadable: %v", script, err)
+		return nil, fmt.Errorf("read /tmp: %w", err)
 	}
 	found, err := compat.Snapshot(self.ctx, files, "/tmp")
 	if err != nil {
-		self.t.Fatalf("%s\nleft /tmp unreadable: %v", script, err)
+		return nil, fmt.Errorf("read /tmp: %w", err)
 	}
 	maps.Copy(after, found)
 	answer.Changes = compat.Changes(self.before, self.keepable(after))
-	return answer
+	return answer, nil
 }
 
 // The names of a tree that EVS can keep: a folder that is made comes with its first file.
@@ -658,39 +680,66 @@ type testCompatPart struct {
 	scriptEntries map[string]*compat.Entry
 }
 
-// Runs a part's cases, and says how many differ for each reason, and how many for none.
-func (self *testCompatNetwork) runPart(part *testCompatPart, out *os.File) (whyCounts map[string]int, differs int) {
-	started := time.Now()
-	whyCounts = map[string]int{}
-	for _, one := range part.cases {
-		entry := part.scriptEntries[one.Script]
-		began := time.Now()
-		why, difference := self.judge(one.Script, cmp.Or(entry.Ours, entry.Real), self.run(one.Script))
-		took := time.Since(began)
-		for tried := 1; difference != "" && tried < compat.TryCount(one.Script); tried += 1 {
-			self.t.Logf("again, since it goes by moments: %s\n%s", one.Script, difference)
-			self.restore()
-			why, difference = self.judge(one.Script, cmp.Or(entry.Ours, entry.Real), self.run(one.Script))
-		}
-		if why != "" {
-			whyCounts[why] += 1
-		}
-		if difference != "" {
-			differs += 1
-			if out != nil {
-				fmt.Fprintf(out, "%s, %s\n%s\n=> %s\n\n", one.Command, one.Class, one.Script, difference)
-			}
-			self.t.Errorf("%s, %s\n%s\n%s", one.Command, one.Class, one.Script, difference)
-		}
-		if 3*time.Second < took {
-			self.t.Logf("%s\ntook %s", one.Script, took)
-		}
-		self.restore()
-	}
-	self.t.Logf("%s: %d cases in %s, %d differ", part.name, len(part.cases), time.Since(started).Round(time.Millisecond), differs)
-	return whyCounts, differs
+// One attempted case, including any failure to put its network back. A retry
+// that stops before comparison keeps the last comparison that did finish.
+type testCompatResult struct {
+	part            string
+	number          int
+	one             *compat.Case
+	completed       bool
+	why, difference string
+	err             error
 }
 
+// Report every attempted case before the worker can retire its network.
+func (self *testCompatNetwork) runPart(part *testCompatPart, results chan<- *testCompatResult, running *sync.RWMutex) error {
+	started := time.Now()
+	for index, one := range part.cases {
+		entry := part.scriptEntries[one.Script]
+		result := &testCompatResult{part: part.name, number: index + 1, one: one}
+		// A timed script compares events before a fixed deadline. Give it
+		// the shared engines alone, including during restore. Keep ordinary
+		// file operations parallel and the command deadlines unchanged.
+		func() {
+			tries := compat.TryCount(one.Script)
+			lock := running.RLocker()
+			if tries > 1 {
+				lock = running
+			}
+			lock.Lock()
+			defer lock.Unlock()
+			for tried := 1; ; tried++ {
+				answer, err := self.run(one.Script)
+				if err != nil {
+					result.err = err
+					break
+				}
+				result.why, result.difference = self.judge(one.Script, cmp.Or(entry.Ours, entry.Real), answer)
+				result.completed = true
+				begin := time.Now()
+				if err := self.restore(); err != nil {
+					result.err = fmt.Errorf("restore: %w", err)
+					break
+				}
+				if elapsed := time.Since(begin); elapsed > 3*time.Second {
+					self.t.Logf("%s case %d restore took %s", part.name, index+1, elapsed)
+				}
+				if result.difference == "" || tried >= tries {
+					break
+				}
+				self.t.Logf("again, since it goes by moments: %s\n%s", one.Script, result.difference)
+			}
+		}()
+		results <- result
+		if result.err != nil {
+			return result.err
+		}
+	}
+	self.t.Logf("%s: %d cases in %s", part.name, len(part.cases), time.Since(started).Round(time.Millisecond))
+	return nil
+}
+
+// Only this goroutine reports failures and owns the report file and totals.
 func TestUrBashDoesAsTheRealOnesOverANetwork(t *testing.T) {
 	families, err := compat.ReadFamilies(testCompatFolder)
 	if err != nil {
@@ -719,9 +768,14 @@ func TestUrBashDoesAsTheRealOnesOverANetwork(t *testing.T) {
 	if *testCompatScript != "" {
 		network := <-networks
 		for script := range strings.SplitSeq(*testCompatScript, "\n---\n") {
-			answer := network.run(script)
+			answer, err := network.run(script)
+			if err != nil {
+				t.Fatal(err)
+			}
 			t.Logf("%s\nprinted\n%s\nsaid\n%s\nended with %d, and left %q", script, answer.Stdout, answer.Stderr, answer.Status, answer.Changes)
-			network.restore()
+			if err := network.restore(); err != nil {
+				t.Fatal(err)
+			}
 		}
 		return
 	}
@@ -732,7 +786,8 @@ func TestUrBashDoesAsTheRealOnesOverANetwork(t *testing.T) {
 		}
 		defer out.Close()
 	}
-	parts := make(chan *testCompatPart, 1024)
+	var selected []*testCompatPart
+	scheduled := 0
 	for _, family := range families {
 		scriptEntries, err := family.Entries()
 		if err != nil {
@@ -743,33 +798,69 @@ func TestUrBashDoesAsTheRealOnesOverANetwork(t *testing.T) {
 			at += 1
 			part := &testCompatPart{name: fmt.Sprintf("%s/%d", strings.TrimSuffix(filepath.Base(family.Path), ".txt"), at), cases: cases, scriptEntries: scriptEntries}
 			if *testCompatOnly == "" || *testCompatOnly == part.name {
-				parts <- part
+				selected = append(selected, part)
+				scheduled += len(cases)
 			}
 		}
 	}
+	if scheduled == 0 {
+		t.Fatalf("no cases selected for %q", *testCompatOnly)
+	}
+	parts := make(chan *testCompatPart, len(selected))
+	for _, part := range selected {
+		parts <- part
+	}
 	close(parts)
-	countLock, allCounts, caseCount, failCount := sync.Mutex{}, map[string]int{}, 0, 0
-	group := sync.WaitGroup{}
+	results := make(chan *testCompatResult)
+	var group sync.WaitGroup
+	var running sync.RWMutex
 	for range testCompatNetworkCount {
 		group.Go(func() {
-			// what a network can't go on after fails the test, and ends its share of the parts
 			network := <-networks
 			for part := range parts {
-				whyCounts, differs := network.runPart(part, out)
-				countLock.Lock()
-				caseCount, failCount = caseCount+len(part.cases), failCount+differs
-				for why, count := range whyCounts {
-					allCounts[why] += count
+				if err := network.runPart(part, results, &running); err != nil {
+					return
 				}
-				countLock.Unlock()
 			}
 		})
 	}
-	group.Wait()
+	go func() {
+		group.Wait()
+		close(results)
+	}()
+	allCounts := map[string]int{}
+	attempted, completed, differs, interrupted := 0, 0, 0, 0
+	for result := range results {
+		attempted++
+		if result.completed {
+			completed++
+		}
+		if result.why != "" {
+			allCounts[result.why]++
+		}
+		one := result.one
+		if result.difference != "" {
+			differs++
+			if out != nil {
+				if _, err := fmt.Fprintf(out, "%s, %s\n%s\n=> %s\n\n", one.Command, one.Class, one.Script, result.difference); err != nil {
+					t.Errorf("write difference: %v", err)
+				}
+			}
+			t.Errorf("%s case %d, %s, %s\n%s\n%s", result.part, result.number, one.Command, one.Class, one.Script, result.difference)
+		}
+		if result.err != nil {
+			interrupted++
+			t.Errorf("%s stopped at case %d, %s\n%s\n%v", result.part, result.number, one.Command, one.Script, result.err)
+		}
+	}
 	reasonCount := 0
 	for _, why := range slices.Sorted(maps.Keys(allCounts)) {
 		reasonCount += allCounts[why]
 		t.Logf("%d differ: %s", allCounts[why], why)
 	}
-	t.Logf("%d cases, %d the same, %d different for these reasons, %d for none", caseCount, caseCount-reasonCount-failCount, reasonCount, failCount)
+	t.Logf("%d scheduled, %d attempted, %d completed, %d unfinished, %d unrun, %d interrupted groups", scheduled, attempted, completed, attempted-completed, scheduled-attempted, interrupted)
+	t.Logf("%d cases, %d the same, %d different for these reasons, %d for none", completed, completed-reasonCount-differs, reasonCount, differs)
+	if completed != scheduled {
+		t.Errorf("%d scheduled comparisons did not finish", scheduled-completed)
+	}
 }

@@ -1,0 +1,392 @@
+trial	finished_utc	working_module	survey	mode	operation	exit	go_pass	go_fail	go_skip	js_summary	js_pass	js_fail	js_skip	js_cancel	js_todo	note
+acceptance	2027-01-01T01:54:05Z	build/all/acceptance	first	branch	Go tests	124										Time limit before package result. R08 is a separate focused selector check.
+agenda-cli	2027-01-01T02:41:28Z	sidecar/cli	first	branch	Go tests	0	11	0	1							""
+agenda-root	2027-01-01T02:38:35Z	sidecar	first	branch	Go tests	1	92	1	1							HTTP worker nested build failed. See worker-host.
+agents-icons	2027-01-01T03:34:10Z	sidecar	first	branch	Go tests	0	13	0	0							""
+android-go	2027-01-01T02:14:06Z	android	first	branch	Go tests	1										Incomplete command included tests without companion Go sources. See android-local.
+android-local	2027-01-01T02:23:24Z	android	first	branch	Go tests	0	368	0	0							Root test files with their companion Go sources. No device.
+answer-control	2027-01-01T05:37:22Z	sdk/cgo	first	control	Go tests	0	1	0	0							R50 revised expectation.
+api-agenda	2027-01-01T03:56:10Z	server/api	first	branch	Go tests	1	48	1	0							R36 price fixture.
+api-test-build	2027-01-01T03:36:53Z	server	first	branch	Go test build	0										""
+api-tier-control-build	2027-01-01T05:37:57Z	server	first	control	Go test build	0										R36 revised price fixture.
+api-tier-control	2027-01-01T05:38:34Z	server/api	first	control	Go tests	0	5	0	0							R36 revised price fixture.
+api-tier-default	2027-01-01T03:57:06Z	server/api	first	branch	Go tests	1	4	1	0							R36 price fixture.
+apple-go	2027-01-01T02:14:36Z	apple	first	branch	Go tests	1										Root selection required macOS. See apple-local for the reduced selection.
+apple-local	2027-01-01T02:32:57Z	apple	first	branch	Go tests	1	451	59	11							Excluded two host-only files. Of 59 failures, 13 used unavailable Apple tools for plists or scripts and 46 require a native toolchain. See apple-plists and apple-project.
+apple-plists	2027-01-01T02:39:52Z	apple	first	control	Go tests	1	12	1	0							Portable plist utilities. Project file parsing still needed. See apple-project.
+apple-project	2027-01-01T02:38:04Z	apple	first	control	Go tests	0	1	0	0							Project check with portable parser. No Xcode, hardware build or signing.
+artifact-direct	2027-01-01T01:23:12Z	sdk	first	branch	Packaging	0				TAP	3	0	0	0	0	R11 direct launch.
+artifact-go-pip	2027-01-01T01:22:32Z	sdk	first	branch	Packaging	0										R10 and R11 packaging comparisons. See release notes.
+artifact-npm	2027-01-01T01:23:08Z	sdk	first	branch	Packaging	1				TAP	3	0	0	0	0	R11 three initial Node tests passed. The supervised npm launch did not exit on termination.
+astro-modules	2027-01-01T06:22:22Z	mmm/ur.io/astro	first	branch	Script	0										""
+astro-wasi-import	2027-01-01T06:23:05Z	mmm/ur.io/astro	first	branch	Node	0										""
+bash-path-elsewhere	2027-01-01T04:25:14Z	sidecar/cli	first	control	Go tests	0	10	0	0							R41 alternative temporary root.
+bash-path-normal	2027-01-01T04:25:05Z	sidecar/cli	first	branch	Go tests	1	0	10	0							R41 file path expectation with test temporary directory under /tmp.
+bash-path-other	2027-01-01T04:23:25Z	sidecar/cli	first	control	Go tests	0	1	0	0							R41 alternative temporary root.
+bash-path-tmp	2027-01-01T04:23:33Z	sidecar/cli	first	branch	Go tests	1	0	1	0							R41 file path expectation with test temporary directory under /tmp.
+bash	2027-01-01T01:23:11Z	sidecar	first	branch	Go tests	0	38	0	0							""
+bench-bridge	2027-01-01T07:27:07Z	sidecar	first	probe	Go benchmark	0										Review benchmark on a separate test binary.
+bench-config	2027-01-01T06:48:01Z	sidecar	first	branch	Go benchmark	143										R39 and R55. Six smaller samples. Stopped the 100,000-entry workload under host memory pressure.
+bench-main	2027-01-01T02:31:24Z	sidecar	first	branch	Go benchmark	130										Interrupted. See the individual benchmarks and bench-rest.
+bench-rest	2027-01-01T04:02:56Z	sidecar	first	branch	Go benchmark	1										R30 and R31 render and EVS benchmarks failed.
+budget-build	2027-01-01T04:30:17Z	server	first	probe	Go test build	0										R01 offline allowance simulation. The failure is a review assertion.
+budget-smoke	2027-01-01T04:33:22Z	server/controller	first	probe	Go tests	1	2	1	0							R01 offline allowance simulation. The failure is a review assertion.
+build-merge-full	2027-01-01T01:56:42Z	build/all	first	branch	Go tests	0	13	0	0							""
+build-merge	2027-01-01T01:54:51Z	build/all	first	branch	Go tests	1										Read-only mount prevented the Git fixture. See build-merge-full and pins-full.
+bundle-build	2027-01-01T07:42:14Z	mmm/ur.io/react	first	control	Browser	0										Static Vite bundle using the account and view stubs from the browser harness.
+bundle-verify	2027-01-01T07:42:36Z	mmm/ur.io/react	first	control	Node tests	0				TAP	1	0	0	0	0	Single test on the app fixture bundle. Smoke test for the remaining batches.
+burner-bench	2027-01-01T03:05:34Z	sdk	first	branch	Go benchmark	0										Burner allocation measurement in isolation. Compare sdk-root-00.
+burner-cost	2027-01-01T03:05:03Z	sdk	first	branch	Go tests	0	4	0	0							Burner allocation measurement in isolation. Compare sdk-root-00.
+cache-bound	2027-01-01T03:38:33Z	sidecar	first	branch	Go tests	0	1	0	0							""
+cells-false	2027-01-01T01:22:44Z	tests	first	probe	Script	0										R08 acceptance selection. Success can include zero cells.
+cells	2027-01-01T01:22:27Z	tests	first	probe	Script	0										R08 acceptance selection. Success can include zero cells.
+cgo-generator	2027-01-01T05:30:34Z	sdk/cgo	first	branch	Go tests	1	100	1	6							R50 stale generated C++ expectation.
+changelog-local	2027-01-01T06:58:26Z	build/all	first	branch	Python	0										All eight Python tests passed with a local Git fixture identity.
+changelog	2027-01-01T06:58:12Z	build/all	first	branch	Python	1										Four errors creating synthetic commits. See changelog-local.
+check-docs	2027-01-01T01:25:15Z	sidecar	first	branch	Go tests	0	35	0	0							""
+cli-00	2027-01-01T03:28:20Z	sidecar/cli	first	branch	Go tests	1	711	2	4							R46 daemon cleanup. cli-00 also has R47.
+cli-01	2027-01-01T03:31:46Z	sidecar/cli	first	branch	Go tests	0	333	0	13							""
+cli-02	2027-01-01T04:22:18Z	sidecar/cli	first	branch	Go tests	1	1506	2	8							R41 and R42. See shell-again and bash-path checks.
+cli-03	2027-01-01T04:26:48Z	sidecar/cli	first	branch	Go tests	0	29	0	0							""
+cli-bind	2027-01-01T03:18:22Z	sidecar/cli	first	branch	Go tests	0	4	0	0							""
+cli-fifty	2027-01-01T04:48:11Z	sidecar/cli	first	branch	Go tests	1	0	1	0							R46 daemon cleanup. cli-00 also has R47.
+cli-ten-k	2027-01-01T04:53:38Z	sidecar/cli	first	branch	Go tests	1	0	1	0							R47 10,000 writes. Writer returned an error.
+cmaketest	2027-01-01T01:26:41Z	sdk/packaging	first	branch	Script	0										""
+compute-db-build	2027-01-01T05:38:17Z	server	first	branch	Go test build	0										""
+compute-db-ledger	2027-01-01T05:40:07Z	server/computet3	first	branch	Go tests	0	8	0	0							""
+compute-db-more	2027-01-01T05:46:02Z	server/computet3	first	branch	Go tests	0	58	0	0							""
+compute-matrix-db	2027-01-01T05:40:54Z	server/computet3	first	branch	Go tests	0	17	0	0							""
+compute-matrix	2027-01-01T04:32:43Z	sidecar	first	branch	Go tests	0	85	0	0							""
+connect-adapters	2027-01-01T05:15:58Z	connect	first	branch	Go tests	0	943	0	1							""
+connect-local	2027-01-01T05:49:04Z	connect	first	branch	Go tests	1	219	1	0							The family check requires working dual stack. Only an isolated local network was available.
+connect-log-format	2027-01-01T07:42:44Z	connect	first	branch	Go tests	0	27	0	0							Offline diagnostics formatting cases in Connect.
+controller-home-pending	2027-01-01T07:41:49Z	server/controller	first	branch	Go tests	0	4	0	0							Four first-survey home-log cases in a linked build and fresh database.
+controller-sn-pending	2027-01-01T07:06:37Z	server/controller	first	branch	Go tests	0	1	0	0							The first-survey controller test passed in the linked pending build.
+controller	2027-01-01T02:00:08Z	sidecar/controller	first	branch	Go tests	0	181	0	0							""
+daemon-rules	2027-01-01T02:03:31Z	sidecar	first	branch	Go tests	0	2	0	0							""
+darwin-watch-0	2027-01-01T03:19:29Z	sidecar	first	branch	Go test build	0										""
+darwin-watch-1	2027-01-01T03:21:13Z	sidecar	first	branch	Go test build	0										""
+dashboards-fixtures	2027-01-01T05:45:35Z	server	first	branch	Go tests	0	297	0	0							Git metadata supplied for the same files.
+dashboards	2027-01-01T05:33:42Z	server	first	branch	Go tests	1	282	15	0							Missing Git metadata for a source assertion. See dashboards-fixtures.
+db-check	2027-01-01T01:39:51Z	server	first	branch	Script	0										""
+db-first	2027-01-01T01:39:22Z	server	first	branch	Script	1										Private service hostname preflight failed before testing. See db-check.
+deadline-agenda	2027-01-01T03:18:17Z	sidecar	first	branch	Go tests	0	90	0	0							""
+design-04f215d6c317	2027-01-01T04:08:00Z	sidecar	04f215d6c317	branch	Design rebuild	0										""
+design-160701370dba	2027-01-01T04:00:28Z	sidecar	160701370dba	branch	Design rebuild	0										""
+design-160ad8e79664	2027-01-01T04:01:29Z	sidecar	160ad8e79664	branch	Design rebuild	0										""
+design-7801cddc81a9	2027-01-01T04:02:31Z	sidecar	7801cddc81a9	branch	Design rebuild	0										""
+design-c55134a3b99e	2027-01-01T06:22:04Z	sidecar	c55134a3b99e	branch	Design rebuild	0										""
+design-e05822d1c012	2027-01-01T03:59:07Z	sidecar	e05822d1c012	branch	Design rebuild	0										""
+design-e0c2a5a89abc	2027-01-01T04:08:52Z	sidecar	e0c2a5a89abc	branch	Design rebuild	0										""
+design-ea684bb9f7c8	2027-01-01T04:10:18Z	sidecar	ea684bb9f7c8	branch	Design rebuild	0										""
+design-ecd9dbb83495	2027-01-01T03:58:13Z	sidecar	ecd9dbb83495	branch	Design rebuild	0										""
+design-edf35a32344c	2027-01-01T04:09:26Z	sidecar	edf35a32344c	branch	Design rebuild	0										""
+dial-control	2027-01-01T05:23:42Z	sidecar	first	control	Go tests	1	140	10	0							R28 instrumented flow and connection counts.
+dial-sample	2027-01-01T02:29:02Z	sidecar	first	branch	Go tests	1	113	7	0							R28 isolated repetitions.
+docs-grants	2027-01-01T03:09:15Z	mmm/ur.io/react	first	branch	Node tests	1				TAP	0	1	0	0	0	Page navigation exceeded 30 seconds. This case passed in web-review-docs.
+docs-keyboard-first	2027-01-01T06:22:51Z	mmm/ur.io/react	first	branch	Node tests	1				TAP	0	1	0	0	0	Browser reported zero guide blocks in the keyboard case.
+docs-keyboard-wait	2027-01-01T06:24:54Z	mmm/ur.io/react	first	control	Node tests	0				TAP	1	0	0	0	0	Additional readiness check. All nine blocks already present at first observation.
+egress-go	2027-01-01T01:23:15Z	sdk/egress	first	branch	Go tests	0	7	0	0							""
+egress-helper	2027-01-01T01:23:30Z	sdk/packaging	first	branch	Go tests	1	70	3	2							Three checks required Zig. See packaging.
+ext-app	2027-01-01T01:32:15Z	extension	first	branch	TypeScript check	2										R19 type mismatch in the subscription call, including a forced clean build.
+ext-clean-run	2027-01-01T01:36:46Z	extension	first	branch	Vitest	0				Vitest	884	0	2	0	0	Clean extension suite with unchanged sources. The R19 type check runs separately.
+ext-clean-types	2027-01-01T01:34:51Z	extension	first	branch	TypeScript check	2										R19 type mismatch in the subscription call, including a forced clean build.
+ext-fixed	2027-01-01T01:34:42Z	extension	first	control	TypeScript check	0										R19 only the proposed argument change.
+ext-lint	2027-01-01T01:33:07Z	extension	first	branch	ESLint	1										Three ESLint errors on lines unchanged from the base and one unused directive warning.
+ext-snapshot-clean	2027-01-01T06:49:46Z	extension	first	probe	Vitest	1				Vitest	45	1	0	0	0	R19 added bridge test on the original client call.
+ext-snapshot-control	2027-01-01T06:50:02Z	extension	first	control	Vitest	0				Vitest	46	0	0	0	0	R19 with the proposed one-line change and the new bridge test.
+ext-snapshot-only	2027-01-01T06:50:46Z	extension	first	control	Vitest	0				Vitest	1	0	0	0	0	R19 single edited file mounted over the original clean test directory.
+ext-snapshot-types	2027-01-01T06:51:09Z	extension	first	control	TypeScript check	0										R19 with the proposed one-line change and the new bridge test.
+ext-types	2027-01-01T01:30:36Z	extension	first	branch	TypeScript check	2										R19 type mismatch in the subscription call, including a forced clean build.
+extension	2027-01-01T01:31:58Z	extension	first	branch	Vitest	1				Vitest	878	6	2	0	0	Six menu cases in the first setup. See ext-clean-run.
+firefox-headed	2027-01-01T05:24:20Z	mmm/ur.io/react	first	branch	Node tests	1				TAP	0	1	0	0	0	Headed setup did not complete. See firefox-timed.
+firefox-timed	2027-01-01T05:37:43Z	mmm/ur.io/react	first	control	Node tests	0				TAP	1	0	0	0	0	Extended timing in the browser fixture.
+fixture-lan-build	2027-01-01T06:31:20Z	sdk	first	control	Go test build	0										Local network fixture comparison for the three SDK extender tests.
+fixture-lan-no	2027-01-01T06:41:31Z	sdk	first	control	Go tests	1	0	3	0							Local network fixture comparison for the three SDK extender tests.
+fixture-lan-yes	2027-01-01T06:32:29Z	sdk	first	control	Go tests	0	3	0	0							Local network fixture comparison for the three SDK extender tests.
+fm1-board	2027-01-01T03:09:08Z	sidecar/handoff/fm1	first	branch	Python	0										""
+fm1-scripts	2027-01-01T03:14:18Z	sidecar/handoff/fm1	first	branch	Python	1										21 track-land and seven tip-shard cases lacked external tools. Two search cases lacked rg. See fm1-search.
+fm1-search	2027-01-01T03:14:52Z	sidecar/handoff/fm1	first	branch	Python	0										Search checks with rg supplied.
+fm1-workflows	2027-01-01T03:09:12Z	sidecar/handoff/fm1	first	branch	Node tests	0				TAP	75	0	0	0	0	""
+focus-product	2027-01-01T02:59:01Z	mmm/ur.io/react	first	probe	Node tests	1				TAP	0	1	0	0	0	R29 hidden focus destinations.
+goapp-fifty-engine	2027-01-01T05:00:59Z	sidecar	first	branch	Go tests	0	1	0	0							""
+goapp-fifty	2027-01-01T04:57:33Z	sidecar	first	branch	Go tests	0	1	0	0							""
+goapp-reaper	2027-01-01T06:50:31Z	server/model	first	branch	Go tests	0	1	0	0							R46. Synthetic lease times in the pending profile.
+grafana-inference	2027-01-01T05:26:37Z	server	first	branch	Go tests	1	1	1	0							Missing Git metadata for a source assertion. See dashboards-fixtures.
+gvisor-groups	2027-01-01T04:09:56Z	gvisor	first	branch	Go tests	0	64	0	0							""
+help-export	2027-01-01T06:49:00Z	sidecar/cli	first	branch	Go tests	0	2	0	0							Usage export requested. Compared the 102 roots with help filenames.
+icons-base	2027-01-01T04:01:46Z	goidenticons	base	comparison	Go tests	1	0	1	0							R38 comparison with the base tree.
+icons-delta	2027-01-01T04:01:18Z	goidenticons	first	probe	Go tests	0	1	0	0							R38 measured pixel differences.
+icons-repeat	2027-01-01T01:23:48Z	goidenticons	first	branch	Go tests	1	0	5	0							R38 one differing channel.
+identicons	2027-01-01T04:00:25Z	goidenticons	first	branch	Go tests	1	6	1	0							R38 one differing channel.
+identity	2027-01-01T01:23:33Z	goidenticons	first	branch	Go tests	1	6	1	0							R38 one differing channel.
+install-mmm	2027-01-01T01:24:04Z	mmm/mmm	first	branch	Go tests	0	7	0	0							""
+jj-cli-reference	2027-01-01T05:24:02Z	sidecar/cli	first	branch	Go tests	0	5	0	0							""
+jj-reference	2027-01-01T05:28:56Z	sidecar	first	branch	Go tests	0	19	0	0							""
+js-gen-types	2027-01-01T06:26:50Z	sdk/js	first	branch	Go build	0										""
+js-gen	2027-01-01T04:58:37Z	sdk/js	first	branch	Node tests	1				TAP	43	14	0	0	0	14 generated-file checks shared a Go command timeout.
+js-unit	2027-01-01T04:35:37Z	sdk/js	first	branch	Node tests	0				TAP	883	0	0	0	0	""
+lag-types	2027-01-01T02:03:17Z	sdk/js/lag-cli	first	branch	TypeScript check	0										""
+lag-unit	2027-01-01T02:04:27Z	sdk/js/lag-cli	first	branch	Node tests	0				TAP	40	0	0	0	0	""
+latest-frame-check	2027-01-01T06:06:46Z	linux	second	branch	Build or check	0										""
+latest-linux-budget	2027-01-01T06:06:12Z	linux	second	branch	Build or check	0										""
+latest-positional	2027-01-01T06:52:22Z	sidecar	second	branch	Go tests	0	2	0	0							R43 scanner applied to the second snapshot.
+latest-profile-default	2027-01-01T07:46:31Z	server	second	branch	Go tests	127										The review runner was edited while these builds were queued. Its shell stopped before starting the test. No product verdict.
+latest-sidecar	2027-01-01T07:55:01Z	sidecar	second	branch	Go tests	127										The review runner was edited while these builds were queued. Its shell stopped before starting the test. No product verdict.
+latest-style	2027-01-01T06:15:07Z	sidecar	second	branch	Go tests	0	2	0	0							""
+leg-forward	2027-01-01T06:27:14Z	sidecar	first	branch	Go tests	0	17	0	0							""
+link-count	2027-01-01T02:26:14Z	sidecar	first	branch	Go tests	0	10	0	0							R28 isolated repetitions.
+linux-app-helpers	2027-01-01T02:32:38Z	linux	first	branch	Script	0										""
+linux-appimage-openssl	2027-01-01T02:32:39Z	linux	first	branch	Script	0										""
+linux-balance	2027-01-01T02:33:50Z	linux/tests/insufficient-balance-driver	first	branch	Go tests	0	32	0	0							""
+linux-decimal	2027-01-01T04:57:50Z	linux/app	first	branch	Script	0										Three locale cases passed separately.
+linux-flatpak-runtime	2027-01-01T02:32:45Z	linux	first	branch	Script	0										""
+linux-gsettings	2027-01-01T02:32:46Z	linux	first	branch	Script	0										""
+linux-main	2027-01-01T02:32:16Z	linux	first	branch	Script	0										""
+linux-tarball-apt	2027-01-01T02:32:56Z	linux	first	branch	Script	0										""
+linux-tarball-update	2027-01-01T02:33:37Z	linux	first	branch	Script	0										""
+linux-unit	2027-01-01T04:57:06Z	linux/app	first	branch	Script	0										426 C++ compilation inputs. 3,513 passed, three skipped for locale availability. See linux-decimal.
+linux-urnetwork-exclude	2027-01-01T02:33:38Z	linux	first	branch	Script	0										""
+linux-urnetwork-launcher	2027-01-01T02:33:39Z	linux	first	branch	Script	0										""
+locales-check	2027-01-01T01:29:42Z	localizations	first	branch	Script	0										""
+locales-node	2027-01-01T01:38:03Z	localizations	first	branch	Node tests	0				TAP	287	0	0	0	0	""
+logging-race	2027-01-01T04:38:17Z	glog	first	branch	Go tests	0	49	0	1							""
+logging	2027-01-01T01:23:35Z	glog	first	branch	Go tests	0	50	0	0							""
+long-reader	2027-01-01T03:34:55Z	sidecar	first	branch	Go tests	124	9	0	0							Partial results at process timeout.
+manifest	2027-01-01T01:24:05Z	build/cloud/manifest	first	branch	Go tests	0	8	0	0							""
+many-log	2027-01-01T03:34:23Z	sidecar	first	branch	Go tests	0	8	0	0							""
+matrix-related-bench	2027-01-01T04:58:50Z	sidecar	first	branch	Go tests	0	8	0	0							""
+matrix-related-compute-db	2027-01-01T05:39:11Z	server/computet3	first	branch	Go tests	0	1	0	0							""
+matrix-related-monitor	2027-01-01T05:12:45Z	server	first	branch	Go tests	0	5	0	0							""
+matrix-related-sidecar	2027-01-01T04:58:17Z	sidecar	first	branch	Go tests	0	82	0	0							""
+matrix-related-sidecarhost	2027-01-01T05:16:57Z	server	first	branch	Go tests	0	1	0	0							""
+mcp-copy-control	2027-01-01T02:26:35Z	sidecar	first	control	Go tests	0	3	0	0							R25 revised expectation.
+mcp-env-control	2027-01-01T02:20:52Z	sidecar/mcp	first	control	Go tests	0	1	0	0							R24 environment inventory comparison.
+mcp	2027-01-01T02:17:58Z	sidecar/mcp	first	branch	Go tests	1	986	3	1							R24 environment and R25 wording expectations.
+mdns-current	2027-01-01T07:20:35Z	sidecar	first	probe	Script	1										R57. Ran the launcher through line 77. All five modes stopped before source materialization.
+mdns-historical	2027-01-01T07:20:37Z	sidecar	first	control	Script	0										R57. Restoring test sources matching the manifest passed that stage in all five modes.
+minio-settle	2027-01-01T05:38:06Z	minio	first	branch	Go tests	0	204	0	1							""
+mmm-unit	2027-01-01T01:50:28Z	mmm/mmm	first	branch	Go tests	0	42	0	16							""
+mobileexports-rest	2027-01-01T06:11:52Z	sdk/build	first	branch	Go tests	143	8	0	0							Stopped during resource pressure after eight additional passes. Remaining tests scheduled separately.
+mobileexports	2027-01-01T04:20:20Z	sdk/build	first	branch	Go tests	1	11	0	0							Internal 90-minute Go timeout after 11 completed tests.
+model-unique-exit	2027-01-01T07:46:45Z	server/model	first	branch	Go tests	0	1	0	0							Repeat the unique-exit fixture in a fresh local database.
+named-sidecar-jj	2027-01-01T04:46:00Z	sidecar	first	branch	Go tests	0	29	0	2							""
+named-sidecar-many_long	2027-01-01T04:01:48Z	sidecar	first	branch	Go tests	0	56	0	0							""
+named-sidecar_cli-jj	2027-01-01T04:46:05Z	sidecar/cli	first	branch	Go tests	0	0	0	1							""
+named-sidecar_cli-many_long	2027-01-01T04:22:45Z	sidecar/cli	first	branch	Go tests	0	2	0	0							""
+notice-default	2027-01-01T05:27:43Z	server/controller	first	branch	Go tests	1	0	1	0							R48 default schema fixture.
+notice-pending	2027-01-01T05:25:24Z	server/controller	first	branch	Go tests	0	1	0	0							R48 pending schema comparison.
+operator	2027-01-01T01:23:55Z	operator-core	first	branch	Go tests	0	35	0	0							""
+orderly-check	2027-01-01T03:25:31Z	sidecar	first	branch	Go tests	0	8	0	0							""
+orderly-close	2027-01-01T03:21:25Z	sidecar	first	branch	Go tests	0	18	0	0							""
+ordinary-io	2027-01-01T03:17:57Z	sidecar	first	branch	Go tests	0	15	0	0							""
+origin-chromium-0	2027-01-01T06:52:27Z	mmm/sidecar.ur.io	first	branch	Node tests	0				TAP	33	0	0	0	0	All 14 browser test files on the separate sidecar.ur.io origin, in batches.
+origin-chromium-12	2027-01-01T07:05:47Z	mmm/sidecar.ur.io	first	branch	Node tests	0				TAP	41	0	0	0	0	All 14 browser test files on the separate sidecar.ur.io origin, in batches.
+origin-chromium-4	2027-01-01T06:59:54Z	mmm/sidecar.ur.io	first	branch	Node tests	0				TAP	51	0	0	0	0	All 14 browser test files on the separate sidecar.ur.io origin, in batches.
+origin-chromium-8	2027-01-01T07:01:27Z	mmm/sidecar.ur.io	first	branch	Node tests	0				TAP	21	0	0	0	0	All 14 browser test files on the separate sidecar.ur.io origin, in batches.
+origin-load	2027-01-01T06:51:04Z	mmm/sidecar.ur.io	first	probe	Script	0										Size and tag checks against packed programs. Local gzip and validation.
+origin-unit	2027-01-01T06:49:52Z	mmm/sidecar.ur.io	first	branch	Node tests	0				TAP	194	0	0	0	0	19 key-origin test files, with local fixtures.
+packaging	2027-01-01T01:25:26Z	sdk/packaging	first	branch	Go tests	1	72	1	2							R18 dynamic library path assertion with Zig.
+page-runtime-only	2027-01-01T07:29:14Z	sdk/js	first	probe	Script	0										Paired a fresh copy of wasm_exec.js with Go 1.27.5 using make check_wasm in a distinct output directory.
+page-services	2027-01-01T04:06:39Z	sidecar	first	branch	Go tests	143										Interrupted. See page-services-retry.
+page-worker-host	2027-01-01T07:44:30Z	sidecar	first	branch	Go tests	0	1	0	0							Reran the page worker case with host defaults and one Go build worker.
+pair-net-plain	2027-01-01T03:27:56Z	sidecar	first	branch	Go tests	0	30	0	0							""
+pair-net-sidecar_leaktest	2027-01-01T06:35:56Z	sidecar	first	branch	Go tests	0	30	0	0							""
+pair-net-sidecar_testhooks	2027-01-01T04:53:36Z	sidecar	first	branch	Go tests	0	30	0	0							""
+pairs	2027-01-01T02:05:15Z	sidecar	first	branch	Go tests	0	106	0	0							""
+pairworld	2027-01-01T02:20:29Z	sidecar	first	branch	Go tests	0	3	0	0							""
+pending-controller-agenda	2027-01-01T04:26:29Z	server/controller	first	branch	Go tests	0	24	0	0							""
+pending-controller-build	2027-01-01T04:04:26Z	server	first	branch	Go test build	0										""
+pending-model-agenda	2027-01-01T06:54:02Z	server/model	first	branch	Go tests	0	126	0	0							""
+pending-model-build	2027-01-01T06:43:58Z	server	first	branch	Go test build	0										""
+perf-cli-build	2027-01-01T05:44:02Z	tests/runner/perf	first	branch	Go build	124										Build time limit. Compare perf-cli-output.
+perf-cli-output	2027-01-01T05:47:33Z	tests/runner/perf	first	branch	Go build	0										""
+perf-go-race	2027-01-01T02:00:50Z	tests/runner/perf	first	branch	Go tests	1	551	1	0							The serial check required Git. In perf-go two guard checks also failed at compilation. Compare the perf index, guard and fixture runs.
+perf-go	2027-01-01T01:42:34Z	tests/runner/perf	first	branch	Go tests	1	616	3	0							The serial check required Git. In perf-go two guard checks also failed at compilation. Compare the perf index, guard and fixture runs.
+perf-race-bin	2027-01-01T03:06:43Z	tests/runner/perf	first	branch	Go test build	0										""
+perf-race-guard	2027-01-01T06:25:30Z	tests/runner/perf	first	branch	Go tests	0	2	0	0							""
+perf-race-index	2027-01-01T03:12:22Z	tests/runner/perf	first	branch	Go tests	0	1	0	0							""
+perf-race-real	2027-01-01T06:17:07Z	server	first	branch	Go test build	0										""
+perf-race	2027-01-01T01:26:42Z	tests/runner/perf	first	branch	Go tests	1										Dependency missing from read-only module cache. Retried using the isolated cache.
+perf-regular-bin	2027-01-01T01:53:59Z	tests/runner/perf	first	branch	Go test build	0										""
+perf-regular-guard	2027-01-01T02:58:03Z	tests/runner/perf	first	branch	Go tests	0	2	0	0							""
+perf-regular-index	2027-01-01T01:54:10Z	tests/runner/perf	first	branch	Go tests	0	1	0	0							""
+perf-regular-real	2027-01-01T02:51:58Z	server	first	branch	Go test build	0										""
+perfunit	2027-01-01T01:26:41Z	tests/runner/perf	first	branch	Go tests	1										Dependency missing from read-only module cache. Retried using the isolated cache.
+permissions	2027-01-01T02:02:24Z	sidecar	first	branch	Go tests	0	13	0	0							""
+pins-full	2027-01-01T01:55:14Z	server	first	branch	Go tests	1	1	1	0							R21 build and server lock differ.
+pins	2027-01-01T01:54:50Z	server	first	branch	Go tests	1										Read-only mount prevented the Git fixture. See build-merge-full and pins-full.
+plan-only	2027-01-01T02:28:09Z	server/sidecare2e	first	branch	Script	1										R27 schedule regeneration differs.
+priority-native	2027-01-01T05:10:22Z	sidecar	first	branch	Go tests	0	2	0	0							""
+product_focus-control	2027-01-01T03:05:41Z	mmm/ur.io/react	first	control	Node tests	0				TAP	1	0	0	0	0	R29 closed and open panel comparisons.
+product_focus_open-control	2027-01-01T03:09:44Z	mmm/ur.io/react	first	control	Node tests	0				TAP	1	0	0	0	0	R29 closed and open panel comparisons.
+profile-Subscriber	2027-01-01T04:08:32Z	sidecar	first	branch	Go benchmark	0										""
+profile-ToolOutput	2027-01-01T04:11:21Z	sidecar	first	branch	Go benchmark	0										""
+proxy-groups	2027-01-01T04:13:49Z	proxy	first	branch	Go tests	0	145	0	3							""
+proxy-race	2027-01-01T04:36:35Z	proxy	first	branch	Go tests	0	24	0	0							""
+reader	2027-01-01T02:06:55Z	sidecar	first	branch	Go tests	0	3	0	0							""
+refreshed-plan	2027-01-01T06:00:15Z	server/sidecare2e	second	branch	Script	1										R27 schedule regeneration differs.
+refreshed-source-docs	2027-01-01T05:59:57Z	sidecar	mixed	branch	Go tests	124										Short timer. See latest-style.
+registration-control	2027-01-01T06:36:21Z	server	first	control	Go tests	0	3	0	0							Three registration cases with an IPv4 fixture. Compare server-controller-01.
+reinstall	2027-01-01T01:49:36Z	mmm/mmm	first	probe	Go tests	1	0	1	0							R07 expanded Linux install archive.
+renamed-saygm	2027-01-01T04:32:35Z	sidecar	first	branch	Go tests	0	1	0	0							""
+residency-control	2027-01-01T05:19:53Z	sidecar	first	control	Go tests	0	14	0	0							R23 first survey wording comparison.
+residency	2027-01-01T02:13:41Z	sidecar	first	branch	Go tests	1	13	1	0							R23 retired wording.
+retry-ExtenderBlockReportOverTheRealRoutes	2027-01-01T03:59:19Z	sdk	first	branch	Go tests	1	0	1	0							Local fixture timed out. Compare fixture-lan-yes.
+retry-ExtenderSeedRecoveryReachesTheGatedRelease	2027-01-01T04:11:42Z	sdk	first	branch	Go tests	1	0	1	0							Local fixture timed out. Compare fixture-lan-yes.
+retry-ExtenderSeedRecoveryWithDnsAndControlBlocked	2027-01-01T04:01:23Z	sdk	first	branch	Go tests	1	0	1	0							Local fixture timed out. Compare fixture-lan-yes.
+roots-control-build	2027-01-01T05:19:48Z	sidecar	first	control	Go test build	0										R23 first survey wording comparison.
+routes-default	2027-01-01T06:26:52Z	server/api	first	branch	Go tests	1	0	4	0							R49 four focused checks, same statuses as server-api.
+sc-00	2027-01-01T02:08:40Z	sidecar	first	branch	Go tests	0	3143	0	0							""
+sc-01	2027-01-01T02:11:06Z	sidecar	first	branch	Go tests	1	354	1	0							R23 placement wording.
+sc-02	2027-01-01T02:21:24Z	sidecar	first	branch	Go tests	0	1750	0	3							""
+sc-03	2027-01-01T02:28:28Z	sidecar	first	branch	Go tests	1	1109	1	1							R28 existing connection recheck.
+sc-04	2027-01-01T04:26:13Z	sidecar	first	branch	Go tests	1	2551	1	3							R43 comment check.
+sc-05	2027-01-01T04:56:20Z	sidecar	first	branch	Go tests	0	966	0	0							""
+sc-06	2027-01-01T05:13:52Z	sidecar	first	branch	Go tests	1	2453	3	2							Two cases require a host priority above the minimum. HTTP worker nested build failed. See priority-native and worker-host.
+sc-07	2027-01-01T05:31:32Z	sidecar	first	branch	Go tests	0	1131	0	8							""
+sc-08	2027-01-01T05:59:28Z	sidecar	first	branch	Go tests	0	1787	0	1							""
+sc-09	2027-01-01T06:05:42Z	sidecar	first	branch	Go tests	0	362	0	1							""
+sc-10	2027-01-01T06:20:39Z	sidecar	first	branch	Go tests	1	1840	1	0							Page worker nested build failed. See page-worker-host.
+sc-11	2027-01-01T06:21:09Z	sidecar	first	branch	Go tests	0	45	0	0							""
+sc-12	2027-01-01T06:43:53Z	sidecar	first	branch	Go tests	1	1754	2	0							R54 wake-up ordering and 22 positional literals in acl_save.go. See R43.
+sc-13	2027-01-01T07:41:38Z	sidecar	first	branch	Go tests	0	3926	0	1							""
+sc-14	2027-01-01T07:53:02Z	sidecar	first	branch	Go tests	0	1696	0	0							""
+scale-apps-build	2027-01-01T05:40:22Z	sidecar	first	control	Go test build	1										Wrong module for the nested CLI package. Reissued in the CLI module.
+schedule	2027-01-01T02:29:38Z	server/sidecare2e	first	branch	Script	1										R27 schedule regeneration differs.
+schema-agenda	2027-01-01T05:16:25Z	sidecar	first	branch	Go tests	1	6	0	0							Package exceeded the 80-minute test limit. See schema-direct.
+sdk-aux	2027-01-01T04:52:53Z	sdk	first	branch	Go tests	0	245	0	2							""
+sdk-enrollment	2027-01-01T03:21:30Z	sdk	first	branch	Go tests	0	21	0	0							""
+sdk-estimate-control	2027-01-01T07:35:15Z	sdk	first	control	Go tests	0	150	0	0							R56. Hold the test page's readiness event until the first size read completes.
+sdk-hosted-v4	2027-01-01T06:59:57Z	sdk	first	control	Go tests	0	1	0	0							The isolated SDK interface fixture resolved the manual route precondition.
+sdk-icon-output	2027-01-01T04:02:00Z	sdk	first	branch	Go tests	0	1	0	0							""
+sdk-join-hooks	2027-01-01T06:21:24Z	sdk	first	branch	Go tests	0	24	0	0							""
+sdk-join	2027-01-01T03:21:28Z	sdk	first	branch	Go tests	0	40	0	0							""
+sdk-linux-install	2027-01-01T06:59:34Z	sdk	first	branch	Go tests	0	3	0	0							Linux installer test passed with a writable /var/tmp in the sandbox.
+sdk-page-estimate	2027-01-01T06:59:45Z	sdk	first	branch	Go tests	1	149	1	0							R56. One of 150 repetitions read the correct size before the first call returned.
+sdk-plans	2027-01-01T03:15:20Z	sdk	first	branch	Go tests	0	129	0	0							""
+sdk-root-00	2027-01-01T03:12:01Z	sdk	first	branch	Go tests	1	1398	3	3							Two contract checks needed repository state. See sdk-wire. Four isolated Burner allocation checks passed.
+sdk-root-01	2027-01-01T06:38:14Z	sdk	first	branch	Go tests	1	1552	3	12							Three local extender tests timed out. Compare fixture-lan-yes and fixture-lan-no.
+sdk-root-02	2027-01-01T06:58:46Z	sdk	first	branch	Go tests	1	1496	3	6							Three failures. See sdk-hosted-v4, sdk-linux-install and sdk-page-estimate.
+sdk-root-03	2027-01-01T07:06:46Z	sdk	first	branch	Go tests	0	1215	0	0							""
+sdk-sync	2027-01-01T03:59:32Z	sdk/packaging	first	branch	Go run	0										""
+sdk-team	2027-01-01T03:03:24Z	sdk	first	branch	Go tests	0	41	0	0							""
+sdk-wire	2027-01-01T02:51:33Z	sdk	first	branch	Go tests	0	54	0	0							""
+secondreview-a	2027-01-01T04:17:34Z	sidecar	first	branch	Go tests	0	27	0	0							Earlier review regression selection.
+secondreview-b	2027-01-01T04:18:42Z	sidecar	first	branch	Go tests	124	33	0	0							Time limit with 33 passes observed. See secondreview-complete.
+secondreview-complete	2027-01-01T04:21:33Z	sidecar	first	branch	Go tests	0	57	0	0							Continuation of the earlier review regression selection.
+server-api	2027-01-01T05:22:42Z	server/api	first	branch	Go tests	1	454	6	0							R36 and R49 plus one database lock timeout.
+server-controller-00	2027-01-01T04:56:47Z	server/controller	first	branch	Go tests	0	369	0	60							""
+server-controller-01	2027-01-01T05:44:31Z	server/controller	first	branch	Go tests	1	973	4	5							R48 and three local extender fixture timeouts.
+server-controller-02	2027-01-01T06:12:34Z	server/controller	first	branch	Go tests	0	579	0	19							""
+server-controller-03	2027-01-01T06:35:47Z	server/controller	first	branch	Go tests	0	647	0	8							""
+server-controller-04	2027-01-01T07:03:23Z	server/controller	first	branch	Go tests	1	1610	1	25							One profile-specific test expected a pending migration. See controller-sn-pending and the second survey.
+server-controller-05	2027-01-01T07:12:56Z	server/controller	first	branch	Go tests	1	413	4	3							Four home-log cases expect the pending identity migration. Moved to a tagged file in the second survey.
+server-model-00	2027-01-01T07:43:24Z	server/model	first	branch	Go tests	1	486	1	16							One database preflight timed out. See model-unique-exit.
+sg-api	2027-01-01T02:12:44Z	sidecar	first	branch	Go tests	0	560	0	1							""
+sg-core	2027-01-01T02:55:03Z	sidecar	first	branch	Go tests	1	597	6	0							Six tuning cases needed a writable test directory. See tuning-scratch.
+sg-evs	2027-01-01T06:13:06Z	sidecar	first	branch	Go tests	0	1329	0	0							""
+sg-mail	2027-01-01T05:00:24Z	sidecar	first	branch	Go tests	0	529	0	0							""
+sg-ops	2027-01-01T04:05:05Z	sidecar	first	branch	Go tests	0	2051	0	2							""
+shell-again-search-7	2027-01-01T04:49:33Z	sidecar/cli	first	branch	Go tests	0	1	0	0							""
+shell-again-text-1	2027-01-01T04:26:32Z	sidecar/cli	first	branch	Go tests	1	0	1	0							R42 differential run with incomplete worker output.
+shell-again-text-4	2027-01-01T04:41:12Z	sidecar/cli	first	branch	Go tests	1	0	1	0							R42 differential run with incomplete worker output.
+shell-again-text-5	2027-01-01T04:42:50Z	sidecar/cli	first	branch	Go tests	0	1	0	0							""
+shell-again-values-2	2027-01-01T04:50:14Z	sidecar/cli	first	branch	Go tests	0	1	0	0							""
+shell-compare	2027-01-01T04:49:39Z	sidecar	first	probe	Go tests	0	3	0	0							R42 small focused command comparisons.
+shell-icons	2027-01-01T03:34:02Z	sdk	first	branch	Go tests	0	9	0	0							""
+shell-isolate-1511	2027-01-01T04:56:32Z	sidecar/cli	first	branch	Go tests	0	1	0	0							""
+shell-isolate-1512	2027-01-01T04:51:15Z	sidecar/cli	first	branch	Go tests	0	1	0	0							""
+shell-isolate-1539	2027-01-01T04:55:33Z	sidecar/cli	first	branch	Go tests	0	1	0	0							""
+simultaneous-api	2027-01-01T06:50:19Z	server/api	first	branch	Go tests	0	5	0	0							R49 separate concurrency check. Five isolated repetitions.
+site-real-sdk	2027-01-01T07:43:55Z	mmm/ur.io/react	first	control	Node tests	0				TAP	2	0	0	0	0	Real SDK WASM with a shared development server and longer waits in the page fixtures.
+size-http	2027-01-01T02:30:42Z	sidecar	first	branch	Go tests	0	1	0	0							""
+sn-fixture-retry	2027-01-01T05:29:54Z	sn	first	branch	Go tests	0	31	0	0							Local server fixture rerun.
+sn-mainnet-release-build	2027-01-01T04:41:25Z	sn	first	branch	Go tests	1	95	1	0							The release script required a local Git fixture identity. See sn-release-fixture.
+sn-release-fixture	2027-01-01T04:48:53Z	sn	first	control	Go tests	0	96	0	0							Release fixture rerun.
+sn-server-fixture	2027-01-01T04:37:15Z	sn	first	branch	Go tests	143										Interrupted before test completion. See sn-fixture-retry.
+sn-source-graph	2027-01-01T04:40:55Z	sn	first	branch	Go tests	0	10	0	0							""
+sn-source-prior	2027-01-01T07:24:22Z	sn	first	probe	Script	1										R58. Reversing the supplied dependency patch stopped at the Go version in go.mod.
+sn-source-revision	2027-01-01T07:24:23Z	sn	first	control	Script	0										R58. The updated patch reproduced 212 original files and the full local directory on reapplication.
+soname	2027-01-01T01:28:00Z	sdk/packaging	first	branch	Script	0										""
+storage-plan-pending	2027-01-01T06:50:50Z	server/model	first	branch	Go tests	0	10	0	0							""
+store-plan-pending	2027-01-01T05:25:22Z	server/controller	first	branch	Go tests	0	5	0	0							""
+style-control-0	2027-01-01T04:30:13Z	sidecar	first	branch	Go tests	1	0	1	0							R43 original comments.
+style-control-1	2027-01-01T04:30:47Z	sidecar	first	control	Go tests	0	1	0	0							R43 revised comments.
+team-control	2027-01-01T06:21:34Z	mmm/ur.io/react	first	control	Node tests	0				TAP	4	0	0	0	0	R53 destination and expectation adjusted.
+team-link-control	2027-01-01T06:20:15Z	mmm	first	control	Build or check	0										R53 corrected destination on source.
+team-link	2027-01-01T06:20:14Z	mmm	first	probe	Build or check	1										R53 destination check on source.
+team-original	2027-01-01T06:21:15Z	mmm/ur.io/react	first	branch	Node tests	1				TAP	3	1	0	0	0	R53 CLI heading expectation.
+team-page-wasi	2027-01-01T06:29:29Z	mmm/ur.io/astro	first	probe	Script	1										R53 local Astro response, WASI compiler. The original fragment missed the rendered heading.
+team-site	2027-01-01T06:21:45Z	mmm/ur.io/astro	first	branch	Script	6										Astro native compiler stopped during startup.
+team-url-control	2027-01-01T06:29:50Z	mmm/ur.io/react	first	control	Script	0										R53 corrected destination checked against the same rendered HTML.
+tee-pair	2027-01-01T02:20:04Z	sidecar	first	branch	Go tests	1	0	2	0							R26 test coordination stops at the withdrawal step.
+template-revision	2027-01-01T07:05:27Z	sidecar	first	probe	Go tests	0	3	0	0							R45. Prior bundle and current code. This first fixture assigned the model only to agent one.
+timer-order-race	2027-01-01T06:52:27Z	sidecar	first	probe	Go tests	0	100	0	0							R54 isolated handshake with two forced callback orderings.
+timer-order	2027-01-01T06:40:11Z	sidecar	first	probe	Go tests	0	100	0	0							R54 isolated handshake with two forced callback orderings.
+timer-repeat	2027-01-01T06:40:18Z	sidecar	first	branch	Go tests	0	4	0	0							R54 unchanged timer test, isolated.
+timer-sample	2027-01-01T06:40:31Z	sidecar	first	branch	Go tests	0	60	0	0							R54 unchanged timer test, isolated.
+topic-aclstand	2027-01-01T03:05:37Z	sidecar	first	branch	Go tests	0	13	0	0							""
+topic-calendar	2027-01-01T02:46:31Z	sidecar	first	branch	Go tests	0	223	0	0							""
+topic-export	2027-01-01T03:17:27Z	sidecar	first	branch	Go tests	0	37	0	0							""
+topic-forwarding	2027-01-01T02:47:53Z	sidecar	first	branch	Go tests	0	53	0	0							""
+topic-hosted	2027-01-01T02:48:06Z	sidecar	first	branch	Go tests	0	19	0	0							""
+topic-import	2027-01-01T02:45:12Z	sidecar	first	branch	Go tests	0	234	0	0							""
+topic-interval	2027-01-01T02:45:52Z	sidecar	first	branch	Go tests	0	25	0	0							""
+topic-maildns	2027-01-01T02:45:43Z	sidecar	first	branch	Go tests	0	36	0	0							""
+topic-names	2027-01-01T03:17:09Z	sidecar	first	branch	Go tests	1	139	1	0							Host priority precondition. See priority-native.
+topic-review-guard	2027-01-01T03:06:34Z	sidecar	first	branch	Go tests	0	6	0	0							""
+topic-review	2027-01-01T02:43:33Z	sidecar	first	branch	Go tests	0	125	0	0							""
+topic-ssh	2027-01-01T03:06:30Z	sidecar	first	branch	Go tests	0	64	0	0							""
+tunhelper	2027-01-01T01:23:16Z	sidecar	first	branch	Go tests	0	17	0	0							""
+tuning-scratch	2027-01-01T02:41:18Z	sidecar	first	branch	Go tests	0	16	0	0							Writable test directory.
+tunlinux	2027-01-01T01:23:20Z	sidecar/cli	first	branch	Go tests	1	36	1	0							R17 nondeterministic close in the helper test.
+tunnel-control	2027-01-01T01:24:27Z	sidecar/cli	first	control	Go tests	0	120	0	0							R17 revised test shutdown.
+tunnel-repeat	2027-01-01T01:23:48Z	sidecar/cli	first	branch	Go tests	1	35	85	0							R17 nondeterministic close in the helper test.
+usage-build	2027-01-01T03:48:54Z	server	first	probe	Go test build	0										R20 date boundary check. The failure is a review assertion.
+usage-smoke	2027-01-01T03:52:51Z	server/model	first	probe	Go tests	1	2	1	0							R20 date boundary check. The failure is a review assertion.
+w216-local	2027-01-01T05:19:40Z	server	first	branch	Go tests	0	1	0	0							""
+web-astro-other	2027-01-01T04:41:04Z	mmm/ur.io/react	first	branch	Node tests	0				TAP	180	0	0	0	0	""
+web-browser	2027-01-01T07:41:04Z	mmm/ur.io/react	first	branch	Node tests	124										Three-hour limit. Incomplete TAP output. Several files exceeded the 180 s per-file deadline, some browsers and built assets were unavailable. See tests.md.
+web-cont-377	2027-01-01T05:39:01Z	mmm/ur.io/react	first	branch	Node tests	1				TAP	127	1	0	0	0	Opening the sheet exceeded the wait.
+web-cont-398	2027-01-01T05:59:43Z	mmm/ur.io/react	first	branch	Node tests	0				TAP	179	0	0	0	0	""
+web-cont-419	2027-01-01T06:14:22Z	mmm/ur.io/react	first	branch	Node tests	1				TAP	296	1	0	0	0	R53 CLI heading expectation.
+web-cont-440	2027-01-01T06:26:30Z	mmm/ur.io/react	first	branch	Node tests	0				TAP	201	0	3	0	0	""
+web-cont-461	2027-01-01T06:28:16Z	mmm/ur.io/react	first	branch	Node tests	0				TAP	25	0	0	0	0	""
+web-copy	2027-01-01T01:48:46Z	mmm/ur.io/react	first	branch	Node	0										""
+web-eslint-config	2027-01-01T02:03:38Z	mmm/ur.io/react	first	branch	Node tests	0				TAP	5	0	0	0	0	""
+web-gen-variants	2027-01-01T01:48:49Z	mmm/ur.io/react	first	branch	Script	0										""
+web-gift	2027-01-01T04:21:35Z	mmm/ur.io/react	first	branch	Node tests	0				TAP	1	0	0	0	0	""
+web-help-check	2027-01-01T03:09:50Z	mmm/ur.io/react	first	branch	Node tests	0				TAP	6	0	0	0	0	""
+web-marks	2027-01-01T03:53:14Z	mmm/ur.io/react	first	branch	Node tests	0				TAP	5	0	0	0	0	""
+web-name-control	2027-01-01T06:21:47Z	mmm/ur.io/react	first	control	Node tests	0				TAP	3	0	0	0	0	Increased timing allowances with measurements.
+web-name-places	2027-01-01T05:47:12Z	mmm/ur.io/react	first	branch	Node tests	1				TAP	1	1	0	0	0	Opening the sheet exceeded the wait.
+web-other-retry1	2027-01-01T04:19:54Z	mmm/ur.io/react	first	branch	Node tests	1				TAP	48	1	0	0	0	Git metadata missing for the gift page check. See web-gift.
+web-other	2027-01-01T04:35:26Z	mmm/ur.io/react	first	branch	Node tests	124										Interrupted selection with asset and timeout failures. See web-cont, web-other-retry1 and focused runs.
+web-page-glue	2027-01-01T02:24:04Z	sdk/js	first	branch	Script	0										""
+web-review-docs	2027-01-01T06:15:09Z	mmm/ur.io/react	first	branch	Node tests	1				TAP	3	1	0	0	0	Browser reported zero guide blocks in the keyboard case.
+web-routes	2027-01-01T03:19:45Z	mmm/ur.io/react	first	branch	Node tests	0				TAP	12	0	0	0	0	""
+web-sdk-types	2027-01-01T02:03:11Z	sdk/js	first	branch	TypeScript check	0										""
+web-sdk	2027-01-01T02:03:07Z	sdk/js	first	branch	Node tests	124										Time limit including generated-file timeouts. Compare js-unit and js-gen.
+web-sn	2027-01-01T01:49:01Z	mmm/ur.io/react	first	branch	Node tests	0				TAP	84	0	0	0	0	""
+web-wasm-main	2027-01-01T01:48:20Z	sdk/js	first	branch	Build or check	0										""
+web-wasm-sidecar	2027-01-01T01:41:39Z	sdk/js	first	branch	Build or check	0										""
+web-wasm-sidecar_page	2027-01-01T02:23:24Z	sdk/js	first	branch	Build or check	2										Packed WASM produced. Copy of the Go runtime script failed on the staging path.
+web-wasm-sidecar_store	2027-01-01T02:54:14Z	sdk/js	first	branch	Build or check	0										""
+web-wasm-sidecar_whole	2027-01-01T06:35:11Z	sdk/js	first	branch	Build or check	0										""
+webkit-cache-smoke	2027-01-01T05:26:44Z	mmm/ur.io/react	first	probe	Browser	124										Browser setup attempts. See webkit-graphics.
+webkit-deps	2027-01-01T05:48:56Z	mmm/ur.io/react	first	probe	Node tests	1				TAP	1	2	0	0	0	Browser setup attempts. See webkit-graphics.
+webkit-facts	2027-01-01T05:35:42Z	mmm/ur.io/react	first	probe	Browser	124										Browser setup attempts. See webkit-graphics.
+webkit-graphics	2027-01-01T05:36:34Z	mmm/ur.io/react	first	branch	Browser	0										""
+webkit-installed-smoke	2027-01-01T05:36:51Z	mmm/ur.io/react	first	probe	Browser	143										Browser setup attempts. See webkit-graphics.
+webkit-pkg-smoke	2027-01-01T05:25:54Z	mmm/ur.io/react	first	probe	Browser	1										Browser setup attempts. See webkit-graphics.
+webkit-smoke	2027-01-01T05:24:04Z	mmm/ur.io/react	first	probe	Browser	1										Browser setup attempts. See webkit-graphics.
+win-contract	2027-01-01T05:33:51Z	windows	first	branch	Go tests	124	1083	0	20							Timed out. Only completed test events are counted.
+windows-archive	2027-01-01T06:15:13Z	build/all	first	branch	Go tests	1	3	3	0							Missing unzip. See windows-unzip.
+windows-tree	2027-01-01T01:55:31Z	build/all/windows	first	branch	Go tests	0	34	0	0							""
+windows-unzip	2027-01-01T06:21:37Z	build/all	first	branch	Go tests	0	6	0	0							Archive checks with unzip available. No native Windows run.
+windows	2027-01-01T01:54:27Z	build/all/windows	first	branch	Go tests	1	33	1	0							SDK build script absent from the fixture. See windows-tree.
+wireguard-peer	2027-01-01T04:12:37Z	userwireguard	first	branch	Go tests	0	10	0	0							""
+wireguard-single	2027-01-01T04:23:31Z	userwireguard	first	branch	Go tests	0	51	0	1							""
+wireguard	2027-01-01T04:02:30Z	userwireguard	first	branch	Go tests	1	56	1	1							One in-process transit deadline. See wireguard-peer and wireguard-single.
+worker-host	2027-01-01T03:58:59Z	sidecar	first	branch	Go tests	0	1	0	0							""

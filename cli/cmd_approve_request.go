@@ -379,6 +379,24 @@ func decideUrRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id, opt
 			fmt.Fprintf(tty, "The approval writes events %s alone; the rest are answered declined.\n", strings.Join(named, ", "))
 		}
 	}
+	if approving && item.MailSession {
+		fmt.Fprint(tty, "Allow later mail to members and approved recipients in this session too? [y/N] ")
+		answer, err := tty.readLine()
+		if err != nil {
+			tty.Close()
+			return err
+		}
+		switch strings.ToLower(strings.TrimSpace(answer)) {
+		case "yes", "y":
+			events = &[]uint32{0}
+			fmt.Fprintln(tty, "Send and allow later mail in this session.")
+		case "", "no", "n":
+			fmt.Fprintln(tty, "Send only this one.")
+		default:
+			tty.Close()
+			return errUrRequestLeft
+		}
+	}
 	if decision == sidecar.SidecarDecisionApprove && item.TeamAgent != nil && item.TeamAgent.Level == sidecar.TeamAgentLevelPrompt {
 		fmt.Fprintln(tty, urAgentsCantYours)
 	}

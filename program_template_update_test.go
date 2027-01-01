@@ -10,6 +10,8 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -67,9 +69,9 @@ func TestProgramTemplateKeepsItsVersion(t *testing.T) {
 	edited := testEarlierTemplate(t, "0.9")
 	edited.Template.Checks[0].Seconds++
 	check("an edited earlier version", edited, false)
-	check("a version this release does not reach", testEarlierTemplate(t, "1.1"), false)
+	check("a version this release does not reach", testEarlierTemplate(t, "99.0"), false)
 	same := testEarlierTemplate(t, "0.9")
-	same.Template.Version = "1.0"
+	same.Template.Version = releaseTemplate("guardrails").Template.Version
 	same.Template.Selection.Original = same.templateOrigin()
 	check("another definition under this release's version", same, false)
 
@@ -316,5 +318,65 @@ func TestProgramTemplateUpdatesItsOwnFiles(t *testing.T) {
 	wrote[proposal] = "hers\n"
 	if file := plan(previous, latest, wrote)[proposal]; file.Action != "adopt" || file.After != "hers\n" {
 		t.Errorf("an earlier proposal the person changed: %+v", file)
+	}
+}
+
+// The last distributed archives have different bytes from today's.
+// Keep approval for an untouched installation until its owner accepts an update.
+func TestProgramTemplatePreviousBundle(t *testing.T) {
+	previous := readTemplateRelease(os.DirFS("testdata/program/previous"))
+	if len(previous) != 6 {
+		t.Fatalf("read %d previous releases", len(previous))
+	}
+	for _, item := range previous {
+		id := item.Template.Id
+		item.Trusted = true
+		for i := range item.Agents {
+			item.Agents[i].Spec.Model = harnessTestModel
+		}
+		item.Template.Selection = &ProgramTemplateSelection{
+			ScheduleId: NewId(), Repository: "acme/service", Base: "commit", Zone: "UTC",
+			Schedule: item.Template.Trigger, Model: harnessTestModel, Files: []string{".golangci.yml"},
+			PreviewSha256: strings.Repeat("1", 64),
+		}
+		item.Template.Selection.Original = item.templateOrigin()
+		current := releaseTemplate(id)
+		if current == nil || current.Template.Sha256 == item.Template.Sha256 {
+			t.Fatalf("%s missing a newer release", id)
+		}
+		before := item.clone()
+		entryId := NewId()
+		update := item.templateUpdate(entryId)
+		if update == nil || update.Proposal || update.EntryId != entryId || update.InstalledVersion != item.Template.Version ||
+			update.Version != current.Template.Version || !templateNewer(update.Version, update.InstalledVersion) {
+			t.Errorf("%s did not offer its new version", id)
+		}
+		if !item.matchesTemplateInstall() || !reflect.DeepEqual(item, before) {
+			t.Errorf("%s lost or changed the approved installation", id)
+		}
+		item.Agents[0].Spec.Instructions += "Keep my rules.\n"
+		if update := item.templateUpdate(entryId); update == nil || !update.Proposal || item.matchesTemplateInstall() {
+			t.Errorf("%s failed to preserve personal changes", id)
+		}
+	}
+}
+
+// Applying one person's choices to a release must leave later previews unchanged.
+func TestProgramTemplateIndependentChoices(t *testing.T) {
+	expected := readTemplateRelease(templateRelease)
+	for _, program := range expected {
+		id := program.Template.Id
+		edit := releaseTemplate(id)
+		edit.Agents[0].Spec.Model = harnessTestModel
+		edit.Agents[0].Spec.Tools[0] = "edited"
+		for _, check := range edit.Template.Checks {
+			check.Command[0] = "edited"
+			for _, command := range check.Setup {
+				command[0] = "edited"
+			}
+		}
+		if !reflect.DeepEqual(program, releaseTemplate(id)) {
+			t.Errorf("%s shared a change with the next preview", id)
+		}
 	}
 }

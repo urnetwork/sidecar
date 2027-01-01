@@ -62,7 +62,7 @@ func TestUrMailStatusPrintsTheSender(t *testing.T) {
 func TestUrMailStatusSaysThatThisUrSendsNothingOutside(t *testing.T) {
 	status := &sidecar.MailClientStatus{Enabled: true, Sender: sidecar.MailClientSenderStatus{Problem: "synthetic reason of a developer", NoProver: true},
 		Standing: &sidecar.AbuseStatus{Standing: sidecar.AbuseStandingProbation, Verified: true}}
-	lines := formatUrMailStatus(urMailStatusReplyOf(status), "")
+	lines := formatUrMailStatus(nil, urMailStatusReplyOf(status), "")
 	sender := slices.Index(lines, "sender:     not sending: "+urMailNoProver)
 	internet := slices.IndexFunc(lines, func(line string) bool { return strings.HasPrefix(line, "internet: ") })
 	if sender < 0 || internet < sender || strings.Contains(strings.Join(lines, "\n"), "synthetic reason") {
@@ -82,10 +82,10 @@ func TestUrMailStatusReplyCarriesTheSender(t *testing.T) {
 	if reply.Sender == nil || reply.Sender.Running || reply.Sender.Problem != "this host composes no sender" {
 		t.Fatalf("the reply's sender %+v", reply.Sender)
 	}
-	if lines := formatUrMailStatus(reply, ""); !slices.Contains(lines, "sender:     not sending: this host composes no sender") {
+	if lines := formatUrMailStatus(nil, reply, ""); !slices.Contains(lines, "sender:     not sending: this host composes no sender") {
 		t.Errorf("the lines %q", lines)
 	}
-	for _, line := range formatUrMailStatus(&urMailStatusReply{Enabled: true, NetworkKnown: true}, "") {
+	for _, line := range formatUrMailStatus(nil, &urMailStatusReply{Enabled: true, NetworkKnown: true}, "") {
 		if strings.HasPrefix(line, "sender:") {
 			t.Errorf("a reply with no sender part printed %q", line)
 		}
@@ -97,14 +97,14 @@ func TestUrMailStatusReplyCarriesTheSender(t *testing.T) {
 func TestUrMailStatusTellsATrashThatIsNotEmptied(t *testing.T) {
 	since := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 	lines := func(trash *sidecar.MailTrashStatus) []string {
-		return slices.DeleteFunc(formatUrMailStatus(urMailStatusReplyOf(&sidecar.MailClientStatus{Enabled: true, Trash: trash}), ""), func(line string) bool {
+		return slices.DeleteFunc(formatUrMailStatus(nil, urMailStatusReplyOf(&sidecar.MailClientStatus{Enabled: true, Trash: trash}), ""), func(line string) bool {
 			return !strings.HasPrefix(line, "trash:")
 		})
 	}
 	if told := lines(nil); len(told) != 0 {
 		t.Errorf("a trash that is emptied: %q", told)
 	}
-	start := "trash:      not emptied since " + urMailTime(uint64(since.UnixMilli())) + ": "
+	start := "trash:      not emptied since " + sidecar.ToolMillisText(since.UnixMilli()) + ": "
 	seen := map[string]bool{}
 	for _, left := range []string{
 		sidecar.MailTrashLeftClock, sidecar.MailTrashLeftOffline, sidecar.MailTrashLeftBusy, sidecar.MailTrashLeftQueued,
@@ -141,7 +141,7 @@ func TestUrMailStatusSaysWhenMailComesIn(t *testing.T) {
 		{receiver: sidecar.MailClientReceiverStatus{Running: true, Listening: true, Serving: true}, line: "receiver:   receiving until mail is turned off here (ur mail disable)"},
 	} {
 		reply := urMailStatusReplyOf(&sidecar.MailClientStatus{Enabled: true, Receiver: c.receiver})
-		if lines := formatUrMailStatus(reply, ""); reply.ServeTimeMillis != c.millis || !slices.Contains(lines, c.line) {
+		if lines := formatUrMailStatus(nil, reply, ""); reply.ServeTimeMillis != c.millis || !slices.Contains(lines, c.line) {
 			t.Errorf("%+v reads %d and %q", c.receiver, reply.ServeTimeMillis, lines)
 		}
 	}
@@ -153,7 +153,7 @@ func TestUrMailStatusTellsOfTheIndexerEnclave(t *testing.T) {
 	notice := &sidecar.MailIndexerNotice{EnclaveId: sidecar.NewId(), SetUpBy: sidecar.NewId(), SetUpByName: "ana@studio.example", Provider: "cathedral",
 		Disclosure: "A synthetic line.", MailAccess: "It reads each member's new mail."}
 	reply := urMailStatusReplyOf(&sidecar.MailClientStatus{Enabled: true, IndexerNotice: notice})
-	if lines := formatUrMailStatus(reply, ""); reply.IndexerNotice != notice || !slices.ContainsFunc(lines, func(line string) bool {
+	if lines := formatUrMailStatus(nil, reply, ""); reply.IndexerNotice != notice || !slices.ContainsFunc(lines, func(line string) bool {
 		return strings.HasPrefix(line, "note:") && strings.Contains(line, notice.MailAccess) && strings.Contains(line, notice.Disclosure) && strings.Contains(line, notice.SetUpByName)
 	}) {
 		t.Errorf("the lines %q", lines)
@@ -167,7 +167,7 @@ func TestUrMailStatusNamesTheMailAppsWhoseTlsFallsShort(t *testing.T) {
 		{Service: "imap", Address: "192.0.2.22", Problem: sidecar.MailAppProblemClassical, LastMillis: 1798104000000},
 		{Service: "submission", Address: "192.0.2.23", Problem: sidecar.MailAppProblemOldTls, LastMillis: 1798104000000},
 	}
-	lines := formatUrMailStatus(reply, "")
+	lines := formatUrMailStatus(nil, reply, "")
 	for _, app := range reply.MailApps {
 		if !slices.Contains(lines, "mail app:   "+app.Text()) {
 			t.Errorf("no line names %s: %q", app.Address, lines)

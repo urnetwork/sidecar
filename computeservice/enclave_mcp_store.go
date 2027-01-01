@@ -11,6 +11,7 @@ import (
 	operator "github.com/urnetwork/operator-core"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/model"
 )
 
 // The Postgres McpEnclaveStore.
@@ -117,6 +118,11 @@ func (self *mcpEnclavePostgresStore) Claim(ctx context.Context, row *McpEnclaveR
 			return err
 		}
 		if inserted.RowsAffected == 1 {
+			if accounts := model.ComputeAgentAccounts(); accounts != nil {
+				if err := accounts.EnclaveInTx(ctx, tx, row.NetworkId, row.EnclaveId, row.SidecarId, sidecar.Id{}); err != nil {
+					return err
+				}
+			}
 			created = true
 			if _, err := tx.Exec(ctx, `
 				INSERT INTO compute_mcp_enclave_count (count_id, created_count) VALUES (1, 1)
@@ -171,8 +177,20 @@ func (self *mcpEnclavePostgresStore) Update(ctx context.Context, networkId sidec
 		if current == nil {
 			return ErrMcpEnclaveNotFound
 		}
+		before := current.EnclaveId
 		if err := change(current); err != nil {
 			return err
+		}
+		if accounts := model.ComputeAgentAccounts(); accounts != nil {
+			if current.SuccessorEnclaveId != (sidecar.Id{}) {
+				if err := accounts.EnclaveInTx(ctx, tx, networkId, current.SuccessorEnclaveId, current.SuccessorSidecarId, before); err != nil {
+					return err
+				}
+			} else if before != current.EnclaveId {
+				if err := accounts.EnclaveInTx(ctx, tx, networkId, current.EnclaveId, current.SidecarId, before); err != nil {
+					return err
+				}
+			}
 		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE compute_mcp_enclave SET enclave_id = $2, incarnation = $3, sidecar_id = $4, agent_only = $5,

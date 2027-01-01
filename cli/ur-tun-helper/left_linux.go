@@ -4,6 +4,8 @@
 package main
 
 import (
+	"github.com/urnetwork/sidecar/tunhelper"
+
 	"encoding/json"
 	"errors"
 	"os"
@@ -50,7 +52,7 @@ func (self *tunnel) remember(routes []route, rules []rule) error {
 		}
 	}
 	for _, r := range slices.Concat(self.routes, routes) {
-		if r.Table == ownTable && !slices.Contains(entries.Routes, r) {
+		if (r.Table == ownTable || r.Table == dnsTable) && !slices.Contains(entries.Routes, r) {
 			entries.Routes = append(entries.Routes, r)
 		}
 	}
@@ -99,7 +101,7 @@ func (self *tunnel) letGo() {
 	if self.carrying != nil {
 		self.remember(nil, nil)
 		self.rules = nil
-		self.routes = slices.DeleteFunc(self.routes, func(r route) bool { return r.Table == ownTable })
+		self.routes = slices.DeleteFunc(self.routes, func(r route) bool { return r.Table == ownTable || r.Table == dnsTable })
 		self.confirmed = false
 		self.carrying.Close()
 		self.carrying = nil
@@ -153,7 +155,8 @@ func (self *helper) clearTable() bool {
 		}
 	}
 	for _, r := range entries.Routes {
-		if r.Table != ownTable || !(r.Index > 0 && r.To.Bits() == 0 || r.Index == 0 && r.To.IsSingleIP()) {
+		if r.Table != ownTable && r.Table != dnsTable || !(r.Index > 0 && r.To.Bits() == 0 ||
+			r.Table == ownTable && r.Index == 0 && (r.To.IsSingleIP() || slices.Contains(tunhelper.LocalRoutes(), r.To))) {
 			continue
 		}
 		if slices.ContainsFunc(routes, func(h heldRoute) bool { return h.is(r) }) {
@@ -173,12 +176,12 @@ func (self *helper) tableInUse() bool {
 		return true
 	}
 	for _, held := range rules {
-		if held.Table == ownTable || held.Priority == mainFirst || held.Priority == ownTableAfter {
+		if held.Table == ownTable || held.Table == dnsTable || held.Priority == mainFirst || held.Priority == ownTableAfter {
 			return true
 		}
 	}
 	for _, held := range routes {
-		if held.Table == ownTable {
+		if held.Table == ownTable || held.Table == dnsTable {
 			return true
 		}
 	}

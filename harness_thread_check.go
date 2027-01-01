@@ -418,7 +418,7 @@ func (self *harnessAgent) deliverThreadsFollowUp(ctx context.Context, text strin
 		return self.leafNodeId
 	}()
 	now := self.harness.clock.Now()
-	entry := NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), leaf, now, harnessThreadsCheckType, text, false)
+	entry := NewHarnessPiCustomMessageEntry(self.entryIds.next(), leaf, now, harnessThreadsCheckType, text, false)
 	if err := self.journalWith(ctx, entry, nil, false, ""); err != nil {
 		self.harness.log.Warningf("[harness]the end check's follow-up was not journaled: %v", err)
 		return false

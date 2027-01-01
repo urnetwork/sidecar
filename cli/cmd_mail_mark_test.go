@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/timezone"
 )
 
 // Each option changes its one flag of exactly the messages named, and nothing without a terminal or with two options.
@@ -114,6 +115,9 @@ func TestUrMailUnsubscribeAsksFirst(t *testing.T) {
 	}
 	terminal.output()
 	client.inbox.read.ListMail = true
+	at := time.Date(2026, 12, 26, 15, 4, 0, 0, timezone.DeviceLocation())
+	device := &sidecar.TimeZone{Name: timezone.Device(), Location: timezone.DeviceLocation()}
+	local := at.Format(time.RFC3339) + " (" + device.Text() + ")"
 	for _, testCase := range []struct {
 		line    string
 		answers []error
@@ -125,8 +129,8 @@ func TestUrMailUnsubscribeAsksFirst(t *testing.T) {
 	}{
 		{line: "n", words: "nothing changed"},
 		{line: "y", state: sidecar.MailUnsubscribeStateSent, words: "unsubscribed", asked: 1},
-		{line: "y", state: sidecar.MailUnsubscribeStateSent, words: "the list isn't asked again: it was asked on 2026-12-26 15:04\nunsubscribed\n", asked: 1,
-			before: time.Date(2026, 12, 26, 15, 4, 0, 0, time.Local).UnixMilli()},
+		{line: "y", state: sidecar.MailUnsubscribeStateSent, words: "the list isn't asked again: it was asked on " + local + "\nunsubscribed\n", asked: 1,
+			before: at.UnixMilli()},
 		{line: "y", state: sidecar.MailUnsubscribeStateQueued, words: "asks it again", asked: 1},
 		{line: "y", state: sidecar.MailUnsubscribeStateRefused, words: "refused to unsubscribe you", failed: true, asked: 1},
 		{line: "y", answers: []error{sidecar.ErrMailUnsubscribeSignature}, words: "nothing proves", failed: true, asked: 1},

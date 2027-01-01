@@ -9627,7 +9627,7 @@ These answer questions that building and running the tests of INTEGRATION.md's s
     - Taken by the lead, 2026-12-29.
 
 1707. **What do our pages say of a Google AI plan?**
-    - Answer: Nothing that offers one, by 1599: the security page loses its sentences on a Google AI plan in Antigravity, and the page of `ur` says that Antigravity works with API plans only.
+    - Answer: The pages offer no Google AI plan. Remove the offer from the security page. The `ur` page says that Antigravity works with API plans only.
     - Taken by the lead, 2026-12-29.
 
 1708. **Do OpenAI's API keys count for a Google calendar's data?**

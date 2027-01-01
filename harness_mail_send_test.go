@@ -18,8 +18,8 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// Register only on a native local role, never as a default, a
-// discovered tool or an unrestricted load from an empty tool ceiling.
+// Both an ordinary local agent and a mail-specific launch can ask.
+// Keep explicit tool ceilings and the local profile boundary.
 func TestHarnessMailSendExplicit(t *testing.T) {
 	spec := harnessToolSpecs[harnessMailSendName]
 	if spec == nil || !spec.BuiltIn || !slices.Equal(spec.Profiles, []HarnessProfile{HarnessProfileLocal}) {
@@ -30,21 +30,24 @@ func TestHarnessMailSendExplicit(t *testing.T) {
 	}
 	registry := newHarnessToolRegistry(&Harness{network: &harnessSidecarNetwork{sidecar: &Sidecar{}}}, map[string]*HarnessToolSpec{spec.Name: spec})
 	settings := DefaultHarnessSettings()
-	if len(registry.Names(HarnessProfileLocal)) != 0 {
-		t.Fatal("discovered by default")
+	if !slices.Equal(registry.Names(HarnessProfileLocal), []string{spec.Name}) {
+		t.Fatal("cannot discover a draft")
 	}
 	if _, _, ok := registry.Tool(spec.Name, HarnessProfileEnclave); ok {
 		t.Fatal("enclave")
 	}
-	if set, err := newHarnessToolSet(settings, registry, HarnessProfileLocal, nil, "", 10000); err != nil || len(set.names) != 0 {
+	if set, err := newHarnessToolSet(settings, registry, HarnessProfileLocal, nil, "", 10000); err != nil || !slices.Equal(set.names, []string{spec.Name}) {
 		t.Fatal("default tools", err)
 	}
 	set, err := newHarnessToolSet(settings, registry, HarnessProfileLocal, []string{spec.Name}, "", 10000)
 	if err != nil || !slices.Equal(set.names, []string{spec.Name}) {
 		t.Fatal("explicit grant", err)
 	}
-	if _, err := (&harnessToolSet{}).prepareLoad(t.Context(), settings, registry, HarnessProfileLocal, nil, []string{spec.Name}, "", 10000); !errors.Is(err, errHarnessToolOutsideCeiling) {
-		t.Fatal("unscoped tool load", err)
+	if _, err := (&harnessToolSet{}).prepareLoad(t.Context(), settings, registry, HarnessProfileLocal, nil, []string{spec.Name}, "", 10000); err != nil {
+		t.Fatal("cannot load the mail tool", err)
+	}
+	if _, err := (&harnessToolSet{}).prepareLoad(t.Context(), settings, registry, HarnessProfileLocal, []string{"read"}, []string{spec.Name}, "", 10000); !errors.Is(err, errHarnessToolOutsideCeiling) {
+		t.Fatal("ignored a named tool ceiling", err)
 	}
 	tool := set.tools[0].(*harnessSendDraft)
 	if _, err := tool.Outward(t.Context(), nil, []byte("{}")); err == nil {
