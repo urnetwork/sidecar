@@ -265,3 +265,47 @@ func TestAgentMailFileRetry(t *testing.T) {
 		t.Fatal("sent draft remained", err)
 	}
 }
+
+// A page signs only the choice on its own copy of the mail. Recheck
+// that the calendar selection format cannot name any other choice.
+func TestPageAgentMailScope(t *testing.T) {
+	client, approvals := testAgentMailWorld(t)
+	message := testAgentMail(approvals, "Page mail")
+	_, err := client.Send(t.Context(), message)
+	mail := approvals.pendingRequest(err)
+	for _, session := range []bool{true, false} {
+		world := newTestApproverWorld(t)
+		t.Cleanup(world.sidecar.InstallApproverLog(world.log))
+		request := world.put(world.requesterId, mail.Action, "")
+		channel, err := newPageApprovalChannel(t.Context(), world.sidecar, func() error { return nil }, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(channel.Close)
+		view, err := channel.Pending(t.Context(), "")
+		if err != nil || len(view.Items) != 1 || !view.Items[0].MailSession || !strings.Contains(view.Items[0].Text, message.Subject) {
+			t.Fatal("the page did not show the full mail", err)
+		}
+		decision := PageApprovalDecision{
+			ApprovalId: request.ApprovalId(), Decision: SidecarDecisionApprove,
+			Confirmation: view.Items[0].Confirmation,
+		}
+		for _, bad := range [][]uint32{{}, {1}, {0, 1}} {
+			decision.Selected = bad
+			if err := channel.Decide(t.Context(), decision); !errors.Is(err, ErrApprovalSelected) || world.decisionCount() != 0 {
+				t.Fatalf("unknown choice %v, %v", bad, err)
+			}
+		}
+		decision.Selected = nil
+		if session {
+			decision.Selected = []uint32{0}
+		}
+		if err := channel.Decide(t.Context(), decision); err != nil {
+			t.Fatalf("mail choice %t, %v", session, err)
+		}
+		selected := world.lastDecision().Decision.GetSelected()
+		if session && (len(selected) != 1 || selected[0] != 0) || !session && len(selected) != 0 {
+			t.Fatalf("mail choice %t became %v", session, selected)
+		}
+	}
+}
