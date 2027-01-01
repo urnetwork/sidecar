@@ -207,9 +207,28 @@ func scriptCopySave(copied *os.Root, changes []*ScriptChange) (*ScriptSaveReply,
 	refuse := func(kind string, name string) *ScriptSaveReply {
 		return &ScriptSaveReply{Refusal: &ScriptRefusal{Kind: kind, Path: name}}
 	}
+	// what kept a change from being made, nil for what isn't a refusal
+	refusalOf := func(change *ScriptChange, err error) *ScriptSaveReply {
+		switch refusal := scriptCopyRefusal(err); {
+		case errors.Is(err, errScriptGit):
+			return &ScriptSaveReply{Refusal: &ScriptRefusal{Kind: ScriptDenied, Path: change.Path, Text: errScriptGit.Error()}}
+		case errors.Is(err, errScriptMoved):
+			return refuse(ScriptChanged, change.Path)
+		case refusal != nil:
+			refusal.Path = change.Path
+			return &ScriptSaveReply{Refusal: refusal}
+		}
+		return nil
+	}
+	gits := scriptCopyGits(copied)
 	for _, change := range changes {
-		if scriptIsGitPath(change.Path) {
-			return &ScriptSaveReply{Refusal: &ScriptRefusal{Kind: ScriptDenied, Path: change.Path, Text: errScriptGit.Error()}}, nil
+		// all are looked at before one is made, and each is followed again as it is made
+		place, err := scriptCopyFollow(copied, gits, change.Path, !change.Remove && !change.Folder, false)
+		if errors.Is(err, errScriptGit) {
+			return refusalOf(change, err), nil
+		}
+		if err == nil {
+			place.Close()
 		}
 		if change.Folder {
 			continue
@@ -228,32 +247,35 @@ func scriptCopySave(copied *os.Root, changes []*ScriptChange) (*ScriptSaveReply,
 	}
 	reply, folders := &ScriptSaveReply{Copied: true}, []string{}
 	for _, change := range changes {
-		name := scriptCopyName(change.Path)
 		if change.Folder {
-			folders = append(folders, name)
+			folders = append(folders, change.Path)
 			reply.Versions = append(reply.Versions, &ScriptVersion{})
 			continue
 		}
 		if change.Remove {
-			if err := copied.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			if err := scriptCopyRemoveAt(copied, gits, change.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				if errors.Is(err, errScriptGit) || errors.Is(err, errScriptMoved) {
+					return refusalOf(change, err), nil
+				}
 				return nil, err
 			}
-			removeEmptyFolders(copied, path.Dir(change.Path))
+			removeEmptyFolders(copied, gits, path.Dir(change.Path))
 			reply.Versions = append(reply.Versions, &ScriptVersion{})
 			continue
 		}
-		if err := copied.MkdirAll(scriptCopyName(path.Dir(change.Path)), 0o755); err != nil {
-			return nil, err
-		}
-		if err := copied.WriteFile(name, change.Content, 0o644); err != nil {
-			if refusal := scriptCopyRefusal(err); refusal != nil {
-				refusal.Path = change.Path
-				return &ScriptSaveReply{Refusal: refusal}, nil
+		place, err := scriptCopyFollow(copied, gits, change.Path, true, true)
+		if err != nil {
+			if refusal := refusalOf(change, err); refusal != nil {
+				return refusal, nil
 			}
 			return nil, err
 		}
-		info, err := copied.Stat(name)
+		info, err := place.write(change.Content)
+		place.Close()
 		if err != nil {
+			if refusal := refusalOf(change, err); refusal != nil {
+				return refusal, nil
+			}
 			return nil, err
 		}
 		reply.Versions = append(reply.Versions, scriptCopyVersion(info))
@@ -261,19 +283,9 @@ func scriptCopySave(copied *os.Root, changes []*ScriptChange) (*ScriptSaveReply,
 	slices.Sort(folders)
 	for _, name := range slices.Backward(folders) {
 		// the last file of most took them along
-		if err := copied.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := scriptCopyRemoveAt(copied, gits, name); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, err
 		}
 	}
 	return reply, nil
-}
-
-// A folder whose last file went goes too, as git has it.
-func removeEmptyFolders(copied *os.Root, name string) {
-	for name != "." && name != "/" {
-		if copied.Remove(scriptCopyName(name)) != nil {
-			return
-		}
-		name = path.Dir(name)
-	}
 }
