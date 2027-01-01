@@ -22,8 +22,9 @@
 // resolved count, map_parts and linked, and write its candidates; mark at that snapshot (DropMarker); then the byte
 // figures from one HEAD a candidate: shared for one a live version names, young for one whose LastModified +
 // AdoptionBound the snapshot's horizon has not passed, freed for the rest, and packed for none, since spidx/ stays
-// empty while segment packing is off. A dry run whose resolve or mark is not built, or that a deleted repo stops,
-// ends failed: file another.
+// empty while segment packing is off. A dry run whose resolve or mark is not built, whose clock is unsure, or that a
+// deleted repo stops, ends failed: file another. In a held store that has just opened it stays queued until the clock
+// check has measured (local_jobs.go).
 //
 // Safe for concurrent use.
 
@@ -315,6 +316,9 @@ type DropPreviewDeps struct {
 	Marker   DropMarker
 	// The snapshot's horizon, for young bytes. nil reads it through a NightlyPass of its own.
 	Horizon DropHorizonSource
+	// Asked as a dry run is due: when to ask for it again, its record left as it is, or zero to run it now. nil: each
+	// runs now.
+	WaitUntil func() time.Time
 	// nil: the defaults.
 	Settings    *DropSettings
 	EvsSettings *EvsSettings
@@ -326,7 +330,8 @@ type DropPreviewResult struct {
 	// The dry run it took, zero for none.
 	PreviewId sidecar.Id
 	State     protocol.EvsDropPreviewState
-	// When the repo asks again: another dry run queued, or one running elsewhere whose lease may lapse.
+	// When the repo asks again: another dry run queued, one that waits (DropPreviewDeps.WaitUntil), or one running
+	// elsewhere whose lease may lapse.
 	Next time.Time
 }
 
@@ -401,7 +406,8 @@ func (self *DropPreviews) update(ctx context.Context, cluster sidecar.BlobCluste
 	return self.table.Update(grant.Context(), cluster, repoId, decide)
 }
 
-// One run: takes the repo's oldest queued dry run, unless one runs under a live lease, and runs it to done or failed.
+// One run: takes the repo's oldest queued dry run, unless one runs under a live lease or it is to wait, and runs it to
+// done or failed.
 func (self *DropPreviews) Run(ctx context.Context, clusterId string, repoId sidecar.Id) (*DropPreviewResult, error) {
 	result := &DropPreviewResult{}
 	cluster, err := self.blobs.Cluster(clusterId)
@@ -413,8 +419,9 @@ func (self *DropPreviews) Run(ctx context.Context, clusterId string, repoId side
 		return result, err
 	}
 	var taken *DropPreviewRecord
+	var waitUntil time.Time
 	read, err := self.update(ctx, cluster, repoId, func(state *DropTableState, now time.Time) (bool, error) {
-		taken = nil
+		taken, waitUntil = nil, time.Time{}
 		for _, preview := range state.Previews {
 			if preview.State == protocol.EvsDropPreviewState_EVS_DROP_PREVIEW_RUNNING && now.Before(time.UnixMilli(preview.UntilMs).Add(self.settings.LeaseLapse)) {
 				// one at a time a repo
@@ -423,6 +430,11 @@ func (self *DropPreviews) Run(ctx context.Context, clusterId string, repoId side
 		}
 		for _, preview := range state.Previews {
 			if preview.State == protocol.EvsDropPreviewState_EVS_DROP_PREVIEW_QUEUED || preview.State == protocol.EvsDropPreviewState_EVS_DROP_PREVIEW_RUNNING {
+				if self.deps.WaitUntil != nil {
+					if waitUntil = self.deps.WaitUntil(); !waitUntil.IsZero() {
+						return false, nil
+					}
+				}
 				preview.State = protocol.EvsDropPreviewState_EVS_DROP_PREVIEW_RUNNING
 				preview.UntilMs = now.Add(self.settings.LeaseTime).UnixMilli()
 				copied := *preview
@@ -434,6 +446,10 @@ func (self *DropPreviews) Run(ctx context.Context, clusterId string, repoId side
 	})
 	if err != nil {
 		return result, err
+	}
+	if !waitUntil.IsZero() {
+		result.Next = waitUntil
+		return result, nil
 	}
 	if taken == nil {
 		for _, preview := range read.State.Previews {
