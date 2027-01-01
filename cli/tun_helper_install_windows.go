@@ -19,7 +19,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"syscall"
 	"unsafe"
@@ -44,7 +43,7 @@ func init() {
 			"program of your account.\n",
 		asks:    "Windows asks for permission",
 		rowAsks: "asks for permission",
-		runs:    "as administrator:",
+		runs:    "as administrator: ",
 	}
 	urInstallTunHelperApp = func(*urCli, string) bool {
 		programs, err := windows.KnownFolderPath(windows.FOLDERID_ProgramFiles, 0)
@@ -185,9 +184,9 @@ func (self *urTunHelperWindows) modeSteps(ctx context.Context, mode string) ([]*
 	return []*urTunHelperStep{{argv: []string{program, mode, self.sid}, does: does}}, nil
 }
 
-func (self *urTunHelperWindows) Run(ctx context.Context, sudo []string, step *urTunHelperStep) error {
+func (self *urTunHelperWindows) Run(ctx context.Context, silent bool, step *urTunHelperStep) error {
 	window := !self.elevated()
-	if window && slices.Contains(sudo, "-n") {
+	if window && silent {
 		return errors.New("with no terminal it takes an administrator's rights: Windows can't ask here")
 	}
 	code, err := self.run(ctx, window, step.argv[0], step.argv[1:])
@@ -235,7 +234,10 @@ var urTunHelperShellExecute = windows.NewLazySystemDLL("shell32.dll").NewProc("S
 // Runs program and waits for its end: by itself, or through Windows' permission window.
 func urTunHelperRun(ctx context.Context, window bool, program string, args []string) (uint32, error) {
 	if !window {
-		command := exec.CommandContext(ctx, program, args...)
+		command, err := urTools.command(ctx, append([]string{program}, args...))
+		if err != nil {
+			return 0, err
+		}
 		command.Stderr = os.Stderr
 		exited := &exec.ExitError{}
 		if err := command.Run(); errors.As(err, &exited) {
@@ -258,7 +260,9 @@ func urTunHelperRun(ctx context.Context, window bool, program string, args []str
 		verb:       windows.StringToUTF16Ptr("runas"),
 		file:       windows.StringToUTF16Ptr(program),
 		parameters: windows.StringToUTF16Ptr(strings.Join(quoted, " ")),
-		show:       windows.SW_HIDE,
+		// not the folder that ur was started in
+		directory: windows.StringToUTF16Ptr(filepath.Dir(program)),
+		show:      windows.SW_HIDE,
 	}
 	info.size = uint32(unsafe.Sizeof(*info))
 	if ok, _, err := urTunHelperShellExecute.Call(uintptr(unsafe.Pointer(info))); ok == 0 {

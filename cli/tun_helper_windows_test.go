@@ -53,7 +53,7 @@ func TestTunHelperWindowsAsksWindowsOnce(t *testing.T) {
 	step := &urTunHelperStep{argv: []string{`C:\ur\ur-tun-helper.exe`, "install", "S-1-0-0"}, does: []string{"reads", "makes the service"}}
 	for _, elevated := range []bool{false, true} {
 		place := newTestTunHelperWindows(elevated)
-		if err := place.Run(context.Background(), nil, step); err != nil {
+		if err := place.Run(context.Background(), false, step); err != nil {
 			t.Fatal(err)
 		}
 		want := `C:\ur\ur-tun-helper.exe install S-1-0-0`
@@ -70,7 +70,7 @@ func TestTunHelperWindowsAsksWindowsOnce(t *testing.T) {
 func TestTunHelperWindowsOpensNoWindowForNobody(t *testing.T) {
 	place := newTestTunHelperWindows(false)
 	step := &urTunHelperStep{argv: []string{"ur-tun-helper.exe", "install", "S-1-0-0"}}
-	if err := place.Run(context.Background(), []string{"-n"}, step); err == nil || 0 < len(place.ran) {
+	if err := place.Run(context.Background(), true, step); err == nil || 0 < len(place.ran) {
 		t.Fatalf("%v, ran %q", err, place.ran)
 	}
 }
@@ -90,7 +90,7 @@ func TestTunHelperWindowsSaysWhatFailed(t *testing.T) {
 	} {
 		place := newTestTunHelperWindows(false)
 		place.code, place.err = test.code, test.err
-		if err := place.Run(context.Background(), nil, step); err == nil || !strings.Contains(err.Error(), test.want) {
+		if err := place.Run(context.Background(), false, step); err == nil || !strings.Contains(err.Error(), test.want) {
 			t.Errorf("%x, %v: %v", test.code, test.err, err)
 		}
 	}

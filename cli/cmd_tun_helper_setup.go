@@ -112,7 +112,7 @@ func (self *urInstallTunHelper) install(ctx context.Context, cli *urCli) {
 	if !self.picked {
 		return
 	}
-	if err := runUrTunHelperStepsAs(ctx, self.place, []string{"sudo"}, self.steps); err != nil {
+	if err := runUrTunHelperStepsAs(ctx, self.place, false, self.steps); err != nil {
 		cli.printf("ur tun's helper: not installed; ur tun asks again\n")
 		return
 	}

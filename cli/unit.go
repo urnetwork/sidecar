@@ -29,7 +29,6 @@ import (
 	"io/fs"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -429,7 +428,10 @@ func unitRestartCommand(goos string, instance string) []string {
 // Runs a command for real, its output to stderr, never stdout.
 func execUnitRunner(cli *urCli) unitRunner {
 	return func(ctx context.Context, name string, args ...string) error {
-		command := exec.CommandContext(ctx, name, args...)
+		command, err := urTools.command(ctx, append([]string{name}, args...), urPersonVariables...)
+		if err != nil {
+			return err
+		}
 		command.Stdout = cli.stderr
 		command.Stderr = cli.stderr
 		return command.Run()

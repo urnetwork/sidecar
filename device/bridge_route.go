@@ -227,7 +227,7 @@ func (self *Bridge) routeDefault(state *bridgeRouteState, packet []byte) connect
 		if state.carved(packet) && self.physical(packet) {
 			return nil
 		}
-		if bridgeRouteSmtp(packet) {
+		if bridgeRouteSmtp(packet) || bridgeRouteManyHosts(packet) {
 			return self.reject
 		}
 		return self.routeLink(state.egress, packet)
@@ -322,6 +322,14 @@ func bridgeRouteInternet(packet []byte) bool {
 		}
 	}
 	return true
+}
+
+// Whether packet is IPv4 to no single host's address (bridgeManyHosts).
+func bridgeRouteManyHosts(packet []byte) bool {
+	if len(packet) < bridgeIpv4HeaderByteCount || packet[0]>>4 != 4 {
+		return false
+	}
+	return bridgeManyHosts(netip.AddrFrom4([4]byte(packet[bridgeIpv4DestinationOffset : bridgeIpv4DestinationOffset+4])))
 }
 
 // Whether packet is IPv4 TCP to port 25.

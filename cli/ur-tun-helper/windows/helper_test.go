@@ -272,6 +272,8 @@ func testHeld(to string, gateway string, luid uint64) heldRoute {
 	if gateway != "" {
 		held.Gateway = netip.MustParseAddr(gateway)
 	}
+	// the computer has an address in every range that a link has
+	held.interfaceType, held.joined = uint32(luid>>48), tunhelper.NewCardRoute(luid, held.To, held.Gateway, held.To.Addr()).Joined
 	return held
 }
 
@@ -588,6 +590,7 @@ func TestSetChangesOnlyTheDifference(t *testing.T) {
 	wanted := testSet()
 	wanted.Routes = []netip.Prefix{netip.MustParsePrefix("100.73.0.0/16")}
 	wanted.Zones = wanted.Zones[:1]
+	wanted.Resolver = netip.MustParseAddr("100.73.0.53")
 	wanted.Addresses = nil
 	caller.set(wanted)
 	if asked := system.take(); !slices.Equal(asked, []string{"-100.72.0.0/16", "+100.73.0.0/16"}) ||
@@ -873,7 +876,8 @@ func TestTwoTunnelsLeaveEachOtherAlone(t *testing.T) {
 	second.open()
 	wanted := testDefaultSet("198.51.100.53")
 	wanted.Addresses = []netip.Addr{netip.MustParseAddr("10.4.4.4")}
-	wanted.Zones = []string{"pear.ur.network"}
+	wanted.Routes = append(wanted.Routes, netip.MustParsePrefix("100.74.0.0/16"))
+	wanted.Zones, wanted.Resolver = []string{"pear.ur.network"}, netip.MustParseAddr("100.74.0.53")
 	if done := second.set(wanted); done.LeftCount != 1 || done.DefaultTraffic != tunhelper.DefaultHalfInUse || !done.Names {
 		t.Fatalf("done %+v", done)
 	}

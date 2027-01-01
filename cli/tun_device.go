@@ -325,6 +325,16 @@ type urTunMdnsInterface interface {
 	SetMulticastDns(on bool) error
 }
 
+// An open tun whose routes go by which ranges are the network's own (tunhelper/own.go).
+type urTunOwnInterface interface {
+	urTunInterface
+	// For the next that asks.
+	SetOwn(ranges []netip.Prefix)
+	// Whether other interfaces have other routes in them than at the last look. A network can hand out more at each renewal
+	// of an address, and the addresses stay as they were.
+	OwnChanged() bool
+}
+
 // Direct platform interfaces can maintain a host carve for their own callers.
 // The default-traffic helper has no such interface.
 type urTunCarvedInterface interface {
@@ -342,8 +352,10 @@ type urTunSystem interface {
 	Open(name string, mtu int) (urTunInterface, error)
 	// The interface other than name holding a route inside prefix, "" for none: an app's bridge holding the block.
 	RoutedElsewhere(name string, prefix netip.Prefix) (string, error)
-	// This host's own addresses, those of every interface but name's, its gateways' and its resolvers', but exclude.
-	LocalAddresses(name string, exclude []netip.Addr) ([]netip.Addr, error)
+	// This host's own addresses, those of every interface but name's, its gateways' and its resolvers', but exclude. own
+	// are the network's own ranges, in which a gateway or a resolver counts only as bridge_local.go says. And what the
+	// computer's own network loses by that.
+	LocalAddresses(name string, own []netip.Prefix, exclude []netip.Addr) ([]netip.Addr, urTunLocalLoss, error)
 	// Calls changed on each change of addresses or routes the platform reports, until ctx ends. changed never blocks.
 	WatchLocal(ctx context.Context, changed func()) error
 }
@@ -458,6 +470,8 @@ type urTunStatus struct {
 	// Whether the network requires default egress on, under exits (QD-1053): it holds DefaultEgress on whatever the
 	// person chose, and ur tun refuses to turn it off.
 	DefaultEgressRequired bool `json:"default_egress_required,omitempty"`
+	// What the computer's own network loses beside the tun, in sentences for the person.
+	Notes []string `json:"notes,omitempty"`
 	// What the bridge waits on, by kind.
 	Waits []string `json:"waits,omitempty"`
 	// The network's blocks this device routes to a network it joined first (§17.4), which the tun leaves off, and the
@@ -587,11 +601,13 @@ type urTun struct {
 	// the network's choices, and the plan the last sync applied
 	choices urTunChoices
 	plan    urTunDefaultPlan
-	// the bridge's own resolver addresses, which the local addresses leave out
+	// the bridge's own resolver addresses, which the local addresses leave out, and its blocks
 	ownResolvers []netip.Addr
+	ownBlocks    []netip.Prefix
 	// what the local read last handed the bridge; nil before the first
 	localAddrs []netip.Addr
 	localKnown bool
+	localLoss  urTunLocalLoss
 }
 
 // What the device name of every instance begins with.
@@ -1138,11 +1154,14 @@ func (self *urTun) sync() error {
 			routes = append(routes, route)
 		}
 	}
-	ownResolvers := []netip.Addr{}
+	ownResolvers, blocks := []netip.Addr{}, []netip.Prefix{}
 	for _, block := range []netip.Prefix{status.Block, status.PreviousBlock} {
 		if block.IsValid() && block.Addr().Is4() {
-			ownResolvers = append(ownResolvers, urTunResolverAddr(block))
+			ownResolvers, blocks = append(ownResolvers, urTunResolverAddr(block)), append(blocks, block.Masked())
 		}
+	}
+	if ownIface, ok := self.iface.(urTunOwnInterface); ok {
+		ownIface.SetOwn(blocks)
 	}
 	zones := []string{}
 	if decision := self.bridge.Decision(); decision.BridgeState != nil {
@@ -1257,7 +1276,7 @@ func (self *urTun) sync() error {
 		self.exitsHeld = plan.Take && !defaultRoute
 		self.exitsHeldReason = exitsHeldReason
 		self.plan = plan
-		self.ownResolvers = ownResolvers
+		self.ownResolvers, self.ownBlocks = ownResolvers, blocks
 		self.syncErr = syncErr
 	}()
 	if 0 < len(conflicts) && self.log.V(1).Enabled() {
@@ -1279,7 +1298,7 @@ func urTunResolverAddr(block netip.Prefix) netip.Addr {
 }
 
 // Reads the local addresses now and on each change the platform reports, every LocalPollInterval regardless, after
-// LocalDelay's coalescing, until the tun ends.
+// LocalDelay's coalescing, until the tun ends, and what other interfaces have of the network's own ranges.
 func (self *urTun) runLocal() {
 	defer close(self.localDone)
 	watchDone := make(chan struct{})
@@ -1323,19 +1342,23 @@ func (self *urTun) runLocal() {
 		default:
 		}
 		self.readLocal()
+		if ownIface, ok := self.iface.(urTunOwnInterface); ok && ownIface.OwnChanged() {
+			self.wantSync()
+		}
 	}
 }
 
 // Reads this host's addresses, leaving out the device's own and the bridge's resolvers, and hands them to the bridge
 // when they changed. A read that fails hands over nothing, so the bridge keeps the last ones.
 func (self *urTun) readLocal() {
+	var own []netip.Prefix
 	var exclude []netip.Addr
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		exclude = slices.Clone(self.ownResolvers)
+		own, exclude = slices.Clone(self.ownBlocks), slices.Clone(self.ownResolvers)
 	}()
-	addresses, err := self.system.LocalAddresses(self.name, exclude)
+	addresses, loss, err := self.system.LocalAddresses(self.name, own, exclude)
 	if err != nil {
 		if self.log.V(1).Enabled() {
 			self.log.Infof("[tun]%s the local addresses did not read: %v", self.networkId, err)
@@ -1352,6 +1375,7 @@ func (self *urTun) readLocal() {
 	changed := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		self.localLoss = loss
 		if self.localKnown && slices.Equal(self.localAddrs, normal) {
 			return false
 		}
@@ -1416,6 +1440,10 @@ func (self *urTun) status() *urTunStatus {
 		status.ConflictRoutes = append(status.ConflictRoutes, route.String())
 	}
 	status.RouteConflictCount = len(self.routeConflicts)
+	status.Notes = self.localLoss.notes(func(address netip.Addr) bool {
+		holds := func(route netip.Prefix) bool { return route.Contains(address) }
+		return slices.ContainsFunc(self.routes, holds) && !slices.ContainsFunc(self.routeConflicts, holds)
+	})
 	if self.resolver.IsValid() && 0 < len(self.zones) {
 		status.Resolver = self.resolver.String()
 		status.Zones = slices.Clone(self.zones)

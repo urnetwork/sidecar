@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"time"
 
@@ -34,6 +35,10 @@ const (
 	// IN6_ADDR_GEN_MODE_NONE
 	noOwnAddress = 1
 )
+
+// <linux/if_arp.h>'s kinds of interface that lead to one other end: tun and WireGuard (none), PPP, and the tunnels of IP in
+// IP, IPv6 in IP and GRE. A network card, a bridge and a container's end are of other kinds.
+var tunnelKinds = []uint16{unix.ARPHRD_NONE, unix.ARPHRD_PPP, unix.ARPHRD_TUNNEL, unix.ARPHRD_TUNNEL6, unix.ARPHRD_SIT, unix.ARPHRD_IPGRE, unix.ARPHRD_IP6GRE}
 
 // A whole table, including retries after a network change, shares one deadline.
 type netlinkSettings struct {
@@ -241,6 +246,7 @@ func parseRoute(body []byte, attributes map[uint16][]byte) []heldRoute {
 	if value := attributes[unix.RTA_TABLE]; len(value) == 4 {
 		one.Table = binary.NativeEndian.Uint32(value)
 	}
+	one.router = routerOf(attributes)
 	one.foreign = body[2] != 0 || body[3] != 0 || attributes[unix.RTA_GATEWAY] != nil || attributes[unix.RTA_MULTIPATH] != nil || attributes[unix.RTA_VIA] != nil || attributes[routeNextHopId] != nil
 	// We request no metric. Linux supplies the IPv6 user route priority (IP6_RT_PRIO_USER).
 	if metric, ok := attributes[unix.RTA_PRIORITY]; ok {
@@ -264,6 +270,7 @@ func parseRoute(body []byte, attributes map[uint16][]byte) []heldRoute {
 			break
 		}
 		one.Index = int(binary.NativeEndian.Uint32(ways[4:8]))
+		one.router = routerOf(parseAttributes(ways[8:byteCount]))
 		held = append(held, one)
 		ways = ways[min(len(ways), aligned(byteCount)):]
 	}
@@ -271,6 +278,25 @@ func parseRoute(body []byte, attributes map[uint16][]byte) []heldRoute {
 		held = append(held, one)
 	}
 	return held
+}
+
+// The router that a route names, or one of its ways. One of the other family is behind two bytes that say so.
+func routerOf(attributes map[uint16][]byte) netip.Addr {
+	router, ok := netip.AddrFromSlice(attributes[unix.RTA_GATEWAY])
+	if via := attributes[unix.RTA_VIA]; !ok && 2 < len(via) {
+		router, _ = netip.AddrFromSlice(via[2:])
+	}
+	return router
+}
+
+func (self *linuxKernel) tunnels() ([]int, error) {
+	indexes := []int{}
+	err := defaultNetlinkSettings().dump(unix.RTM_GETLINK, unix.RTM_NEWLINK, unix.SizeofIfInfomsg, exchange, func(body []byte, attributes map[uint16][]byte) {
+		if slices.Contains(tunnelKinds, binary.NativeEndian.Uint16(body[2:4])) {
+			indexes = append(indexes, int(binary.NativeEndian.Uint32(body[4:8])))
+		}
+	})
+	return indexes, err
 }
 
 func (self *linuxKernel) rules() ([]heldRule, error) {

@@ -40,7 +40,6 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"time"
@@ -240,9 +239,10 @@ type urUpdateHost struct {
 	euid func() int
 	// The running executable, as os.Executable names it.
 	executable func() (string, error)
-	// A program's path on PATH.
-	lookPath func(name string) (string, error)
-	// Runs argv, answering its standard output and standard error together; a step through sudo has sudo first.
+	// The full path of a program of the system's (system_tools.go), which PATH has no part in.
+	tool func(name string) (string, error)
+	// Runs argv, a system's program or one by its full path, answering its standard output and standard error together; a
+	// step through sudo has sudo first.
 	run func(ctx context.Context, argv []string) ([]byte, error)
 	// This person's update state and download folders: $XDG_STATE_HOME/ur and $XDG_CACHE_HOME/ur/update on Linux.
 	stateDirectory func(cli *urCli) (string, error)
@@ -268,7 +268,7 @@ func newUrUpdateHost() *urUpdateHost {
 		now:        time.Now,
 		euid:       os.Geteuid,
 		executable: os.Executable,
-		lookPath:   exec.LookPath,
+		tool:       urTools.path,
 		run:        urUpdateRunCommand,
 		stateDirectory: func(cli *urCli) (string, error) {
 			// the instances' folders' parent: $XDG_STATE_HOME/ur on Linux, §45.10's state
@@ -301,10 +301,11 @@ func urUpdateDaemonsLine(from string, to string) string {
 
 // Runs argv with no terminal of its own beyond what sudo opens for a password.
 func urUpdateRunCommand(ctx context.Context, argv []string) ([]byte, error) {
-	if len(argv) == 0 {
-		return nil, errors.New("no command")
+	command, err := urTools.command(ctx, argv, urPersonVariables...)
+	if err != nil {
+		return nil, err
 	}
-	return exec.CommandContext(ctx, argv[0], argv[1:]...).CombinedOutput()
+	return command.CombinedOutput()
 }
 
 func init() {

@@ -300,11 +300,26 @@ func TestTunHelperRestoresNamesAfterInitialRefusal(t *testing.T) {
 	}
 }
 
+// The helper must understand the network's own ranges before it opens a tunnel.
+func TestTunHelperLinuxRequiresOwnRanges(t *testing.T) {
+	helper := newTestTunHelper(t)
+	helper.build = tunhelper.OldestBuild - 1
+	system, _, bound := testTunHelperLinuxSystem(t, helper)
+	opened, err := system.Open("ur-test", connect.DefaultTunnelMtu)
+	if opened != nil {
+		opened.Close()
+		t.Fatal("opened a tunnel with an incompatible helper")
+	}
+	if !errors.Is(err, errUrTunHelperOld) || len(*bound) != 0 {
+		t.Fatalf("unexpected helper result %v, bindings %v", err, *bound)
+	}
+}
+
 // An older helper can still connect devices. Never send it a default
 // request that would close its socket or leave the old resolver in use.
 func TestTunHelperKeepsDeviceRoutesWithAnOlderHelper(t *testing.T) {
 	helper := newTestTunHelper(t)
-	helper.build = 3
+	helper.build = tunhelper.BuildTunnelDns - 1
 	system, _, bound := testTunHelperLinuxSystem(t, helper)
 	iface, err := system.Open("ur-test", connect.DefaultTunnelMtu)
 	if err != nil {

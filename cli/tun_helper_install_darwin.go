@@ -22,7 +22,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"os/user"
 	"path/filepath"
 	"slices"
@@ -86,6 +85,7 @@ const urTunHelperPlist = `<?xml version="1.0" encoding="UTF-8"?>
 
 // The helper on this Mac for one person.
 type urTunHelperMac struct {
+	tools *urSystemTools
 	// Populated on a plan-specific copy so a later installation verifies its own executable.
 	verifiedPath string
 	localBuild   bool
@@ -114,19 +114,9 @@ func newUrTunHelperMac(account string) (urTunHelperPlace, error) {
 		}
 	}
 	return &urTunHelperMac{
-		uid: uid,
-		run: func(ctx context.Context, argv []string, input []byte) error {
-			if argv[0] == "codesign" {
-				return verifyUrTunHelper(ctx, "/usr/bin/codesign", argv[1:])
-			}
-			command := exec.CommandContext(ctx, argv[0], argv[1:]...)
-			command.Stdin = bytes.NewReader(input)
-			if argv[0] == "sudo" {
-				// what goes wrong as root is the person's to read. The questions ur asks for itself aren't
-				command.Stderr = os.Stderr
-			}
-			return command.Run()
-		},
+		tools: urTools,
+		uid:   uid,
+		run:   urTunHelperMacRun(urTools),
 		build: func() (int, error) {
 			conn, welcome, _, err := urTunHelperCall(urTunHelperSocketPath(uid), false, defaultUrTunSettings().PlatformTimeout)
 			if err != nil {
@@ -148,6 +138,24 @@ func newUrTunHelperMac(account string) (urTunHelperPlace, error) {
 			return filepath.EvalSymlinks(path)
 		},
 	}, nil
+}
+
+func urTunHelperMacRun(tools *urSystemTools) func(ctx context.Context, argv []string, input []byte) error {
+	return func(ctx context.Context, argv []string, input []byte) error {
+		command, err := tools.command(ctx, argv)
+		if err != nil {
+			return err
+		}
+		if argv[0] == "codesign" {
+			return verifyUrTunHelper(ctx, command.Path, argv[1:])
+		}
+		command.Stdin = bytes.NewReader(input)
+		if filepath.Base(argv[0]) == "sudo" {
+			// what goes wrong as root is the person's to read. The questions ur asks for itself aren't
+			command.Stderr = os.Stderr
+		}
+		return command.Run()
+	}
 }
 
 func (self *urTunHelperMac) label() string {
@@ -215,11 +223,11 @@ func (self *urTunHelperMac) Build() (int, error) {
 	return self.build()
 }
 
-func (self *urTunHelperMac) Run(ctx context.Context, sudo []string, step *urTunHelperStep) error {
+func (self *urTunHelperMac) Run(ctx context.Context, silent bool, step *urTunHelperStep) error {
 	if step.check != nil {
 		return step.check(ctx)
 	}
-	argv := append(slices.Clone(sudo), step.argv...)
+	argv := urTunHelperArgv(silent, step)
 	if err := self.run(ctx, argv, step.input); err != nil {
 		return fmt.Errorf("%s: %w", urUpdateQuote(argv), err)
 	}
@@ -267,7 +275,7 @@ func (self *urTunHelperMac) InstallSteps(ctx context.Context) ([]*urTunHelperSte
 		steps = append(steps, &urTunHelperStep{argv: []string{"tee", self.unit()}, input: self.unitText(ctx)},
 			&urTunHelperStep{argv: []string{"launchctl", "bootstrap", "system", self.unit()}})
 	}
-	return steps, nil
+	return urTunHelperFullSteps(self.tools, steps)
 }
 
 // The steps that take this person's helper away, and with the last person's the program.
@@ -281,7 +289,7 @@ func (self *urTunHelperMac) RemoveSteps(ctx context.Context) ([]*urTunHelperStep
 	if !slices.ContainsFunc(units, func(unit string) bool { return unit != self.unit() }) {
 		steps = append(steps, &urTunHelperStep{argv: []string{"rm", "-f", self.program()}})
 	}
-	return steps, nil
+	return urTunHelperFullSteps(self.tools, steps)
 }
 
 // Whether launchd knows the unit, which anybody may ask.
