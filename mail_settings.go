@@ -95,8 +95,9 @@ type MailSettings struct {
 	// How often it looks while the Sidecar holds nothing to bind yet, no evs component or no verified state, beside each
 	// time that the Sidecar tells of its config follower or replica (Sidecar.WatchMemberReplica).
 	UnboundCheckInterval time.Duration
-	// How long turning mail on waits for the first binding on a device that was just enrolled, and a send for the detail
-	// of the policy that names its From (awaitPolicyDetail). Nonpositive asks once.
+	// How long turning mail on waits for the first binding on a device that was just enrolled, a send for the detail of
+	// the policy that names its From (awaitPolicyDetail), and a read of the group inboxes for a binding and a state that
+	// stand while it reads (Sidecar.MailGroupInboxes). Nonpositive asks once.
 	EnableBindTimeout time.Duration
 	// How many times one approval to replace a mail key is taken up where the mail component bound the client again to the
 	// same network meanwhile, each a full look at the records and the person's authority: 3.
