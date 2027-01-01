@@ -212,23 +212,52 @@ func newTestGoAppWatchWorld(t *testing.T) *testGoAppWatchWorld {
 }
 
 // Has the other device change files in one push: a text for each path under the Go app's folder, "" to remove it.
-func (self *testGoAppWatchWorld) push(pathTexts map[string]string) error {
-	writes := []*sidecar.EvsPathWrite{}
-	for _, path := range slices.Sorted(maps.Keys(pathTexts)) {
-		write := &sidecar.EvsPathWrite{Path: self.name + "/" + path}
-		if text := pathTexts[path]; text == "" {
-			write.Remove = true
-		} else {
-			write.Content = strings.NewReader(text)
+func (self *testGoAppWatchWorld) push(pathTexts map[string]string, base map[string]uint64) (map[string]uint64, error) {
+	paths := slices.Sorted(maps.Keys(pathTexts))
+	began := time.Now()
+	for attempt := 0; ; attempt++ {
+		// WritePaths consumes each reader, even on a parent conflict.
+		writes := make([]*sidecar.EvsPathWrite, 0, len(paths))
+		for _, path := range paths {
+			write := &sidecar.EvsPathWrite{Path: self.name + "/" + path}
+			if text := pathTexts[path]; text == "" {
+				write.Remove = true
+			} else {
+				write.Content = strings.NewReader(text)
+			}
+			if base != nil {
+				previous, ok := base[path]
+				if !ok {
+					return nil, fmt.Errorf("no committed version for %s", path)
+				}
+				// A large batch may split into separate pushes. Its result
+				// names the last push alone, but every path's actual version.
+				write.IfBaseVersion = &previous
+			}
+			writes = append(writes, write)
 		}
-		writes = append(writes, write)
-	}
-	for {
-		// nobody else writes these files, so a conflict is a folder above them that somebody added to meanwhile
-		if _, err := self.writer.WritePaths(self.ctx, &sidecar.EvsWritePathsArgs{Writes: writes}); !sidecar.IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT) {
-			return err
+		result, err := self.writer.WritePaths(self.ctx, &sidecar.EvsWritePathsArgs{Writes: writes})
+		// Retry a shared parent or index conflict on the small, single
+		// push. The versioned batches below require a separate proof.
+		if attempt == 0 && base == nil && self.ctx.Err() == nil && sidecar.IsEvsWriteOvertaken(err) {
+			self.t.Log("retrying a shared directory change")
+			continue
 		}
-		self.t.Log("a push goes out again")
+		if err != nil {
+			return nil, fmt.Errorf("%d paths after %s, %w", len(writes), time.Since(began), err)
+		}
+		if result == nil || result.Version == 0 || len(result.PathVersions) != len(paths) {
+			return nil, fmt.Errorf("no complete acknowledgement for %d paths", len(paths))
+		}
+		versions := make(map[string]uint64, len(paths))
+		for i, path := range paths {
+			if result.PathVersions[i] == 0 && !writes[i].Remove {
+				return nil, fmt.Errorf("no committed version for %s", path)
+			}
+			versions[path] = result.PathVersions[i]
+		}
+		self.t.Logf("%d paths committed at version %d after %s", len(paths), result.Version, time.Since(began).Round(time.Millisecond))
+		return versions, nil
 	}
 }
 
@@ -253,7 +282,7 @@ func (self *testGoAppWatchWorld) served(pathTexts map[string]string, lines ...st
 	self.member.pace, self.member.limit, self.member.pause = 1, testGoAppServeTimeout, 12*time.Millisecond
 
 	began, now := time.Now(), self.net.Clock().Now()
-	self.during("the change", func() error { return self.push(pathTexts) })
+	self.during("the change", func() error { _, err := self.push(pathTexts, nil); return err })
 	self.wrote(pathTexts)
 	self.await(fmt.Sprintf("the Go app serves %q", lines), func() (bool, string) {
 		log := strings.Split(self.logText(), "\n")
@@ -287,6 +316,19 @@ func (self *testGoAppWatchWorld) awaitHeld() {
 // WASM-15: what another device creates, writes and removes in the folder is served by its name within 5 s, and nothing of
 // a folder beside it is told. 10,000 writes at once leave the Go app with every file's last content, and it follows on.
 func TestDaemonGoAppFollowsWhatAnotherDeviceWrites(t *testing.T) {
+	testGoAppWatchWriters(t, testGoAppBurstFileCount)
+}
+
+// Exercise the same competing writers and dependent removals with a
+// smaller directory tree as well.
+func TestDaemonGoAppFollowsCompetingWriters(t *testing.T) {
+	testGoAppWatchWriters(t, 100)
+}
+
+// Measure the time to acknowledge the writes separately from the
+// time the watcher needs after the final committed version.
+func testGoAppWatchWriters(t *testing.T, count int) {
+	t.Helper()
 	file := buildTestGoAppFile(t, testGoAppWatchProgram)
 	world := newTestGoAppWatchWorld(t)
 	world.buildAndRun(file)
@@ -305,7 +347,7 @@ func TestDaemonGoAppFollowsWhatAnotherDeviceWrites(t *testing.T) {
 	world.member.pace = 1
 	began := time.Now()
 	burst, again := map[string]string{}, map[string]string{}
-	for i := range testGoAppBurstFileCount {
+	for i := range count {
 		path := fmt.Sprintf("notes/%02d/%04d", i%testGoAppBurstFolderCount, i)
 		burst[path] = "first " + path
 		switch i % 20 {
@@ -315,32 +357,104 @@ func TestDaemonGoAppFollowsWhatAnotherDeviceWrites(t *testing.T) {
 			again[path] = ""
 		}
 	}
-	world.during("10,000 writes at once", func() error {
+	var base map[string]uint64
+	world.during(fmt.Sprintf("%d writes at once", count), func() error {
+		list := func() (uint64, error) {
+			tip, err := world.writer.List(world.ctx, &sidecar.EvsReadArgs{Path: world.name, Fresh: true})
+			if err != nil {
+				return 0, err
+			}
+			if tip.Offline != nil {
+				return 0, errors.New("the current version is unavailable")
+			}
+			return tip.HeadVersion, nil
+		}
+		before, err := list()
+		if err != nil {
+			return err
+		}
+		creates := make(map[string]uint64, len(burst))
+		for path := range burst {
+			creates[path] = 0
+		}
+		versions := make([]uint64, 2*testGoAppBurstWriterCount)
 		errs := make([]error, 1+testGoAppBurstWriterCount)
 		writers := sync.WaitGroup{}
-		writers.Go(func() { errs[0] = world.push(burst) })
+		writers.Go(func() {
+			var err error
+			base, err = world.push(burst, creates)
+			if err != nil {
+				errs[0] = fmt.Errorf("initial batch, %w", err)
+			}
+		})
 		for i := range testGoAppBurstWriterCount {
 			writers.Go(func() {
 				path := fmt.Sprintf("%s/notes/single/%d", world.name, i)
-				for _, text := range []string{"first", "last"} {
-					_, err := world.writer.Write(world.ctx, &sidecar.EvsWriteArgs{Path: path, Content: strings.NewReader(text), Size: int64(len(text))})
-					errs[1+i] = errors.Join(errs[1+i], err)
+				var previous *sidecar.EvsWriteResult
+				for step, text := range []string{"first", "last"} {
+					args := &sidecar.EvsWriteArgs{Path: path, Content: strings.NewReader(text), Size: int64(len(text))}
+					if previous != nil {
+						args.IfBaseVersion = &previous.PathVersion
+						args.IfPushId = &previous.PushId
+					}
+					result, err := world.writer.Write(world.ctx, args)
+					if err != nil {
+						errs[1+i] = fmt.Errorf("writer %d %s after %s, %w", i, text, time.Since(began), err)
+						return
+					}
+					if result == nil || result.Queued != nil || result.Version == 0 || result.PathVersion == 0 || previous != nil && previous.Version >= result.Version {
+						errs[1+i] = fmt.Errorf("writer %d %s has no new committed version", i, text)
+						return
+					}
+					versions[2*i+step] = result.Version
+					previous = result
+					t.Logf("writer %d %s committed at %d, path version %d after %s", i, text, result.Version, result.PathVersion, time.Since(began).Round(time.Millisecond))
 				}
 			})
 		}
 		writers.Wait()
-		t.Logf("the 10,000 took %s", time.Since(began).Round(time.Millisecond))
-		return errors.Join(append(errs, world.push(again))...)
+		// The bulk call can exhaust its bounded index rebuilds before
+		// the forty single writes finish. Only retry when all forty
+		// committed, every version since the start is accounted for
+		// and no part of our creation batch can have committed.
+		contended := sidecar.IsEvsWriteOvertaken(errs[0]) || sidecar.IsEvsRefusal(errs[0], protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE)
+		if contended && world.ctx.Err() == nil && errors.Join(errs[1:]...) == nil {
+			after, err := list()
+			if err != nil {
+				return errors.Join(errs[0], err)
+			}
+			slices.Sort(versions)
+			if after != before+uint64(len(versions)) {
+				return errs[0]
+			}
+			for i, version := range versions {
+				if version != before+1+uint64(i) {
+					return errs[0]
+				}
+			}
+			t.Logf("versions %d through %d are all competing commits, retrying once after %v", before+1, after, errs[0])
+			base, err = world.push(burst, creates)
+			if err != nil {
+				return errors.Join(errs[0], fmt.Errorf("create-only retry, %w", err))
+			}
+			return nil
+		}
+		return errors.Join(errs...)
 	})
+	world.during("rewrite or remove the committed paths", func() error {
+		_, err := world.push(again, base)
+		return err
+	})
+	acknowledged := time.Now()
 	world.wrote(burst)
 	world.wrote(again)
 	for i := range testGoAppBurstWriterCount {
 		world.pathTexts[fmt.Sprintf("notes/single/%d", i)] = "last"
 	}
-	t.Logf("all writes took %s", time.Since(began).Round(time.Millisecond))
+	t.Logf("all storage acknowledgements took %s", acknowledged.Sub(began).Round(time.Millisecond))
 	world.awaitHeld()
-	t.Logf("the Go app held every file's last content after %s", time.Since(began).Round(time.Millisecond))
-	if log := world.logText(); strings.HasSuffix(log[:strings.LastIndex(log, "\n")], "listed again 0 times") {
+	t.Logf("the watcher held all %d final values %s after the last acknowledgement", len(world.pathTexts), time.Since(acknowledged).Round(time.Millisecond))
+	if log := world.logText(); count == testGoAppBurstFileCount && strings.HasSuffix(log[:strings.LastIndex(log, "\n")], "listed again 0 times") {
 		t.Errorf("more changed than one answer names, and nothing told it to list the folder again: %s", log)
 	}
 	world.served(map[string]string{"notes/03/0003": "after them all"}, `written notes/03/0003 "after them all"`)
