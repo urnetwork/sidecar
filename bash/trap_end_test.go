@@ -42,3 +42,31 @@ func TestATrapOfTheEndRunsOnceAndKeepsTheStatus(t *testing.T) {
 		}
 	}
 }
+
+// With set -e a command that failed in the trap of EXIT ended the trap after an exit, and then the whole trap ran a second time and
+// went on after it. Each case is as bash 5.2 answers it.
+func TestATrapOfTheEndRunsOnceWithSetE(t *testing.T) {
+	for _, one := range []struct {
+		script string
+		stdout string
+		stderr string
+		status int
+	}{
+		{script: "set -e; trap 'echo bye $?; (exit 3); echo never' EXIT; exit 0", stdout: "bye 0\n", status: 3},
+		{script: "set -e; trap 'echo bye $?; (exit 3); echo never' EXIT; exit", stdout: "bye 0\n", status: 3},
+		{script: "set -e; f() { false; echo never; }; trap 'echo bye; f; echo never' EXIT; exit 0", stdout: "bye\n", status: 1},
+		{script: "set -e; trap 'echo bye; echo a | false; echo never' EXIT; exit 0", stdout: "bye\n", status: 1},
+		{script: "trap 'set -e; echo bye; false; echo never' EXIT; exit 5", stdout: "bye\n", status: 1},
+		// a word that can't be expanded is a failure only with set -e
+		{script: "set -eu; trap 'echo bye; echo $nope; echo never' EXIT; exit 0", stdout: "bye\n", stderr: "bash: line 1: nope: unbound variable\n", status: 1},
+		{script: "set -u; trap 'echo bye; echo $nope; echo never' EXIT; exit 5", stdout: "bye\n", stderr: "bash: line 1: nope: unbound variable\n", status: 5},
+		// what is asked about, and a trap that says set +e, go on
+		{script: "set -e; trap 'false || echo or; ! :; echo bye' EXIT; exit 3", stdout: "or\nbye\n", status: 3},
+		{script: "set -e; trap 'set +e; false; echo bye' EXIT; exit 3", stdout: "bye\n", status: 3},
+	} {
+		stdout, stderr, status := corpusRun(t, corpusFiles(t), one.script)
+		if stdout != one.stdout || stderr != one.stderr || status != one.status {
+			t.Errorf("%s\ngot  %q %q %d\nwant %q %q %d", one.script, stdout, stderr, status, one.stdout, one.stderr, one.status)
+		}
+	}
+}
