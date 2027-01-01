@@ -18,6 +18,8 @@ type testUrRequestControl struct {
 	replies []*sidecar.HarnessManagementRequest
 	asks    []sidecar.HarnessManagementAsk
 	managed int
+	// what opening the device answers, nil for its agents
+	refused error
 }
 
 func (self *testUrRequestControl) Call(ctx context.Context, method string, params any, confirmed bool, result any) error {
@@ -28,6 +30,9 @@ func (self *testUrRequestControl) Call(ctx context.Context, method string, param
 	reply := result.(*sidecar.HarnessRemoteReply)
 	if p.Operation == "manage" && p.Harness == "device:"+self.device.String() {
 		self.managed += 1
+		if self.refused != nil {
+			return self.refused
+		}
 		reply.Agents = []sidecar.HarnessManageAgent{{Id: self.device, Status: "idle"}}
 		return nil
 	}
@@ -120,6 +125,32 @@ func TestUrHarnessRequestStates(t *testing.T) {
 			}
 		} else if err == nil || !strings.Contains(err.Error(), test.says) || control.managed != 0 {
 			t.Fatalf("%q: the command says %v", test.says, err)
+		}
+	}
+}
+
+// A person who was just told that they may manage a device reads what keeps it closed: it doesn't know of that yet, or it
+// doesn't answer.
+func TestUrHarnessRequestGrantedAndNotOpen(t *testing.T) {
+	device := sidecar.NewId()
+	for _, test := range []struct {
+		message string
+		says    string
+		isAway  bool
+	}{
+		{message: (&sidecar.HarnessLinkRefusal{Reason: sidecar.HarnessLinkConfigBehind}).Error(), says: "the network is taking it in"},
+		{message: sidecar.ErrHarnessRpcRefused.Error(), says: "doesn't answer now", isAway: true},
+	} {
+		cli, out, _ := newTestUrCli("unreachable")
+		control := &testUrRequestControl{t: t, device: device, refused: &sidecar.DaemonRpcError{Message: test.message}, replies: []*sidecar.HarnessManagementRequest{
+			{Device: device.String(), State: sidecar.HarnessManagementGranted, ExpiresMs: time.Now().Add(time.Hour).UnixMilli()},
+		}}
+		tty := &testUrRegisterKeyTty{testUrHarnessTty: &testUrHarnessTty{lines: make(chan string, 1)}}
+		remote := &urHarnessAttach{client: control, view: &urHarnessView{cli: cli, person: true, network: "example"}}
+		err := remote.requestManagement(t.Context(), tty, device, time.Hour, false)
+		if err == nil || control.managed != 1 || !strings.Contains(out.String(), "you may manage") || !strings.Contains(err.Error(), test.says) ||
+			strings.Contains(err.Error(), "answer") != test.isAway || strings.Contains(err.Error(), "refused") != test.isAway {
+			t.Errorf("%q: the command says %q, then %v", test.message, out.String(), err)
 		}
 	}
 }

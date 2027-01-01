@@ -470,6 +470,7 @@ func (self *HarnessRemoteControl) openChecked(ctx context.Context, p *HarnessRem
 	if self.permitLink != nil && pack == nil {
 		var err error
 		if permit, err = self.permitLink(ctx, p.Harness); err != nil {
+			self.core.notOpened(p.Harness, "no permission", err)
 			return nil, err
 		}
 	}
@@ -548,6 +549,7 @@ func (self *HarnessRemoteControl) openChecked(ctx context.Context, p *HarnessRem
 	} else {
 		result.Agents, err = link.Agents(ctx)
 		if err != nil {
+			self.core.notOpened(p.Harness, "its agents were not listed", err)
 			return nil, err
 		}
 	}

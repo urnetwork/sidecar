@@ -9,8 +9,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -156,8 +158,24 @@ func (self *Sidecar) openHarnessManagementAs(ctx context.Context, permit *harnes
 	owner, err := host.acquire(ctx)
 	if err != nil {
 		host.release()
+		self.notOpened(name, "no link", err)
 	}
 	return owner, err
+}
+
+// A person's surface learns only that a host refuses it now, and this device's log why. The log has a device's id, and
+// not the name that its person calls an enclave (I-13).
+func (self *Sidecar) notOpened(name string, why string, err error) {
+	if self.log == nil {
+		return
+	}
+	host := "a host"
+	if raw, ok := strings.CutPrefix(name, "device:"); ok {
+		if id, valid := harnessWatchId(raw); valid {
+			host = "device " + id.String()
+		}
+	}
+	self.log.Infof("[harness]%s was not opened, %s: %v", host, why, sshEnclaveLogged(err))
 }
 
 // Count the pending dials as well as admitted leases. A rejected target
@@ -216,7 +234,7 @@ func (self *harnessManagementHost) acquire(ctx context.Context) (view *HarnessMa
 			self.disconnectWithLock()
 			self.grant = nil
 		}
-		return nil, ErrHarnessRpcRefused
+		return nil, fmt.Errorf("%w: the link's grant stands no more", ErrHarnessRpcRefused)
 	}
 	owner := &HarnessManagement{host: self, life: ctx, gone: make(chan struct{})}
 	self.owners[owner] = true
@@ -267,7 +285,7 @@ func (self *harnessManagementHost) connectWithLock() error {
 	if !ok || !sshAgentManagement(native) || link.targetName != self.name || !link.allowed(self.life) ||
 		self.grant != nil && !sameHarnessManagementGrant(self.life, self.grant, native.grant) {
 		link.Close()
-		return ErrHarnessRpcRefused
+		return fmt.Errorf("%w: the link that opened is under no grant to manage this host now", ErrHarnessRpcRefused)
 	}
 	self.hangup = cancel
 	self.link = link

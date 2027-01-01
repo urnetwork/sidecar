@@ -54,13 +54,18 @@ func urHarnessLinkReason(reason string) string {
 // Lets the system ask for the person's password on this terminal while a call waits, where nothing else could.
 var urHarnessUnlockOnTerminal = urUnlockOnTerminal
 
-// err, with words for a link, or a listing of the person's devices, that ur daemon refused.
-func urHarnessLinkError(err error) error {
+// Why ur daemon refused a link, where err, of a call to it, says so.
+func urHarnessLinkRefusal(err error) (*sidecar.HarnessLinkRefusal, bool) {
 	refused := (*sidecar.DaemonRpcError)(nil)
 	if !errors.As(err, &refused) {
-		return err
+		return nil, false
 	}
-	refusal, ok := sidecar.HarnessLinkRefusalIn(refused.Message)
+	return sidecar.HarnessLinkRefusalIn(refused.Message)
+}
+
+// err, with words for a link, or a listing of the person's devices, that ur daemon refused.
+func urHarnessLinkError(err error) error {
+	refusal, ok := urHarnessLinkRefusal(err)
 	if !ok {
 		return err
 	}
