@@ -159,6 +159,68 @@ func TestFileEventNeverAttributesEdit(t *testing.T) {
 	}
 }
 
+// A tool that is about to begin waits for the scan under way, which would find what the tool changes and read it as
+// somebody else's.
+func TestToolWaitsForScanUnderWay(t *testing.T) {
+	env, _ := newFileEventEnv(t, true)
+	claude := sidecartest.FakeHarnessClaudeCode
+	a := env.start(claude, "sA")
+	point, _ := env.restore.Point(env.networkId, env.runOf(claude, "sA"))
+	// nothing takes what is sent here but a wait for the scan's end
+	end := make(chan struct{})
+	point.stateLock.Lock()
+	point.scanDone = end
+	point.stateLock.Unlock()
+	began := make(chan error, 1)
+	go func() {
+		began <- a.Hook(a.Payload("sA", "PreToolUse", map[string]any{"tool_name": "Edit", "tool_use_id": "toolu_edit",
+			"tool_input": map[string]any{"file_path": env.repo.dir + "/committed.txt", "old_string": "two", "new_string": "2"}}))
+	}()
+	select {
+	case end <- struct{}{}:
+	case err := <-began:
+		t.Fatalf("the tool began while the scan was under way: %v", err)
+	}
+	if err := <-began; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Each scan is under way from its begin to its end, and a file event begins none while a tool call of the run is under
+// way.
+func TestFileEventBeginsNoScanDuringTool(t *testing.T) {
+	env, _ := newFileEventEnv(t, true)
+	claude := sidecartest.FakeHarnessClaudeCode
+	a := env.start(claude, "sA")
+	runId := env.runOf(claude, "sA")
+	point, _ := env.restore.Point(env.networkId, runId)
+	if scan, err := env.restore.ScanIdle(t.Context(), env.networkId, runId); err != nil || scan == nil {
+		t.Fatalf("with no tool under way a file event scanned nothing: %v", err)
+	}
+	if err := point.waitScan(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	end, ok := point.beginScan(env.clock.Now(), true)
+	if !ok {
+		t.Fatal("no scan began")
+	}
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := point.waitScan(ended); err == nil {
+		t.Error("nobody waits for a scan under way")
+	}
+	end()
+	if err := a.Hook(a.Payload("sA", "PreToolUse", map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": "make"}, "tool_use_id": "toolu_make"})); err != nil {
+		t.Fatal(err)
+	}
+	if scan, err := env.restore.ScanIdle(t.Context(), env.networkId, runId); err != nil || scan != nil {
+		t.Errorf("a file event scanned while a tool was under way: %+v %v", scan, err)
+	}
+	if scan, err := env.restore.Scan(t.Context(), env.networkId, runId); err != nil || scan == nil {
+		t.Errorf("a scan that no file event asked for did not run: %v", err)
+	}
+}
+
 // A call is in flight from its holds, before its hook is answered: its capture, which notes it too, may come after the
 // tool has begun to write (hook_follow.go).
 func TestCallIsInFlightBeforeItsAnswer(t *testing.T) {

@@ -1115,6 +1115,7 @@ barrier restore.install.after mcp/restore_apply.go
 barrier restore.install.before mcp/restore_apply.go
 barrier restore.scan.after mcp/restore_attribute.go
 barrier restore.scan.before mcp/restore_attribute.go
+barrier restore.scan.wait mcp/restore_attribute.go
 barrier restore.stage.after mcp/restore_apply.go
 barrier restore.stage.before mcp/restore_apply.go
 barrier revocation.read.after config_rev.go

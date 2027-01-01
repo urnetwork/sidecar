@@ -99,14 +99,27 @@ func (self *memberSearchSource) sharedMailJoin() *MailSearchJoin {
 	return join
 }
 
-// The whole table of the mailbox and its referenced groups, for a search that starts now: no view until a background or
-// mail sync has read it, or once it is past its age.
-func (self *memberSearchSource) heldMail(repo Id) func() bool {
-	join := self.mailJoin()
-	if join == nil || !join.fresh() {
+// The key under which a context carries the mail table its search starts on (*mailSearchTable).
+type searchMailTableKey struct{}
+
+// The whole table of the mailbox and its referenced groups, for a search that starts: the one its context carries, whose
+// age and writes were judged as the search started, else the one that stands now. No view until a background or mail
+// sync has read it, or once it is past its age.
+func (self *memberSearchSource) heldMail(ctx context.Context, repo Id) func() bool {
+	table, ok := ctx.Value(searchMailTableKey{}).(*mailSearchTable)
+	if !ok {
+		join := self.mailJoin()
+		if join == nil {
+			return nil
+		}
+		if table = join.start(); table == nil {
+			return nil
+		}
+	}
+	if !slices.Contains(table.repoIds, repo) {
 		return nil
 	}
-	return self.standingMail(repo)
+	return func() bool { return self.mailJoin() == table.join && table.stands() }
 }
 
 // The same table for a search that has started, whose cursor outlives the table's age.
@@ -126,17 +139,13 @@ func (self *memberSearchSource) standingMail(repo Id) func() bool {
 // table end it, and the table's age and a sync that reads the same do not (QD-1718).
 func (join *MailSearchJoin) pinRepo(repo Id) func() bool {
 	join.stateLock.Lock()
-	current := join.synced && !join.stale && (join.reader.args.MailboxId == repo || slices.Contains(join.groupIds, repo))
-	revision := join.revision
+	current := join.standsWithLock() && (join.reader.args.MailboxId == repo || slices.Contains(join.groupIds, repo))
+	table := &mailSearchTable{join: join, revision: join.revision}
 	join.stateLock.Unlock()
 	if !current {
 		return nil
 	}
-	return func() bool {
-		join.stateLock.Lock()
-		defer join.stateLock.Unlock()
-		return join.revision == revision && join.synced && !join.stale
-	}
+	return table.stands
 }
 
 // Whether the last whole table read names repo, however long ago that was and whatever was written since.
@@ -232,35 +241,55 @@ func searchRepoHoldsMail(state *ConfigState, repo Id) bool {
 	return row.GetKind() == protocol.RepoKind_REPO_KIND_MAILBOX || AclRepoIsInbox(row)
 }
 
-// Reads the member's mail table again beside a new search whose scope may hold mail, as MailClient.Search does before
-// each of its own: past MailSearchSettings.RefreshInterval the table admits no new search, and the mailbox would stay
-// out of every one until the next resync. The read is of the whole table and names nothing of the query (I-19). The
-// search waits for it, within its one wait, since a person who searches everything looks for mail too. One that names
-// no mail repo waits for no read older than that: with the store out of reach the read waits for it, and each search
-// typed meanwhile would stand as long again. The read itself outlasts the search, for the next one.
-func (self *SearchEngine) refreshMail(ctx context.Context, repoIds []Id) {
+// The mail table for a new search whose scope may hold mail, in the context that opens the rest of it, read again first
+// as MailClient.Search does before each of its own: past MailSearchSettings.RefreshInterval the table admits no new
+// search, and the mailbox would stay out of every one until the next resync. The read is of the whole table and names
+// nothing of the query (I-19). The table is judged here alone: what the search opens next takes a while, and a table
+// that came of age meanwhile would leave the mailbox out of a search that had just found it good. A write that lands
+// meanwhile ends the search as it ends any other, and the search says so.
+func (self *SearchEngine) refreshMail(ctx context.Context, repoIds []Id) context.Context {
 	source, ok := self.args.Scope.(*memberSearchSource)
 	if !ok {
-		return
+		return ctx
 	}
 	state, join := source.state(), source.mailJoin()
-	if state == nil || join == nil || join.fresh() {
-		return
+	if state == nil || join == nil {
+		return ctx
 	}
-	named := slices.ContainsFunc(repoIds, func(repo Id) bool { return searchRepoHoldsMail(state, repo) })
-	if 0 < len(repoIds) && !named {
-		return
+	table := join.start()
+	if table == nil {
+		named := slices.ContainsFunc(repoIds, func(repo Id) bool { return searchRepoHoldsMail(state, repo) })
+		if 0 < len(repoIds) && !named {
+			return ctx
+		}
+		// a write that landed while the table was read is in the next read alone
+		for self.awaitMail(ctx, source.host, join, named) {
+			if table = join.start(); table != nil || !join.overtaken() {
+				break
+			}
+		}
 	}
-	synced, startedAt := source.host.syncMail(join)
+	if table == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, searchMailTableKey{}, table)
+}
+
+// Waits for one read of the mail table, within the search's one wait, since a person who searches everything looks for
+// mail too: whether it ended. A search that names no mail repo waits for no read older than that: with the store out of
+// reach the read waits for it, and each search typed meanwhile would stand as long again. The read itself outlasts the
+// search, for the next one.
+func (self *SearchEngine) awaitMail(ctx context.Context, host *memberSearchHost, join *MailSearchJoin, named bool) bool {
+	synced, startedAt := host.syncMail(join)
 	wait := searchSyncWaitOf(ctx)
 	if wait == nil {
-		return
+		return false
 	}
 	var late <-chan time.Time
 	if !named {
 		left := wait.remaining() - self.clock.Now().Sub(startedAt)
 		if left <= 0 {
-			return
+			return false
 		}
 		late = self.clock.After(left)
 	}
@@ -268,9 +297,11 @@ func (self *SearchEngine) refreshMail(ctx context.Context, repoIds []Id) {
 	defer release()
 	select {
 	case <-synced:
+		return true
 	case <-late:
 	case <-waitCtx.Done():
 	}
+	return false
 }
 
 // The host's one read of the mail table for searches, started where none runs, and when it started; it closes when that
@@ -303,10 +334,10 @@ type memberSearchMailboxSeat func(*ConfigState, Id, Id) bool
 // Keep the ref's readiness and the original reader check. Only a
 // nonwriter with a live seat and an intact receipt can serve for the
 // owner. A missing view never triggers a fetch or a fallback.
-func (self *memberSearchSource) holdMailbox(repo *SearchScopeRepo, state *ConfigState, seat memberSearchMailboxSeat) {
+func (self *memberSearchSource) holdMailbox(ctx context.Context, repo *SearchScopeRepo, state *ConfigState, seat memberSearchMailboxSeat) {
 	var held func() bool
 	if seat == nil {
-		held = self.heldMail(repo.RepoId)
+		held = self.heldMail(ctx, repo.RepoId)
 	} else if repo.Readable && repo.Kind == protocol.RepoKind_REPO_KIND_MAILBOX && !repo.GroupInbox &&
 		repo.ReceiptRequired && !repo.receiptSkipped && state != nil {
 		guest, mailbox := self.record.writer.sidecarId, repo.RepoId

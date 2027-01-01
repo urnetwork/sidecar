@@ -11,7 +11,7 @@
 // and there. Such a scan's interval holds no edit hook of the run, since none has come since its last scan, so its
 // changes are shell or foreign by §16.7's rows and never edit: only an edit hook's hashes make a change the run's edit.
 // A run with a tool in flight takes no file-event scan, since the change may be that tool's, which its PostToolUse
-// attributes; a Cursor run takes none, since Cursor names no call before it runs and its afterFileEdit comes after the
+// attributes, and a tool that is about to begin waits for a scan under way (RestorePoint.beginScan); a Cursor run takes none, since Cursor names no call before it runs and its afterFileEdit comes after the
 // write.
 //
 //	ignored   what git ignores is neither watched nor recorded, as no scan reads it: a build's output, node_modules
@@ -212,10 +212,14 @@ func (self *Ingest) filesChanged(ctx context.Context, root string, changes []*In
 				self.gap(ctx, run.network, run.networkId, run.runId, sidecar.RecordCoverageGapMissedEvent)
 				return
 			}
-			scan, err := self.restore.Scan(ctx, run.networkId, run.runId)
+			scan, err := self.restore.ScanIdle(ctx, run.networkId, run.runId)
 			if err != nil {
 				self.log.Warningf("[ingest]a file event's scan did not run: %s", err)
 				self.gap(ctx, run.network, run.networkId, run.runId, sidecar.RecordCoverageGapMissedEvent)
+				return
+			}
+			if scan == nil {
+				// a tool began since the look above
 				return
 			}
 			sealedAfters := self.captureScanResultWithLock(ctx, run, redactor, scan)

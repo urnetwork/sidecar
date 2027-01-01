@@ -193,6 +193,10 @@ const (
 	HarnessLinkUnlockKeysLost    = HarnessLinkUnlockPrefix + "keys_lost"
 )
 
+// Another member's device refused what the configuration here has its owner granting: a configuration is still on its way
+// to one of the two (openRequestedSshDevice).
+const HarnessLinkConfigBehind = "config_behind"
+
 // Before the reason in a refusal's text, which is all of it that ur daemon answers.
 const harnessLinkRefusalText = "no link to the device: "
 

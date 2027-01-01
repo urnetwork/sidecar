@@ -177,6 +177,8 @@ type RestorePoint struct {
 	holds map[string]*restoreHold
 	// the tool calls under way, by tool_use_id: each PreToolUse's time (ToolInFlight)
 	inFlight map[string]time.Time
+	// closed at the end of the scan under way, nil where none is (beginScan)
+	scanDone <-chan struct{}
 }
 
 // What a restore point needs: the daemon's clock and settings, git, and the OS's clock for ctimes.

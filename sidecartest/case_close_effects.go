@@ -430,6 +430,8 @@ type CaseRecord struct {
 	stateLock sync.Mutex
 	read      CaseRecordRead
 	wantNames []string
+	// how many entries of a name in wantNames may stand anywhere
+	anywhereCounts map[string]int
 	// why an entry the case does not cause may be there, by its kind
 	mayReasons map[string]string
 	// why the case makes no entry at all; empty where it makes some
@@ -445,6 +447,31 @@ func (self *CaseRecord) Holds(kind string, key string) {
 		self.wantNames = append(self.wantNames, name)
 	}()
 	self.log.Add(self.name+" record", "holds", name, nil)
+}
+
+// An entry the record must hold, wherever it stands among the others: what a device writes as soon as it can, beside what
+// the case does meanwhile.
+func (self *CaseRecord) HoldsAnywhere(kind string, key string) {
+	name := (&CaseRecordEntry{Kind: kind, Key: key}).name()
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.wantNames = append(self.wantNames, name)
+		self.anywhereCounts[name] += 1
+	}()
+	self.log.Add(self.name+" record", "holds somewhere", name, nil)
+}
+
+// The names without the first count of each that may stand anywhere, in their order.
+func caseNamesInOrder(names []string, anywhereCounts map[string]int) []string {
+	left := maps.Clone(anywhereCounts)
+	return slices.DeleteFunc(slices.Clone(names), func(name string) bool {
+		if left[name] <= 0 {
+			return false
+		}
+		left[name] -= 1
+		return true
+	})
 }
 
 // One entry of kind may be there or not, whoever made it, for reason: what a device writes on its own time, which a
@@ -496,7 +523,7 @@ func newCaseRecords(log *CaseLog) *CaseRecords {
 
 // A record named name: a person's vault, a team's record.
 func (self *CaseRecords) Add(name string, read CaseRecordRead) *CaseRecord {
-	record := &CaseRecord{name: name, log: self.log, read: read, mayReasons: map[string]string{}}
+	record := &CaseRecord{name: name, log: self.log, read: read, anywhereCounts: map[string]int{}, mayReasons: map[string]string{}}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.records = append(self.records, record)
@@ -512,10 +539,10 @@ func (self *CaseRecords) read(ctx context.Context) (*CaseReading, error) {
 	reading := NewCaseReading()
 	reading.Looked("records", len(records))
 	for _, record := range records {
-		wantNames, mayReasons, nothingReason := func() ([]string, map[string]string, string) {
+		wantNames, anywhereCounts, mayReasons, nothingReason := func() ([]string, map[string]int, map[string]string, string) {
 			record.stateLock.Lock()
 			defer record.stateLock.Unlock()
-			return slices.Clone(record.wantNames), maps.Clone(record.mayReasons), record.nothingReason
+			return slices.Clone(record.wantNames), maps.Clone(record.anywhereCounts), maps.Clone(record.mayReasons), record.nothingReason
 		}()
 		if nothingReason == "" {
 			reading.Looked(record.name+" entries the case made", len(wantNames))
@@ -569,7 +596,8 @@ func (self *CaseRecords) read(ctx context.Context) (*CaseReading, error) {
 				reading.Findf("the %s record's %s does not verify: %v", record.name, entry.name(), err)
 			}
 		}
-		if !slices.Equal(names, wantNames) {
+		if !slices.Equal(caseNamesInOrder(names, anywhereCounts), caseNamesInOrder(wantNames, anywhereCounts)) ||
+			!slices.Equal(slices.Sorted(slices.Values(names)), slices.Sorted(slices.Values(wantNames))) {
 			reading.Findf("the %s record holds [%s], want [%s]", record.name, strings.Join(names, ", "), strings.Join(wantNames, ", "))
 		}
 	}

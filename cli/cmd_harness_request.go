@@ -127,6 +127,9 @@ func (self *urHarnessAttach) requestManagement(ctx context.Context, tty urTty, d
 	// the grant is there whether or not the device answers now
 	self.name = "device:" + device.String()
 	reply, err := self.request(ctx, "manage", nil)
+	if refusal, ok := urHarnessLinkRefusal(err); ok && refusal.Reason == sidecar.HarnessLinkConfigBehind {
+		return fmt.Errorf("device %s doesn't know of it yet, and the network is taking it in; run this again in a moment", device)
+	}
 	if err != nil {
 		return fmt.Errorf("the device doesn't answer now: %w", err)
 	}

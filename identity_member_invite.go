@@ -871,17 +871,16 @@ func (self *Sidecar) AskToJoin(ctx context.Context, invite *MemberInvite, member
 		return ErrMemberInviteMalformed
 	}
 	defer invite.Erase()
-	fragment, identity, secrets := invite.Fragment(), self.currentIdentity(), self.currentCoreSecrets()
+	fragment := invite.Fragment()
 	if fragment == nil {
 		return ErrMemberInviteMalformed
 	}
-	if identity == nil || secrets == nil {
-		// an enrollment answers once it is written down, and the run loop's next pass takes the identity from there
-		if err := self.WaitSettled(ctx); err != nil {
-			return err
-		}
-		identity, secrets = self.currentIdentity(), self.currentCoreSecrets()
+	// an enrollment answers once it is written down, and the run loop's next pass takes the identity from there and then
+	// installs its token: an ask between the two would have nothing to post with
+	if err := self.WaitSettled(ctx); err != nil {
+		return err
 	}
+	identity, secrets := self.currentIdentity(), self.currentCoreSecrets()
 	if identity == nil || secrets == nil {
 		return ErrSidecarNoIdentity
 	}
@@ -920,6 +919,11 @@ func (self *Sidecar) AskToJoinAsBound(ctx context.Context, invite *MemberInvite)
 	}
 	memberId, ok := Id{}, false
 	if self.sidecarApi != nil {
+		// the token of an enrollment that has just answered, as in AskToJoin
+		if err := self.WaitSettled(ctx); err != nil {
+			invite.Erase()
+			return err
+		}
 		memberId, ok = SidecarTokenMemberId(self.sidecarApi.currentByJwt())
 	}
 	if !ok {
@@ -977,6 +981,10 @@ func (self *Sidecar) resendJoin(ctx context.Context) error {
 		return ErrSidecarClosed
 	}
 	err = self.sidecarApi.MemberInviteJoin(ctx, ask.InviteId, ask.SidecarId, ask.Mac)
+	if errors.Is(err, ErrSidecarApiNoToken) {
+		// nothing was sent, so the join stays due, and the generation that brings the token sends it as it starts
+		return err
+	}
 	ask.TriedAtMs = self.clock.Now().UnixMilli()
 	if err == nil {
 		ask.SentAtMs = ask.TriedAtMs
