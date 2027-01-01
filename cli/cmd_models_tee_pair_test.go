@@ -15,6 +15,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -46,11 +47,27 @@ func TestUrModelsReadsSignedTeeCatalog(t *testing.T) {
 	cwd := func() (string, error) { return dir, nil }
 	step := func(name string) {
 		t.Helper()
-		cli, _, _ := newTestUrCli(socket)
-		cli.cwd = cwd
-		params := map[string]string{"network": network.String(), "step": name}
-		if err := cli.callDaemon(ctx, "test.catalog.barrier", params, false, &struct{}{}); err != nil {
-			t.Fatalf("%s: %v", name, err)
+		// Signal only after all three CLI invocations have returned.
+		// A fresh private directory prevents stale acknowledgements.
+		path := filepath.Join(dir, "ready", name)
+		if err := os.Mkdir(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		poll := time.NewTicker(10 * time.Millisecond)
+		defer poll.Stop()
+		for {
+			info, err := os.Lstat(path + "-done")
+			if err == nil && info.Mode() == os.ModeDir|0o700 {
+				return
+			}
+			if !os.IsNotExist(err) {
+				t.Fatalf("invalid %s answer, %v", name, err)
+			}
+			select {
+			case <-poll.C:
+			case <-ctx.Done():
+				t.Fatalf("waiting for %s, %v", name, ctx.Err())
+			}
 		}
 	}
 	read := func(options ...string) string {

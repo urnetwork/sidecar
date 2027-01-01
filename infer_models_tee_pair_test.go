@@ -8,14 +8,13 @@ package sidecar
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -124,66 +123,39 @@ func TestInferCatalogTeeDaemonForUr(t *testing.T) {
 		t.Fatal("missing models.list")
 	}
 
-	// The control call carries just the step and network. It cannot submit catalog rows,
-	// choose a policy or replace models.list. Its reply follows the test's policy change.
-	type barrier struct {
-		step    string
-		release chan struct{}
-		gone    <-chan struct{}
-	}
-	steps := make(chan barrier)
-	if err := daemon.RegisterMethod(&DaemonMethod{
-		Name:    "test.catalog.barrier",
-		Network: true,
-		Handler: func(callCtx context.Context, call *DaemonCall) (any, error) {
-			var params struct {
-				Network string `json:"network"`
-				Step    string `json:"step"`
-			}
-			if call.Sidecar != core || call.NetworkId != network || call.SessionDone == nil ||
-				json.Unmarshal(call.Params, &params) != nil || params.Network != network.String() {
-				return nil, errors.New("unexpected catalog fixture session")
-			}
-			step := barrier{step: params.Step, release: make(chan struct{}), gone: call.SessionDone}
-			select {
-			case steps <- step:
-			case <-callCtx.Done():
-				return nil, callCtx.Err()
-			}
-			select {
-			case <-step.release:
-				return struct{}{}, nil
-			case <-callCtx.Done():
-				return nil, callCtx.Err()
-			}
-		},
-	}); err != nil {
+	// Only the runner coordinates the two halves. No private RPC
+	// method enters the agent's production method classification.
+	ready := filepath.Join(dir, "ready")
+	if err := os.Mkdir(ready, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Mkdir(filepath.Join(dir, "ready"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	poll := time.NewTicker(10 * time.Millisecond)
+	defer poll.Stop()
 	for i, want := range []string{"withdraw", "complete"} {
-		select {
-		case s := <-steps:
-			if s.step != want {
-				t.Fatalf("got step %q, want %q", s.step, want)
+		for {
+			info, err := os.Lstat(filepath.Join(ready, want))
+			if err == nil && info.Mode() == os.ModeDir|0o700 {
+				break
 			}
-			// One text view and two JSON views per step. The unhosted network must never arrive.
-			if got, expected := reads.Load(), int32(3*(i+1)); got != expected {
-				t.Fatalf("before %s: got %d catalog reads, want %d", want, got, expected)
+			if !os.IsNotExist(err) {
+				t.Fatalf("invalid %s marker, %v", want, err)
 			}
-			if want == "withdraw" {
-				offer(6, false)
-			}
-			close(s.release)
 			select {
-			case <-s.gone:
+			case <-poll.C:
 			case <-ctx.Done():
-				t.Fatal(ctx.Err())
+				t.Fatalf("waiting for %s, %v", want, ctx.Err())
 			}
-		case <-ctx.Done():
-			t.Fatalf("waiting for %s: %v", want, ctx.Err())
+		}
+		// One text view and two JSON views per step. The unhosted
+		// network must never arrive.
+		if got, expected := reads.Load(), int32(3*(i+1)); got != expected {
+			t.Fatalf("before %s got %d catalog reads, want %d", want, got, expected)
+		}
+		if want == "withdraw" {
+			offer(6, false)
+		}
+		if err := os.Mkdir(filepath.Join(ready, want+"-done"), 0o700); err != nil {
+			t.Fatal(err)
 		}
 	}
 	fetcher.stateLock.Lock()
