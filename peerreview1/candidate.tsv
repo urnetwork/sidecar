@@ -1,7 +1,7 @@
 repository	source_commit	server_lock	build_gitlink	new_commits	integration
 android	a312df4d4871bc9aea043fc8420bb96584778a61	no	yes	2	Merged
 apple	984d2236feed6e4f370e59cbc36e9cfd2fe8eea0	no	yes	2	Merged
-build	e3f52b224a1f3049321fd5e42fb403e7fba34070	no	no	8	Merged
+build	fa90eb93622784100efe161fe53dd5ab1fda8328	no	no	9	Merged
 connect	f494b5a6fbc4149d76683fffa491d485e67fe1ba	yes	yes	0	Dependency
 extension	57050b115506308c83aa09a71b4aff3e64ec6bce	no	yes	2	Merged
 factury	0e148da3a0e4ba01ce9afbb2f7c95bb06da0b12b	no	no	1	Merged
@@ -15,7 +15,7 @@ operator-core	ec21a17f123a83bdf375b83dcd8ac6bdb7661bfc	yes	yes	0	Dependency
 proxy	cf65d5ca9b760111ffa34e584ae423863661f1f0	yes	yes	0	Dependency
 quic-go	1b15d05629cdff535ad7dad2a8c0a4fc5414a847	yes	yes	0	Dependency on main
 sdk	882890be429067b60984898245eded9ba15cf3ba	yes	yes	11	Merged
-server	ec59542031f945fc9ea1b18dee43dfc636f8b8d9	no	yes	9	Merged
+server	aadc6c758bd7f53bd005fdb4d1e5a5ba76432429	no	yes	10	Merged
 sidecar	4695e1093bfbee4828024c3469d2c88fb39a3f58	yes	yes	38	Merged
 sn	c8ba359897709aff68f4e08ec5de89a3ae797c13	yes	yes	1	Merged
 tests	18e199759c2227352e876dab3f6e3ba61972b892	no	no	2	Merged
