@@ -1,13 +1,10 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind
 
-// MCP-M9-01's internet mail_send (R-MCP-9, D-MCP-11, I-8, AU1-AU4) on tools_mail_test.go's env: the approval world's
-// mail sink stands in for MAIL's outbox, o/<h>/<effect_key> created only if absent (MailOutbox.Queue), and its
-// Lookup for MailOutbox.Lookup, so AU1 counts objects, never SMTP sends, which claim no exactly-once. The tests hold
-// one object per effect key across a crash between the Reserve and the object and a daemon restart, and across a
-// crash after the object and before its Outcome, a retry through a new session answering the first's message id; and
-// internet recipients that each hold an approval record going at once in a clean run and outward in a tainted one
-// (TS1). MAIL's outbox itself, its standing and its or/ outcomes are MAIL's tests (mail_outbox_test.go,
-// mail_send_result_test.go); S6's mail_send path through SMTP's scenario is the review phase's.
+// MCP-M9-01 checks internet mail through the approval world's mail sink.
+// Reservations and retries across a restart must produce one outbox object per
+// effect key, even if the process stops before the object or its outcome is recorded
+// (AU1, AU3, AU4). SMTP makes no such promise. A connected run needs a first
+// decision even for approved addresses and a fresh one after an outside read (TS1).
 
 package mcp
 
@@ -124,21 +121,45 @@ func TestOutboxObjectFoundAfterACrashBeforeItsOutcome(t *testing.T) {
 	}
 }
 
-// Internet recipients that each hold an approval record (owner decision 280) go at once in a clean run, queued with
-// no action handed to the gate; in a tainted run the records are ignored and the same send waits on a decision (TS1).
-func TestApprovedRecipientsQueueAtOnceInACleanRunAlone(t *testing.T) {
+// Approval of both addresses leaves the first message up to the person.
+// After an outside read, the next request must show that the run is tainted.
+func TestMailSendToApprovedRecipientsAsksFirst(t *testing.T) {
 	env := newTestMailToolEnv(t)
 	env.mail.approved["buyer@outside.example"] = true
 	env.mail.approved["files@outside.example"] = true
 	conn := env.conn("2025-11-25")
-	sent, _ := testMailData[mcpMailSendOut](t, env.callTool(conn, "2025-11-25", "mail_send", testMailOutboxSend()))
-	if sent.Status != mcpMailStatusSent || len(sent.Recipients) != 2 || sent.Recipients[0].Outcome != "queued" || len(env.mail.gated()) != 0 {
-		t.Fatalf("a clean run's send to approved recipients: %+v, %d gated", sent, len(env.mail.gated()))
+	outbox := env.world.Sink(sidecar.SidecarActionMail)
+	first := testMailOutboxSend()
+	pending, _ := testMailData[mcpMailSendOut](t, env.callTool(conn, "2025-11-25", "mail_send", first))
+	if pending.Status != mcpMailStatusApprovalPending || pending.ApprovalId == "" || pending.MessageId != "" || len(pending.Recipients) != 0 {
+		t.Fatalf("the first message: %+v", pending)
 	}
+	if len(env.mail.gated()) != 1 || outbox.EffectCount() != 0 {
+		t.Fatal("expected one request and an empty outbox before approval")
+	}
+	firstId := env.approve(pending.ApprovalId, 1)
+	if request := env.world.Log().Request(firstId); request == nil || request.Request.GetTainted() {
+		t.Fatalf("the clean request: %+v", request)
+	}
+	sent, _ := testMailData[mcpMailSendOut](t, env.callTool(conn, "2025-11-25", "mail_send", first))
+	if sent.Status != mcpMailStatusSent || sent.MessageId == "" || len(sent.Recipients) != 2 ||
+		sent.Recipients[0].Outcome != "queued" || sent.Recipients[1].Outcome != "queued" || outbox.EffectCount() != 1 {
+		t.Fatalf("the approved message: %+v, %d objects", sent, outbox.EffectCount())
+	}
+
 	_, outside := env.message("someone@outside.example", "note", "outside words", false)
 	testEnvelopeOf(t, env.callTool(conn, "2025-11-25", "mail_read", map[string]any{"id": testMailIdOf(outside)}))
-	held, _ := testMailData[mcpMailSendOut](t, env.callTool(conn, "2025-11-25", "mail_send", testMailOutboxSend()))
-	if held.Status != mcpMailStatusApprovalPending || len(env.mail.gated()) != 1 {
-		t.Fatalf("a tainted run's send to approved recipients: %+v", held)
+	next := testMailOutboxSend()
+	next["text"] = "it ships tuesday"
+	held, _ := testMailData[mcpMailSendOut](t, env.callTool(conn, "2025-11-25", "mail_send", next))
+	if held.Status != mcpMailStatusApprovalPending || held.ApprovalId == pending.ApprovalId || outbox.EffectCount() != 1 {
+		t.Fatalf("the next message: %+v, %d objects", held, outbox.EffectCount())
+	}
+	nextId, err := sidecar.ParseId(held.ApprovalId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if request := env.world.Log().Request(nextId); request == nil || !request.Request.GetTainted() {
+		t.Fatalf("the tainted request: %+v", request)
 	}
 }
