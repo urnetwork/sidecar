@@ -74,7 +74,7 @@ func (self *testKernel) way(to string, bound int) int {
 		for i := range self.held {
 			held := &self.held[i]
 			if held.Table == rule.Table && held.To.Contains(address) && (bound == 0 || held.Index == bound || held.kind == unix.RTN_THROW) &&
-				(best == nil || best.To.Bits() < held.To.Bits()) {
+				(best == nil || best.To.Bits() < held.To.Bits() || best.To.Bits() == held.To.Bits() && best.foreign && !held.foreign) {
 				best = held
 			}
 		}
@@ -170,7 +170,10 @@ func (self *testKernel) route(route route, on bool) error {
 	if err := self.ask(on, where+" "+route.To.String()); err != nil {
 		return err
 	}
-	at := slices.IndexFunc(self.held, func(held heldRoute) bool { return held.Table == route.Table && held.To == route.To })
+	at := slices.IndexFunc(self.held, func(held heldRoute) bool {
+		// a foreign one has a metric of its own, higher than none
+		return held.Table == route.Table && held.To == route.To && !held.foreign
+	})
 	if on {
 		if 0 <= at {
 			return unix.EEXIST
@@ -213,6 +216,17 @@ func (self *testKernel) rules() ([]heldRule, error) {
 	return slices.Clone(self.heldRules), self.unreadable
 }
 
+// Interfaces 4 and 5 are networks', and the others tunnels.
+func (self *testKernel) tunnels() ([]int, error) {
+	tunnels := []int{testTunnelIndex}
+	for _, held := range self.held {
+		if held.Index != 0 && held.Index != 4 && held.Index != 5 && !slices.Contains(tunnels, held.Index) {
+			tunnels = append(tunnels, held.Index)
+		}
+	}
+	return tunnels, nil
+}
+
 func (self *testKernel) names(index int, zones []string, resolver netip.Addr, mdns bool) error {
 	self.nameCalls++
 	if self.nameError != nil {
@@ -226,10 +240,16 @@ func testHeld(table uint32, to string, index int) heldRoute {
 	return heldRoute{route: route{Table: table, To: netip.MustParsePrefix(to), Index: index}, protocol: unix.RTPROT_BOOT, kind: unix.RTN_UNICAST}
 }
 
+// An address of the computer's on its network.
+func testOwnAddress(address string) heldRoute {
+	return heldRoute{route: route{Table: unix.RT_TABLE_LOCAL, To: netip.MustParsePrefix(address + "/32"), Index: 4}, kind: unix.RTN_LOCAL}
+}
+
 // A computer with one network, by interface 4, and IPv6 where ipv6 is true.
 func newTestHelper(t *testing.T, ipv6 bool, more ...heldRoute) (*helper, *testKernel) {
 	kernel := &testKernel{held: append([]heldRoute{
 		testHeld(unix.RT_TABLE_MAIN, "0.0.0.0/0", 4), testHeld(unix.RT_TABLE_MAIN, "192.0.2.0/24", 4),
+		testOwnAddress("192.0.2.2"),
 	}, more...)}
 	if ipv6 {
 		kernel.held = append(kernel.held, testHeld(unix.RT_TABLE_MAIN, "::/0", 4))
@@ -1212,3 +1232,37 @@ func TestUnreadableThrowStaysRecorded(t *testing.T) {
 	h.clearLeft()
 	requireNothingLeft(t, k, before)
 }
+
+func testJoined(to string, address string) []heldRoute {
+	return []heldRoute{testHeld(unix.RT_TABLE_MAIN, to, 4), testOwnAddress(address)}
+}
+
+// With a metric, as a DHCP client gives each.
+func testHandedOut(to string, router string) heldRoute {
+	held := testHeld(unix.RT_TABLE_MAIN, to, 4)
+	held.foreign = true
+	if router != "" {
+		held.router = netip.MustParseAddr(router)
+	}
+	return held
+}
+
+func testOfVpn(to string, index int) heldRoute { return testHeld(unix.RT_TABLE_MAIN, to, index) }
+
+func testWinsSingle(held heldRoute) bool { return held.foreign }
+
+// Linux keeps the interface of a route's router with the route, wherever the router's own address leads.
+const testSecondRouterLeftCount = 0
+
+func newTestOwn(t *testing.T, vpn int, more ...heldRoute) *testOwn {
+	t.Helper()
+	helper, kernel := newTestHelper(t, true, more...)
+	own := &testOwn{t: t, helper: helper, kernel: kernel, before: slices.Clone(kernel.held)}
+	own.caller = callTestHelper(t, helper)
+	own.caller.open().Close()
+	return own
+}
+
+func (self *testOwn) way(to string, bound int) int { return self.kernel.way(to, bound) }
+
+func (self *testOwn) named() bool { return 0 < len(self.kernel.zones) }

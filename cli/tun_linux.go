@@ -446,6 +446,8 @@ func urTunLinuxNextHops(value []byte) ([]int, []netip.Addr) {
 type urTunLinuxAddress struct {
 	index   int
 	address netip.Addr
+	// the length of the range that the interface has joined with it
+	bits int
 }
 
 // Every address of every interface.
@@ -484,7 +486,7 @@ func urTunLinuxAddresses() ([]urTunLinuxAddress, error) {
 			value = peer
 		}
 		if address, ok := netip.AddrFromSlice(value); ok {
-			addresses = append(addresses, urTunLinuxAddress{index: index, address: address.Unmap()})
+			addresses = append(addresses, urTunLinuxAddress{index: index, address: address.Unmap(), bits: int(message.Data[1])})
 		}
 	}
 	return addresses, nil

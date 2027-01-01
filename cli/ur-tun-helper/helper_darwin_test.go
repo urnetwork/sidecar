@@ -156,6 +156,17 @@ func (self *testKernel) table() ([]heldRoute, error) {
 	return slices.Clone(self.held), self.unreadable
 }
 
+// Interfaces 4 and 5 are networks', and the others tunnels.
+func (self *testKernel) links() ([]int, []int, error) {
+	tunnels := []int{testTunnelIndex}
+	for _, held := range self.held {
+		if held.Index != 4 && held.Index != 5 && !slices.Contains(tunnels, held.Index) {
+			tunnels = append(tunnels, held.Index)
+		}
+	}
+	return []int{4, 5}, tunnels, nil
+}
+
 func (self *testKernel) has(to string) bool {
 	return slices.ContainsFunc(self.held, func(held heldRoute) bool { return held.To == netip.MustParsePrefix(to) })
 }
@@ -509,9 +520,10 @@ func TestSetChangesOnlyTheDifference(t *testing.T) {
 	wanted := testSet()
 	wanted.Routes = []netip.Prefix{netip.MustParsePrefix("100.73.0.0/16")}
 	wanted.Zones = wanted.Zones[:1]
-	wanted.Addresses = nil
+	wanted.Resolver = netip.MustParseAddr("100.73.0.53")
+	wanted.Addresses = wanted.Addresses[:1]
 	caller.set(wanted)
-	if !slices.Equal(kernel.asked, []string{"-100.72.0.0/16", "+100.73.0.0/16"}) || 0 < len(kernel.addresses) {
+	if !slices.Equal(kernel.asked, []string{"-100.72.0.0/16", "+100.73.0.0/16"}) || !slices.Equal(kernel.addresses, wanted.Addresses) {
 		t.Fatalf("asked %v, addresses %v", kernel.asked, kernel.addresses)
 	}
 	if entries, _ := os.ReadDir(helper.namesDirectory); len(entries) != 1 {
@@ -1455,4 +1467,45 @@ func TestIpv6ReplacementRetriesWithdrawal(t *testing.T) {
 	if len(k.addresses) != 0 || !slices.Equal(recording.removed, []netip.Addr{a, a, b}) {
 		t.Fatalf("held %v, removed %v", k.addresses, recording.removed)
 	}
+}
+
+func testPrefixes(texts ...string) []netip.Prefix { return prefixes(texts...) }
+
+func testJoined(to string, address string) []heldRoute {
+	held := testHeld(to, "", 4, 0)
+	held.from = netip.MustParseAddr(address)
+	return []heldRoute{held}
+}
+
+func testHandedOut(to string, router string) heldRoute {
+	held := testHeld(to, router, 4, unix.RTF_STATIC)
+	held.from = netip.MustParseAddr("192.0.2.2")
+	return held
+}
+
+func testOfVpn(to string, index int) heldRoute { return testHeld(to, "", index, 0) }
+
+func testWinsSingle(heldRoute) bool { return false }
+
+// macOS finds no router whose address is in the tunnel, so what goes by it is lost, and counted.
+const testSecondRouterLeftCount = 1
+
+func newTestOwn(t *testing.T, vpn int, more ...heldRoute) *testOwn {
+	t.Helper()
+	own := &testOwn{t: t, kernel: newTestKernel(more...)}
+	own.before = slices.Clone(own.kernel.held)
+	own.helper = newTestHelper(t, own.kernel)
+	own.caller = callTestHelper(t, own.helper)
+	own.caller.open().Close()
+	return own
+}
+
+func (self *testOwn) way(to string, bound int) int {
+	way, _ := self.kernel.way(netip.MustParseAddr(to), bound)
+	return way
+}
+
+func (self *testOwn) named() bool {
+	entries, _ := os.ReadDir(self.helper.namesDirectory)
+	return 0 < len(entries)
 }

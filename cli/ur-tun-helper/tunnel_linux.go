@@ -58,6 +58,8 @@ type heldRoute struct {
 	protocol uint8
 	kind     uint8
 	foreign  bool
+	// by which it goes, where there is one
+	router netip.Addr
 }
 
 // A gateway, multipath or non-unicast replacement cannot prove coverage.
@@ -119,6 +121,8 @@ type kernel interface {
 	// Every route of every table, and every rule.
 	routes() ([]heldRoute, error)
 	rules() ([]heldRule, error)
+	// The interfaces that lead to one other end, as VPNs' and modems' do, this one among them.
+	tunnels() ([]int, error)
 	// Has the system's resolver ask resolver for the names of zones on the interface, or nothing for no zone.
 	names(index int, zones []string, resolver netip.Addr, mdns bool) error
 }
@@ -160,7 +164,7 @@ func (self *helper) open() (*tunnel, *os.File, error) {
 func (self *tunnel) set(wanted *tunhelper.Set) *tunhelper.Done {
 	done := &tunhelper.Done{}
 	// once more each time, since another program may have changed them
-	what, held, heldRules := tunhelper.ChangeLink, []heldRoute{}, []heldRule{}
+	what, held, heldRules, tunnels := tunhelper.ChangeLink, []heldRoute{}, []heldRule{}, []int{}
 	err := self.helper.kernel.settle(self.index)
 	if err == nil {
 		what = tunhelper.ChangeTable
@@ -168,6 +172,9 @@ func (self *tunnel) set(wanted *tunhelper.Set) *tunhelper.Done {
 	}
 	if err == nil {
 		heldRules, err = self.helper.kernel.rules()
+	}
+	if err == nil {
+		tunnels, err = self.helper.kernel.tunnels()
 	}
 	if err != nil {
 		// without the tables nothing can be compared: what is on stays, and ur asks again
@@ -180,14 +187,46 @@ func (self *tunnel) set(wanted *tunhelper.Set) *tunhelper.Done {
 		}
 		return done
 	}
-	self.setAddresses(wanted.Addresses, held, done)
-	routes := []route{}
+	vpns := self.otherVpns(held, tunnels)
+	cards, handedOut := self.cardRoutes(held, vpns)
+	self.setAddresses(wanted.Addresses, func(address netip.Addr) bool {
+		to := netip.PrefixFrom(address, address.BitLen())
+		return self.takenByOther(slices.DeleteFunc(slices.Clone(held), func(other heldRoute) bool {
+			// what a local network handed out keeps none of the network's own addresses off
+			return wanted.IsOwn(to) && slices.Contains(handedOut, other)
+		}), to) || slices.ContainsFunc(held, func(other heldRoute) bool {
+			return other.Table == unix.RT_TABLE_LOCAL && other.kind == unix.RTN_LOCAL && other.To == to && other.Index != self.index
+		})
+	}, done)
+	beside := wanted.Beside(cards)
+	ranges, singles := beside.Halves()
 	for _, to := range wanted.Routes {
-		if self.takenByOther(held, to) {
-			done.LeftCount += 1
-			continue
+		of := held
+		if wanted.IsOwn(to) {
+			// a network card has no say
+			of = slices.DeleteFunc(slices.Clone(held), func(other heldRoute) bool { return !slices.Contains(vpns, other.Index) })
 		}
-		routes = append(routes, route{Table: unix.RT_TABLE_MAIN, To: to, Index: self.index})
+		if slices.Contains(beside.Left, to) || self.takenByOther(of, to) {
+			done.LeftCount += 1
+		} else if !slices.Contains(beside.HandedOut, to) {
+			ranges = append(ranges, to)
+		}
+	}
+	// a single address has no halves: IPv4's goes into the tunnel where the other route has a metric, as most have. IPv6's
+	// has one too, which may be the higher
+	for _, to := range singles {
+		if to.Addr().Is4() {
+			ranges = append(ranges, to)
+		} else {
+			done.LeftCount += 1
+		}
+	}
+	done.LeftCount += beside.PartCount
+	routes := []route{}
+	for _, to := range ranges {
+		if one := (route{Table: unix.RT_TABLE_MAIN, To: to, Index: self.index}); !slices.Contains(routes, one) {
+			routes = append(routes, one)
+		}
 	}
 	if !wanted.DefaultTraffic || !self.setDefault(routes, held, heldRules, wanted, done) {
 		self.setRules(nil, heldRules, done)
@@ -201,8 +240,56 @@ func (self *tunnel) set(wanted *tunhelper.Set) *tunhelper.Done {
 			done.Refuse(tunhelper.ChangeTable, false, err)
 		}
 	}
-	done.Names = self.setNames(wanted)
+	done.Names = self.setNames(wanted, self.leads(held, wanted.Resolver))
 	return done
+}
+
+// Of the interfaces that are tunnels, those of other VPNs: a modem's may be one too, and has the computer's default route.
+func (self *tunnel) otherVpns(held []heldRoute, tunnels []int) []int {
+	return slices.DeleteFunc(slices.Clone(tunnels), func(index int) bool {
+		return index == self.index || slices.ContainsFunc(held, func(other heldRoute) bool {
+			return other.Table == unix.RT_TABLE_MAIN && other.To.Bits() == 0 && other.Index == index
+		})
+	})
+}
+
+// What the computer's network cards have in the main table, vpns being the interfaces of other VPNs, and those of them
+// that a local network handed out.
+func (self *tunnel) cardRoutes(held []heldRoute, vpns []int) ([]tunhelper.CardRoute, []heldRoute) {
+	own := map[int][]netip.Addr{}
+	for _, other := range held {
+		if other.Table == unix.RT_TABLE_LOCAL && other.kind == unix.RTN_LOCAL {
+			own[other.Index] = append(own[other.Index], other.To.Addr())
+		}
+	}
+	cards, handedOut := []tunhelper.CardRoute{}, []heldRoute{}
+	for _, other := range held {
+		if other.Table != unix.RT_TABLE_MAIN || other.kind != unix.RTN_UNICAST || other.Index == self.index || slices.Contains(vpns, other.Index) {
+			continue
+		}
+		card := tunhelper.NewCardRoute(uint64(other.Index), other.To, other.router, own[other.Index]...)
+		cards = append(cards, card)
+		if !card.Joined {
+			handedOut = append(handedOut, other)
+		}
+	}
+	return cards, handedOut
+}
+
+// Whether what goes to address goes into the tunnel, beside what other interfaces held before.
+func (self *tunnel) leads(held []heldRoute, address netip.Addr) bool {
+	ours, others := []netip.Prefix{}, []netip.Prefix{}
+	for _, one := range self.routes {
+		if one.Table == unix.RT_TABLE_MAIN {
+			ours = append(ours, one.To)
+		}
+	}
+	for _, other := range held {
+		if other.Table != unix.RT_TABLE_LOCAL && other.Table != ownTable && other.kind == unix.RTN_UNICAST && other.Index != self.index {
+			others = append(others, other.To)
+		}
+	}
+	return tunhelper.Leads(address, ours, others)
 }
 
 // Puts routes on, and with them everything else of the computer's traffic, or answers false and says in done why not.
@@ -417,9 +504,9 @@ func (self *tunnel) setRules(wanted []rule, held []heldRule, done *tunhelper.Don
 	self.rules = on
 }
 
-// Puts exactly wanted on the tunnel, but an address that lies where another interface reaches, which would take that
-// host's place, or that is this computer's own already.
-func (self *tunnel) setAddresses(wanted []netip.Addr, held []heldRoute, done *tunhelper.Done) {
+// Puts exactly wanted on the tunnel, but an address that is taken: one that lies where another interface reaches would take
+// that host's place, and another may be this computer's own already.
+func (self *tunnel) setAddresses(wanted []netip.Addr, taken func(netip.Addr) bool, done *tunhelper.Done) {
 	refuse := func(address netip.Addr, err error) {
 		done.FailedCount += 1
 		done.Refuse(tunhelper.ChangeAddress, address.Is6(), err)
@@ -440,10 +527,7 @@ func (self *tunnel) setAddresses(wanted []netip.Addr, held []heldRoute, done *tu
 			continue
 		}
 		err := error(unix.EADDRINUSE)
-		whole := netip.PrefixFrom(address, address.BitLen())
-		if !self.takenByOther(held, whole) && !slices.ContainsFunc(held, func(other heldRoute) bool {
-			return other.Table == unix.RT_TABLE_LOCAL && other.kind == unix.RTN_LOCAL && other.To == whole && other.Index != self.index
-		}) {
+		if !taken(address) {
 			err = self.helper.kernel.address(self.index, address, true)
 		}
 		if err != nil {
@@ -455,19 +539,24 @@ func (self *tunnel) setAddresses(wanted []netip.Addr, held []heldRoute, done *tu
 	self.addresses = on
 }
 
-// Has the system's resolver ask wanted.Resolver for the names of its zones, and search the link. Answers whether it does.
-func (self *tunnel) setNames(wanted *tunhelper.Set) bool {
-	some := 0 < len(wanted.Zones) || wanted.Mdns
-	if !some && !self.named {
-		return true
+// Has the system's resolver ask wanted.Resolver for the names of its zones, where leads says that the tunnel has its
+// address, and search the link. Answers whether it does.
+func (self *tunnel) setNames(wanted *tunhelper.Set, leads bool) bool {
+	zones := wanted.Zones
+	if !leads {
+		// whoever has the resolver's address would be asked for the names, and answer them
+		zones = nil
 	}
-	// Even a partial setup may leave names on the link.
-	self.named = true
-	if self.helper.kernel.names(self.index, wanted.Zones, wanted.Resolver, wanted.Mdns) != nil {
-		return false
+	some := 0 < len(zones) || wanted.Mdns
+	if some || self.named {
+		// Even a partial setup may leave names on the link.
+		self.named = true
+		if self.helper.kernel.names(self.index, zones, wanted.Resolver, wanted.Mdns) != nil {
+			return false
+		}
+		self.named = some
 	}
-	self.named = some
-	return true
+	return len(zones) == len(wanted.Zones)
 }
 
 // Takes off all that is on, the interface too: whoever holds its descriptor may have made it stay.

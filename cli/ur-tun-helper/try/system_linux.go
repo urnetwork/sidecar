@@ -19,8 +19,6 @@ const (
 	systemName = "Linux"
 	// a tun's packet has struct virtio_net_hdr in front, as the helper opens it
 	headerByteCount = 10
-	// Names belong to a link, so each account's tunnel has its own.
-	namesOfEach = true
 )
 
 // Nothing is left for the kernel to do.

@@ -173,11 +173,11 @@ func (self *testTunNamedSystem) Open(name string, mtu int) (urTunInterface, erro
 	return self.named, nil
 }
 
-func (self *testTunNamedSystem) LocalAddresses(name string, exclude []netip.Addr) ([]netip.Addr, error) {
+func (self *testTunNamedSystem) LocalAddresses(name string, own []netip.Prefix, exclude []netip.Addr) ([]netip.Addr, urTunLocalLoss, error) {
 	self.namesLock.Lock()
 	self.names = append(self.names, name)
 	self.namesLock.Unlock()
-	return self.testTunSystem.LocalAddresses(name, exclude)
+	return self.testTunSystem.LocalAddresses(name, own, exclude)
 }
 
 // The tun takes the device's own name where the platform names it, and asks the platform about that interface; each
