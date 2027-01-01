@@ -410,11 +410,11 @@ func tryOther(args []string) error {
 	if err != nil {
 		return err
 	}
-	if done.LeftCount != 1 || done.Names != namesOfEach || done.DefaultTraffic != tunhelper.DefaultHalfInUse {
+	if done.LeftCount != 1 || done.Names || done.DefaultTraffic != tunhelper.DefaultHalfInUse {
 		return fmt.Errorf("the first account's tunnel wasn't left alone: %d routes left to it, names: %v, internet: %s, "+systemName+" refused: %s",
 			done.LeftCount, done.Names, done.DefaultTraffic, whyOf(done))
 	}
-	say("with a helper and a tunnel of its own, it took nothing from the first: not the route, not the internet, nor the name where only one can have it")
+	say("with a helper and a tunnel of its own, it took nothing from the first: not the route, not the internet, nor the name, which goes with the route to its server")
 	return nil
 }
 
