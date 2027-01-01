@@ -5,14 +5,13 @@
 // as enforcing it, and a row per enforcing point: its area, what it holds, where its tests live, the tests that prove
 // it, the milestone whose exit brings them (§19.1) and the task that owns them.
 //
-// computeInvariantsLanded is the newest compute milestone whose exit has passed, raised by each milestone's gate sweep
-// as testdata/metadata/fields.yml's landed is. A row at or before it must name tests that exist: the check parses its
-// package's _test.go files with go/parser, building nothing and running nothing, and finds each as a top-level Test
-// function, never a subtest or a method. A later row is logged as pending with its task. It names the tests its task's
-// plan gives, and none where the plan describes them only in words (LSTN's and SAFE's), and the sweep that raises the
-// mark corrects and fills them in as their tasks land. A row in the server or sdk repo is listed with its repo and not
-// read here. A test file that does not parse fails the check, since a broken file proves nothing. Nothing here imports
-// another area's package or runs its tests.
+// Every row names current tests in the package where they are declared.
+// Source presence is checked even before the row's milestone. A partial
+// mapping records what still needs proof and prevents milestone acceptance.
+// Only a gate sweep with execution evidence raises computeInvariantsLanded.
+// The server's source graph runs this file with its pinned sibling trees.
+// A module-only run explicitly identifies packages it could not read.
+//
 //
 // §2.4 lists IC-1 to IC-44, IC-24 coming with the support skill (CO-45, CO-46), IC-25 with models in attached
 // harnesses (CO-52), IC-26 and IC-27 with redaction and human-only input (CO-74, CO-76; §37, folded in from
@@ -23,9 +22,9 @@
 // from its entry 14), IC-37 to IC-39 with import and Featured skills (CO-98 to CO-102; §43, folded in from its
 // entry 15), IC-40 with direct-call overruns (CO-103, CO-104; §44, folded in from its entry 16), IC-41 with Linux
 // updates (CO-105; §45, folded in from its entry 17), IC-42 with no Google login and no Google AI plan (§46, folded in
-// from its entry 18 and taken out by owner decision 1599), and IC-43 with frontier labs (CO-112, CO-115; §47, folded in
-// from its entry 20), and IC-44 with improvement loops (CO-114, CO-117; §31.14.1, folded in from entry 22), while
-// D-CTRUST-1 and the plan still say IC-23: the matrix follows §2.4, which TestComputeInvariantsEachNamed reads. IC-25's
+// from its entry 18, see the current plan list in §46), and IC-43 with frontier labs (CO-112, CO-115; §47, folded in
+// from its entry 20), and IC-44 with improvement loops (CO-114, CO-117; §31.14.1, folded in from entry 22).
+// The matrix follows §2.4, which TestComputeInvariantsEachNamed reads. IC-25's
 // rows name tasks the plan gains for CO-52 (HARN-M11-11, HARN-M11-12, SKILL-M11-09 and CACL-M11-06), its tests to come with
 // them. Where §2.4's text names support (IC-2, IC-12, IC-24), SUP is among the areas, its rows owned by the
 // support-skill track, since §28 has no plan tasks.
@@ -78,6 +77,7 @@ package sidecar
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -151,7 +151,7 @@ func (self computeMilestone) number() int {
 // raises testdata/metadata/fields.yml's landed; a part that exits before one ahead of it in that order waits for it.
 const computeInvariantsLanded = computeMilestoneM10
 
-// The repos a row's tests may live in beside this module's, listed and not read here.
+// Other modules supplied by the source graph check.
 const (
 	computeInvariantRepoServer = "server"
 	computeInvariantRepoSdk    = "sdk"
@@ -199,6 +199,12 @@ type computeInvariant struct {
 	rows  []*computeInvariantRow
 }
 
+// Tests in a second package of the same repository.
+type computeInvariantPackage struct {
+	pkg   string
+	tests []string
+}
+
 // One enforcing point of an invariant.
 type computeInvariantRow struct {
 	// the area that keeps it, one of its invariant's
@@ -209,12 +215,20 @@ type computeInvariantRow struct {
 	repo string
 	// its tests' package directory from its module's root, slash-separated: "." for the root
 	pkg string
-	// the top-level Test functions that prove it; none where its task's plan names none yet
+	// top-level tests supporting this point, grouped by their actual package
 	tests []string
+	also  []computeInvariantPackage
+	// what these checks leave open before the milestone can be accepted
+	remaining string
 	// the milestone whose exit brings them
 	milestone computeMilestone
 	// the plan task that owns them, or for an area with no plan tasks the track that built them
 	task string
+}
+
+// Start with the row's own package and include any other participating packages.
+func (self *computeInvariantRow) packages() []computeInvariantPackage {
+	return append([]computeInvariantPackage{{pkg: self.pkg, tests: self.tests}}, self.also...)
 }
 
 // §2.4's invariants, in its order.
@@ -228,6 +242,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "TEE",
 				point:     "the device refuses a machine whose custody evidence fails the data or residency rule, including a seller's unverified location claim",
 				pkg:       ".",
+				tests:     []string{"TestEnclaveVerifyAwsHoldsAMilanInThePersonsAccount", "TestComputeResidencyCustodianOfNoCountry"},
+				remaining: "Check seller locality through the device decision.",
 				milestone: computeMilestoneSecondPass,
 				task:      "C",
 			},
@@ -251,7 +267,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "INFER",
 				point:     "only a listed instance whose evidence verified, chosen at random; a failed attestation refuses with no fallback",
 				pkg:       ".",
-				tests:     []string{"TestTeeInstanceNotInListRefused", "TestTeeFailedAttestationRefusesWithNoFallback", "TestTeeVerifiedInstanceChosenAtRandomByLoad"},
+				tests:     []string{"TestVerifierTeeInstanceNotListedRefused", "TestTeePathRefusesInvalidEvidence", "TestTeePathIgnoresUnverifiedLoadHints"},
+				remaining: "Verify the selection distribution under load across verified instances.",
 				milestone: computeMilestoneM15,
 				task:      "INFER-M15-01",
 			},
@@ -278,7 +295,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "INFER",
 				point:     "a TEE call sealed to the key its verified evidence binds",
 				pkg:       ".",
-				tests:     []string{"TestTeeEnvelopeVectors"},
+				tests:     []string{"TestVerifierTeeKeyNotBoundRefused", "TestTeePathRefusesKeysNoEvidenceBinds", "TestTeePathRefusesAnEnvelopeThePolicyDoesNotPin"},
+				remaining: "Compare the complete wire vectors.",
 				milestone: computeMilestoneM15,
 				task:      "INFER-M15-01",
 			},
@@ -326,7 +344,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "SSH",
 				point:     "SSH reaches an enclave only on its overlay address",
 				pkg:       ".",
-				tests:     []string{"TestSshServerOverlayOnly"},
+				tests:     []string{"TestSshEnclaveRuleAdmitsOnlyTheSponsor", "TestSshEnclaveOnlyAdmittedSponsor"},
+				remaining: "Check the listening address of the server.",
 				milestone: computeMilestoneM14,
 				task:      "SSH-M14-02",
 			},
@@ -365,7 +384,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "ENC",
 				point:     "setup over SSH: the evidence binds the keys the device admits, under the sponsor's statement",
 				pkg:       ".",
-				tests:     []string{"TestEnclaveSetupRelayedReportRefused", "TestEnclaveSetupOtherKeysRefused", "TestEnclaveSetupStatementCarried"},
+				tests:     []string{"TestEnclaveSetupStatementRefusals", "TestSshEvidenceSessionBound"},
+				remaining: "Follow sponsored setup through admission.",
 				milestone: computeMilestoneM14,
 				task:      "ENC-M14-18",
 			},
@@ -373,7 +393,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "ENC",
 				point:     "a mailbox grant seated only by the granting member's device after its own verification",
 				pkg:       ".",
-				tests:     []string{"TestIndexerSeatAfterOwnVerification", "TestIndexerGrantSeatsOnlyThatMailbox", "TestIndexerSetupStatementSeating"},
+				tests:     []string{"TestIndexerGrantSeatsOnlyThatMailbox", "TestIndexerGrantVerifiedAgainAfterRestart"},
+				remaining: "Verify the identity of the principal issuing the grant.",
 				milestone: computeMilestoneM14,
 				task:      "ENC-M14-26",
 			},
@@ -381,7 +402,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "CACL",
 				point:     "repo keys by per-generation wraps, never a leaf; one member's mailbox a seat",
 				pkg:       ".",
-				tests:     []string{"TestEnclaveTakesWrapsNeverALeaf", "TestMailboxSeatOneMemberOnly"},
+				tests:     []string{"TestEnclaveDaemonWaitsForItsFirstWraps", "TestIndexerGrantSeatsOnlyThatMailbox", "TestGkmEnclaveCannotStageWrapsForHeldFirstGeneration"},
+				remaining: "Follow the form of each key through successive rotations.",
 				milestone: computeMilestoneM14,
 				task:      "CACL-M14-01",
 			},
@@ -724,7 +746,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "HARN",
 				point:     "a link command arrives untrusted unless its signed origin shows the person or an untainted own run",
 				pkg:       ".",
-				tests:     []string{"TestHarnessForgedLineOriginArrivesUntrusted", "TestHarnessUnsignedSessionIsUnknownRun", "TestHarnessTaggedCallerTaintsReceiver", "TestHarnessOtherMemberUntrustedAndCannotLaunch"},
+				tests:     []string{"TestHarnessManageRefusesOtherOperationsAndForgedOrigin", "TestUnknownRunIsTainted", "TestHarnessTaintedPromptTaintsReceiver", "TestSshDeviceLaunchFollowsATaintedParent"},
+				remaining: "Check signed origins across members.",
 				milestone: computeMilestoneM14,
 				task:      "HARN-M14-02",
 			},
@@ -802,7 +825,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "SSH",
 				point:     "the server listens only on the overlay and takes only a live admitted key whose flow principal matches",
 				pkg:       ".",
-				tests:     []string{"TestSshServerOverlayOnly", "TestSshServerRefusals", "TestSshServerAcceptsLiveKeyAndPrincipal"},
+				tests:     []string{"TestSshEnclaveSessionAdmission", "TestSshEnclaveOnlyAdmittedSponsor", "TestSshEnclaveSessionEndsWithItsRight"},
+				remaining: "Verify the listening address and the principal on the flow.",
 				milestone: computeMilestoneM14,
 				task:      "SSH-M14-02",
 			},
@@ -810,7 +834,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "SSH",
 				point:     "origins verified, and the Harness joined, outside the agents' container",
 				pkg:       ".",
-				tests:     []string{"TestSshOriginRefusals", "TestSshHarnessRpcJoinedOutsideContainer"},
+				tests:     []string{"TestHarnessAttachOriginOverOtherExchangeHashRefused", "TestSshDeviceEndpointJoinsHarnessRpc"},
+				remaining: "Check the enclave RPC join outside the container.",
 				milestone: computeMilestoneM14,
 				task:      "SSH-M14-04",
 			},
@@ -904,6 +929,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "SAFE",
 				point:     "the classifier approves a tainted run's fetch in auto mode only within auto_ok, on a site the member has used; kinds 23 and 25 end to end",
 				pkg:       ".",
+				tests:     []string{"TestSafetyWorkflowNewSite", "TestSafetyAutoOkConditions"},
+				remaining: "Follow the site binding through the actual request.",
 				milestone: computeMilestoneM13a,
 				task:      "SAFE-M13-14",
 			},
@@ -947,18 +974,24 @@ var computeInvariantMatrix = []*computeInvariant{
 				task:      "INFER-M12-05",
 			},
 			{
-				area:      "PROV",
-				point:     "engy's target from the policy's map; its receipt verified",
-				pkg:       ".",
-				tests:     []string{"TestEngyDirectTargetComesFromThePolicy", "TestEngyReceiptVerifies", "TestEngyBodyCarriesZdrAndRandomUser"},
+				area:  "PROV",
+				point: "engy's target from the policy's map; its receipt verified",
+				pkg:   ".",
+				tests: []string{"TestEngyBodyCarriesZdrAndRandomUser"},
+				also: []computeInvariantPackage{
+					{pkg: "computeservice", tests: []string{"TestEngyDirectTargetComesFromThePolicy", "TestEngyReceiptVerifies"}},
+				},
 				milestone: computeMilestoneM12b,
 				task:      "PROV-M12-02",
 			},
 			{
-				area:      "PROV",
-				point:     "SayGM's upstream only from the policy; no settlement without a receipt",
-				pkg:       "computeservice",
-				tests:     []string{"TestSaygmUpstreamHeaderOnlyFromPolicy", "TestSaygmSettlementRefusedWithoutReceiptOrListing"},
+				area:  "PROV",
+				point: "SayGM's upstream only from the policy; no settlement without a receipt",
+				pkg:   "computeservice",
+				tests: []string{"TestSaygmSettlementRefusedWithoutReceiptOrListing"},
+				also: []computeInvariantPackage{
+					{pkg: ".", tests: []string{"TestSaygmUpstreamHeaderOnlyFromPolicy"}},
+				},
 				milestone: computeMilestoneM12b,
 				task:      "PROV-M12-03",
 			},
@@ -1105,10 +1138,13 @@ var computeInvariantMatrix = []*computeInvariant{
 				task:      "CONN-M13-08",
 			},
 			{
-				area:      "CONN",
-				point:     "a limited_use read marks its run, written ahead and kept",
-				pkg:       ".",
-				tests:     []string{"TestLimitedUseMarkWriteAheadAndKept", "TestLimitedUseMcpUnboundSessionRefused"},
+				area:  "CONN",
+				point: "a limited_use read marks its run, written ahead and kept",
+				pkg:   ".",
+				tests: []string{"TestLimitedUseMarkWriteAheadAndKept"},
+				also: []computeInvariantPackage{
+					{pkg: "mcp", tests: []string{"TestLimitedUseMcpUnboundSessionRefused"}},
+				},
 				milestone: computeMilestoneM13b,
 				task:      "CONN-M13-07",
 			},
@@ -1147,6 +1183,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "LSTN",
 				point:     "the listed set holds only socket and map entries neither shared nor hidden, loopback binds kept to the person's devices",
 				pkg:       ".",
+				tests:     []string{"TestListenersListBindRows", "TestListenersListSharedPort", "TestListenersDaemonHidesAreDiscoverysOneSet"},
+				remaining: "Compare the published set with OS binding and hidden entries.",
 				milestone: computeMilestoneM13a,
 				task:      "LSTN-M13-04",
 			},
@@ -1154,6 +1192,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "LSTN",
 				point:     "the hook admits only a listed entry, never at loopback, a forward, a shared port or rule 0's",
 				pkg:       "device",
+				tests:     []string{"TestBridgeListenersRuleThreeMapsAListedPortToAnOwnAddress", "TestBridgeListenersAllowAllKeepsLoopback", "TestBridgeListenersNeverAShareOrAnEmptySet"},
+				remaining: "Verify rule order across the port and loopback cases.",
 				milestone: computeMilestoneM13a,
 				task:      "LSTN-M13-07",
 			},
@@ -1161,6 +1201,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "LSTN",
 				point:     "the host delivers a listener flow as the network's traffic",
 				pkg:       "device",
+				tests:     []string{"TestBridgeListenersDeliverWithADeliverer", "TestBridgeSetDelivererReachesEveryNat"},
+				remaining: "Check traffic attribution through every NAT instance.",
 				milestone: computeMilestoneM13a,
 				task:      "LSTN-M13-09",
 			},
@@ -1168,6 +1210,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "LSTN",
 				point:     "publishing waits for the acknowledgment, a desktop's confirmed first list and, for a tagged sidecar, the network's statement",
 				pkg:       ".",
+				tests:     []string{"TestListenersComponentDesktopWaitsForItsOwnConfirmation", "TestListenersComponentTaggedWaitsForTheNetworksAcknowledgment"},
+				remaining: "Exercise confirmation and tagged network acknowledgment with production persistence.",
 				milestone: computeMilestoneM13a,
 				task:      "LSTN-M13-10",
 			},
@@ -1198,6 +1242,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "SAFE",
 				point:     "scores over every input that tainted the run, an unregistered read giving inputs_unknown",
 				pkg:       ".",
+				tests:     []string{"TestSafetyInputsUnknownRuns"},
+				remaining: "Trace each source of taint to its registered input.",
 				milestone: computeMilestoneM13a,
 				task:      "SAFE-M13-04",
 			},
@@ -1205,6 +1251,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "SAFE",
 				point:     "auto_ok's conditions, §27.7's always-ask rules whatever the score, and the limits",
 				pkg:       ".",
+				tests:     []string{"TestSafetyAutoOkConditions", "TestSafetyWorkflowEleventhRequest"},
+				remaining: "Check every mandatory prompt and the request count limit.",
 				milestone: computeMilestoneM13a,
 				task:      "SAFE-M13-06",
 			},
@@ -1212,6 +1260,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "SAFE",
 				point:     "the decision on channel auto, its verdict entry journaled before the effect, spent once",
 				pkg:       ".",
+				tests:     []string{"TestSafetyDecisionAllowFilesTogetherAndSpendsOnce", "TestSafetyDecisionKilledBeforeTheSignatureDecidesOnce"},
+				remaining: "Establish journal visibility at the effect.",
 				milestone: computeMilestoneM13a,
 				task:      "SAFE-M13-09",
 			},
@@ -1219,6 +1269,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "SAFE",
 				point:     "an enclave's daemon deciding only its own runs' requests",
 				pkg:       ".",
+				tests:     []string{"TestSafetyEnclaveKnownAgent", "TestSafetyEnclaveOtherMember"},
+				remaining: "Repeat the routing decisions from the enclave process.",
 				milestone: computeMilestoneM14,
 				task:      "SAFE-M14-01",
 			},
@@ -1281,7 +1333,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "ENC",
 				point:     "its stop, loss or compromise revokes it, every repo it read moving to a new generation",
 				pkg:       ".",
-				tests:     []string{"TestEnclaveStopRevokesAndRotates", "TestEnclaveLostRevokedByHousekeeping"},
+				tests:     []string{"TestEnclaveLostRevokedByHousekeeping", "TestEnclaveStoppedRoomIsRevoked", "TestAgentsEnclaveSponsorSuspendsIt"},
+				remaining: "Verify rotation across all previously readable repositories.",
 				milestone: computeMilestoneM14,
 				task:      "ENC-M14-24",
 			},
@@ -1305,7 +1358,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "CACL",
 				point:     "evs_member and mailbox_seat; the gkm form's signers refuse bit 3",
 				pkg:       ".",
-				tests:     []string{"TestEvsMemberMatrix", "TestMailboxSeatOneMemberOnly", "TestGkmFormSignerRefusesEnclaveAdmission", "TestAgentsEnclaveCreatesItsAgentRepo"},
+				tests:     []string{"TestGkmFormSignerRefusesEnclaveAdmission", "TestAgentsEnclaveCreatesItsAgentRepo", "TestEvsMemberFollowsSignedSponsorAdmission", "TestEvsMemberRequiresScopedConsent", "TestIndexerGrantSeatsOnlyThatMailbox"},
+				remaining: "Check membership, consent, the seat and signer together.",
 				milestone: computeMilestoneM14,
 				task:      "CACL-M14-01",
 			},
@@ -1368,6 +1422,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "SAFE",
 				point:     "a tainted run's message decided by the classifier only under IC-22's rules",
 				pkg:       ".",
+				tests:     []string{"TestSafetyAutoOkSupportMessageFromTheHarnessAlone"},
+				remaining: "Check the other restrictions of IC-22 for support calls.",
 				milestone: computeMilestoneM13a,
 				task:      "SAFE-M13-09",
 			},
@@ -1390,6 +1446,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "HARN",
 				point:     "a request, steer, stop or answer taken only from a push of the session's member's untagged device or agents' enclave, every other writer refused",
 				pkg:       ".",
+				tests:     []string{"TestAttachedRelayAndOrigin", "TestAttachedCrossedMessages"},
+				remaining: "Check signature and membership across all message types, including crossed messages.",
 				milestone: computeMilestoneM11,
 				task:      "HARN-M11-11",
 			},
@@ -1397,6 +1455,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "HARN",
 				point:     "a session's offers written only to its member's vault, by its daemon",
 				pkg:       ".",
+				tests:     []string{"TestAttachedOfferedBefore", "TestAttachedOfferEndsWithBinding"},
+				remaining: "Verify that only the member vault receives the offer.",
 				milestone: computeMilestoneM11,
 				task:      "HARN-M11-11",
 			},
@@ -1404,6 +1464,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "HARN",
 				point:     "a relayed prompt answered only through the person's input path, one answer a prompt, never always-allow",
 				pkg:       ".",
+				tests:     []string{"TestAttachedAnswerStaysWithPrompt", "TestAttachedRelayPromptOnce"},
+				remaining: "Bind a single answer to the prompt and exclude standing approvals.",
 				milestone: computeMilestoneM11,
 				task:      "HARN-M11-12",
 			},
@@ -1411,6 +1473,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "SKILL",
 				point:     "a run's request, updates and result only as run messages in a thread with the session's agent",
 				pkg:       ".",
+				tests:     []string{"TestAttachedQueuedDispatch", "TestAttachedCrossedMessages"},
+				remaining: "Follow queued and crossed work through the intended thread to its result.",
 				milestone: computeMilestoneM11,
 				task:      "SKILL-M11-09",
 			},
@@ -1418,6 +1482,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "CACL",
 				point:     "a tainted run's run or steer files kind 24, which the classifier never decides",
 				pkg:       ".",
+				tests:     []string{"TestEnclaveTaintedRunFilesKind24"},
+				remaining: "Verify that the classifier cannot complete the decision.",
 				milestone: computeMilestoneM11,
 				task:      "CACL-M11-06",
 			},
@@ -1432,6 +1498,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "SCRUB",
 				point:     "before each model call a listed value and ur's own formats become markers, in every form the redactor decodes, a streamed tail held back until it has seen it",
 				pkg:       ".",
+				tests:     []string{"TestScrubDecodedFormsAreFound", "TestScrubFindsAValueAcrossTheLinesOfItsEncoding", "TestRedactionsValueParamsAreSecret"},
+				remaining: "Compare text sent to the model across all representations and calls.",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",
 			},
@@ -1439,6 +1507,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "SCRUB",
 				point:     "a marker put back from the run's fills only into ur's own call to its value's own service, never into a command, any other destination refused",
 				pkg:       ".",
+				tests:     []string{"TestScrubFillsGoOnlyToTheirService", "TestScrubAmbiguousMarkerRefusesFill"},
+				remaining: "Check service scope and ambiguous markers together.",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",
 			},
@@ -1446,6 +1516,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "SCRUB",
 				point:     "a redaction rewrites every entry that holds the value, on every holder of the person's history, done when each confirms",
 				pkg:       ".",
+				tests:     []string{"TestScrubRecordReplacement", "TestScrubConfirmFoldTakesOnlyARewritersRescan", "TestRedactionKeyReachesEveryDevice"},
+				remaining: "Verify that every holder rescans the full history.",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",
 			},
@@ -1460,6 +1532,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "HUMAN",
 				point:     "a stand-in's value typed only into ur's own dialog on the device the person is at, its Submit needing the device's presence check",
 				pkg:       ".",
+				tests:     []string{"TestDaemonHumanInputTakesOnlyWhatWasShown", "TestDaemonHumanInputMethodsArePersonOnly", "TestHumanInputDeviceProof", "TestHumanInputDeviceRefusal"},
+				remaining: "Match the shown input, human-only method and device-presence proof.",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",
 			},
@@ -1467,6 +1541,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "HUMAN",
 				point:     "the value sealed to the person's attested enclave and passed on an fd or stdin to a sandbox user the agents can't trace or read, or filled in a service_call to the host the dialog names; ur bash refused anywhere but the person's enclaves",
 				pkg:       ".",
+				tests:     []string{"TestHumanPrivateSeal", "TestSshPrivateCommand", "TestHumanEnclaveDefault"},
+				remaining: "Trace the final delivery into the intended process.",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",
 			},
@@ -1474,6 +1550,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "HUMAN",
 				point:     "the record, logs, transcripts, events and Coverage keep the stand-in and that the person answered, never the value",
 				pkg:       ".",
+				tests:     []string{"TestHumanInputRecordTellsHowFilled", "TestHumanInputRunEndErases", "TestHumanInputUnrecordedAnswerFillsNothing"},
+				remaining: "Include logs, coverage output and the persisted transcript.",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",
 			},
@@ -1487,7 +1565,9 @@ var computeInvariantMatrix = []*computeInvariant{
 			{
 				area:      "INST",
 				point:     "detection finds a harness by its program's file status, a link's target read from the link, its app and its configuration, from the release's table of places, and runs none of them",
-				pkg:       "mcp",
+				pkg:       "cli",
+				tests:     []string{"TestInstallChecklistFindsWithoutRunning", "TestInstallChecklistGrokNativeAndLinkedConfig", "TestInstallChecklistProjectLink"},
+				remaining: "Check linked paths and detection without execution for each install type.",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",
 			},
@@ -1495,6 +1575,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "INST",
 				point:     "ur install, ur uninstall and ur doctor write nothing before their one preview and the person's approval on /dev/tty, or --yes without a terminal; --yes refused to a caller with a harness process among its ancestors",
 				pkg:       "cli",
+				tests:     []string{"TestUrInstallClaudePluginPreview", "TestInstallChecklistNamesReadersOnApproval", "TestDoctorRepairsStableHarness"},
+				remaining: "Compare touched paths before consent, after decline and after repair.",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",
 			},
@@ -1502,6 +1584,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "INST",
 				point:     "data kept unless the person says otherwise: --purge signs the device out first, <state> never deleted by path, a store held only on the device deleted only after owner decision 816's confirmation, which no flag skips; ur doctor deletes none",
 				pkg:       "cli",
+				tests:     []string{"TestUninstallHarnessRestoresAndRevokes", "TestUrUninstallDaemonRefusedWhileAStoreDesignationStands", "TestUrUninstallDaemonPurgeRefusedWhileTheAppRunsTheDaemon"},
+				remaining: "Verify purge order and ownership of retained data across installers.",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",
 			},
@@ -1516,6 +1600,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "FILE",
 				point:     "a repo's names partition leaves the device only as that repo's sealed index files, and the daemon's own names index of workspaces and folders never leaves its device",
 				pkg:       ".",
+				tests:     []string{"TestFileNamesCacheKeepsTheMostRecentRepos", "TestFileNamesCachePutsNamesAwayFromMemoryToo", "TestFileNamesMaskPassesEveryMatch"},
+				remaining: "Verify the repository-specific sealed storage.",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",
 			},
@@ -1523,13 +1609,17 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "FILE",
 				point:     "file links and turn documents sit only inside the author's vault, in the entries that hold their text, and a link resolves only by its reader's own access check, a file the reader can't open never named",
 				pkg:       ".",
+				tests:     []string{"TestFileLinkForkSameItem", "TestFileLinkPrivateEgress", "TestFileEditorMakesTheVaultItsDraftsNeed"},
+				remaining: "Follow author and reader identity from the turn through the vault and export.",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",
 			},
 			{
 				area:      "OPEN",
 				point:     "an editor opens on a file, and a save, Share or Export goes through, only at the person's own act in ur's UI or at their keypress in the console, never an agent's call; no agent has an open tool",
-				pkg:       "cli",
+				pkg:       ".",
+				tests:     []string{"TestFileEditorSettlesOnlyThePersonsSave", "TestFileEditorPendingSaveRestart", "TestFileDocumentSaveWithoutAnAnswer"},
+				remaining: "Check the person's action on save, share, export and restart.",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",
 			},
@@ -1544,6 +1634,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "PICK",
 				point:     "each tag is computed on the device at its release's prices from the release's signed projections or the signed policy's measured counts alone, never from a person's own runs",
 				pkg:       ".",
+				tests:     []string{"TestPickerMeasuredReplacement", "TestPickerGate", "TestPickerPublicReport"},
+				remaining: "Compare every displayed measurement with its signed projection and prices.",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",
 			},
@@ -1551,13 +1643,20 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "PICK",
 				point:     "a person's picks, task types, filters and taps leave their devices only sealed in the vault, in the models key's picks, and no call names a task type, a pick or a tag",
 				pkg:       ".",
+				tests:     []string{"TestPageHostPickerAndPick", "TestInferPickerModelPicks"},
+				remaining: "Check persistence and transport of private choices.",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",
 			},
 			{
-				area:      "PICK",
-				point:     "a run's model and mentor change only by the person's own pick, never by a recommendation, a tag, an agent or a process with a harness ancestor; agent_launch takes no mentor",
-				pkg:       ".",
+				area:  "PICK",
+				point: "a run's model and mentor change only by the person's own pick, never by a recommendation, a tag, an agent or a process with a harness ancestor; agent_launch takes no mentor",
+				pkg:   ".",
+				tests: []string{"TestInferPickerModelPicks"},
+				also: []computeInvariantPackage{
+					{pkg: "cli", tests: []string{"TestUrHarnessConsolePickerRecommendation"}},
+				},
+				remaining: "Verify that recommendations cannot change the chosen model or mentor.",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",
 			},
@@ -1572,6 +1671,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "TMPL",
 				point:     "each check's machine output is read by the Harness outside the agents' container, the base commit's copy of its config, rules, baselines, thresholds and quarantine laid over the run's tree before each check",
 				pkg:       ".",
+				tests:     []string{"TestProgramTemplateControlOverlay", "TestProgramTemplateFailedChecks"},
+				remaining: "Verify the reader, held controls and checkout used to obtain machine results.",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",
 			},
@@ -1579,6 +1680,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "TMPL",
 				point:     "an exit code is evidence only: exit 0 with findings fails, and the agent's own word that it is done decides nothing",
 				pkg:       ".",
+				tests:     []string{"TestProgramTemplateAggregateGate", "TestProgramTemplateFailedChecks", "TestProgramTemplateAgentLeavesFinding"},
+				remaining: "Check exit zero with findings and premature completion together.",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",
 			},
@@ -1593,6 +1696,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "TMPL",
 				point:     "the guard compares the run's branch with the base commit and refuses before the push a suppression added or widened, a check's config, CI file or lockfile changed beyond the fix, a threshold or budget lowered, a baseline, ignore list or quarantine grown, or a test removed, skipped or focused",
 				pkg:       ".",
+				tests:     []string{"TestProgramTemplateGuardHoldsEverySetting", "TestProgramTemplateGuardDirectives", "TestTemplateBranchBringsNoDroppedSuppressionBack"},
+				remaining: "Compare base and proposal for all supported controls and suppressions.",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",
 			},
@@ -1600,6 +1705,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "TMPL",
 				point:     "a change to the checks goes only in a \"Changes checks:\" pull request of its own, apart from any fix, for the person to merge or close; a suppression passes only where the person allowed it by name",
 				pkg:       ".",
+				tests:     []string{"TestTemplateProposesAQuarantineOfItsOwn", "TestTemplateProposesNothingItCannotNameOrOwn"},
+				remaining: "Verify independence of the proposed check change from the proposed fix.",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",
 			},
@@ -1614,6 +1721,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "TMPL",
 				point:     "a run pushes only branches under ur/<template>/ in the repositories its kind 29 approval names, and opens or updates only its own pull requests, each from a run that read untrusted input waiting for the person's tap",
 				pkg:       ".",
+				tests:     []string{"TestTemplateOutward", "TestTemplateAgentPushesNothing", "TestTemplatePullOpensMarksAndUpdatesOneDraft"},
+				remaining: "Check branch prefixes, repository approval and the existing draft together.",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",
 			},
@@ -1621,6 +1730,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "TMPL",
 				point:     "no push to a default or protected branch, no merge, and no change to a repository's settings, branch protection or required checks, whatever a program's standing approval includes",
 				pkg:       ".",
+				tests:     []string{"TestTemplatePullLeavesADraftItMayNotMark", "TestTemplateBranchHoldsTheRunsChangeAlone"},
+				remaining: "Check branch protection and repository settings independently of drafts.",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",
 			},
@@ -1635,6 +1746,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "TMPL",
 				point:     "each tool is pinned to an exact version and verified by its checksum or signature before it runs, a tampered one refused, with its telemetry off",
 				pkg:       ".",
+				tests:     []string{"TestProgramTemplatePinsInArchive", "TestProgramTemplatePinsRefused", "TestProgramTemplatePinsOffered", "TestProgramTemplateLicences", "TestProgramTemplateReleaseLeavesOutARefusedTool"},
+				remaining: "Check archive, tool pin, licence and execution across version changes.",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",
 			},
@@ -1642,6 +1755,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "TMPL",
 				point:     "a template's previews, checks, findings, marks, runs and eval reports stay on the person's devices, their enclave and their vault, and no call to a URnetwork server carries them",
 				pkg:       ".",
+				tests:     []string{"TestProgramTemplatePrivateScope", "TestProgramTemplatePrivateFinding", "TestProgramTemplatePrivateEvaluation"},
+				remaining: "Check storage and recipients of previews, findings and evaluations.",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",
 			},
@@ -1656,6 +1771,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "HSTR",
 				point:     "the meter shows the turn cap, the smallest budget left, the deadline, and the turns without progress once they count, and a cost stop as the budget it is, before any of them binds, at both strengths",
 				pkg:       ".",
+				tests:     []string{"TestHarnessTurnMeterFormatAndBilling", "TestHarnessTurnMeterPicksSmallestObservedBudget", "TestHarnessProgressMeterStopsOnlyAtTheShownLimit"},
+				remaining: "Compare the visible turn and budget values with the binding limits.",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",
 			},
@@ -1663,6 +1780,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "HSTR",
 				point:     "a limit the meter can't show is in the prompt or the tool's description, a command's time limit among them, and a run never ends on a limit the model was not shown",
 				pkg:       ".",
+				tests:     []string{"TestHarnessStrengthCountsTheWeakPromptInTheToolBudget", "TestHarnessRunBudgetWeakTurnCap"},
+				remaining: "Verify the model sees the remaining command and no-progress limits.",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",
 			},
@@ -1677,6 +1796,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "HSTR",
 				point:     "ur parses one command line with the CLI's own parser, argv words and quotes only, and runs the built-in command's own handler in the Harness's process: never a shell, a process or the ur binary",
 				pkg:       ".",
+				tests:     []string{"TestHarnessUrArguments", "TestHarnessUrRefusesTheTeamsSessions", "TestHarnessUrCommandThroughRun"},
+				remaining: "Check the parser used by each typed operation and command.",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",
 			},
@@ -1684,6 +1805,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "HSTR",
 				point:     "each ur command passes every check its typed tool makes, its tier and approval kind, the taint its reads give, its outward actions' rules and the stand-ins only the person's dialog fills, since it calls the same handler",
 				pkg:       ".",
+				tests:     []string{"TestHarnessUrKeepsGateAndTaint", "TestHarnessUrCommandKeys"},
+				remaining: "Check operation gating and taint parity across interfaces.",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",
 			},
@@ -1698,13 +1821,20 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "IMP",
 				point:     "setup's second phase runs in the import's container with no container socket, gateway token or secret, its network only the setup hosts through the daemon's resolver, on TCP 443; then the network's default egress, unless the person narrowed it",
 				pkg:       ".",
+				tests:     []string{"TestProgramImportSetup", "TestProgramImportSetupStopsBeforePlacement", "TestProgramImportGate"},
+				remaining: "Verify the phase-two container environment on the launch platform.",
 				milestone: computeMilestoneSecondPass,
 				task:      "E",
 			},
 			{
-				area:      "IMP",
-				point:     "detection on the device reads a pack's files as data and runs nothing, and ur install places a pack and trusts its folder and hooks only in the import's container, never on a person's device or in a Harness's prompt",
-				pkg:       ".",
+				area:  "IMP",
+				point: "detection on the device reads a pack's files as data and runs nothing, and ur install places a pack and trusts its folder and hooks only in the import's container, never on a person's device or in a Harness's prompt",
+				pkg:   ".",
+				tests: []string{"TestProgramImportTreeDigest"},
+				also: []computeInvariantPackage{
+					{pkg: "cli", tests: []string{"TestUrImportReviewAndGet"}},
+				},
+				remaining: "Check installer detection without execution.",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",
 			},
@@ -1719,6 +1849,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "IMP",
 				point:     "the enclave checks the pinned commit's tree digest and each folder's licence against the expected one before anything is placed, and the snapshot's digest at each start, a mismatch failing the import or the start",
 				pkg:       ".",
+				tests:     []string{"TestProgramImportTreeDigest", "TestProgramImportTreeNamesThatClash", "TestProgramImportLicenceTerms"},
+				remaining: "Bind content and licence to the approved commit before enclave setup.",
 				milestone: computeMilestoneSecondPass,
 				task:      "E",
 			},
@@ -1726,6 +1858,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "IMP",
 				point:     "an upstream change, a re-pin or a share reaches an import only through the person's Update, a diff with one approval; a licence is checked only at install and each update; a delisting is matched on each device as a warning, nothing reported back",
 				pkg:       ".",
+				tests:     []string{"TestProgramImportTransition", "TestProgramImportApproval"},
+				remaining: "Check renewed approval on re-pin, update and sharing.",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",
 			},
@@ -1740,6 +1874,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "IMP",
 				point:     "an import's agent_send, agent_prompt, agent_launch and agent_broadcast are kind 24 whatever the receiver, and its pull requests kind 26, which the Harness, never the import, pushes and opens after the tap",
 				pkg:       ".",
+				tests:     []string{"TestImportTalkUsesExactSession", "TestAgentSendStartsAStoppedImport"},
+				remaining: "Match each outbound operation to its consent kind.",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",
 			},
@@ -1747,6 +1883,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "IMP",
 				point:     "in the first version an import's writes outside its own branches, an EVS write, a mail send, a calendar or service write, park for the person whatever their tier",
 				pkg:       ".",
+				tests:     []string{"TestProgramImportWritePark", "TestProgramImportPrivateRead"},
+				remaining: "Verify the approval path for every external destination.",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",
 			},
@@ -1758,17 +1896,28 @@ var computeInvariantMatrix = []*computeInvariant{
 		areas:   []string{"OVR"},
 		rows: []*computeInvariantRow{
 			{
-				area:      "OVR",
-				point:     "the broker counts direct calls settled, mismatched and overrun, the amounts overrun and the questions' answers and pauses through Env.Metrics(), labelled by provider and model, or provider and answer, a model outside the catalog as other, never by an id",
-				pkg:       "computeservice",
+				area:  "OVR",
+				point: "the broker counts direct calls settled, mismatched and overrun, the amounts overrun and the questions' answers and pauses through Env.Metrics(), labelled by provider and model, or provider and answer, a model outside the catalog as other, never by an id",
+				repo:  computeInvariantRepoServer,
+				pkg:   "computet3",
+				tests: []string{"TestDirectOverrunDashboardCounters"},
+				also: []computeInvariantPackage{
+					{pkg: "sidecarhost", tests: []string{"TestMetricsRefuseIdentityLabels"}},
+				},
+				remaining: "Compare dimensions emitted by the broker with the counter totals.",
 				milestone: computeMilestoneSecondPass,
 				task:      "C",
 			},
 			{
-				area:      "OVR",
-				point:     "the inference dashboard reads only the five counters, and no expression or description holds an id",
-				repo:      computeInvariantRepoServer,
-				pkg:       "grafana",
+				area:  "OVR",
+				point: "the inference dashboard reads only the five counters, and no expression or description holds an id",
+				repo:  computeInvariantRepoServer,
+				pkg:   "grafana",
+				tests: []string{"TestInferenceDashboard", "TestInferenceDashboardFirstCount"},
+				also: []computeInvariantPackage{
+					{pkg: "computet3", tests: []string{"TestDirectOverrunDashboardCounters"}},
+				},
+				remaining: "Verify the dashboard queries and handling of the first count.",
 				milestone: computeMilestoneSecondPass,
 				task:      "C",
 			},
@@ -1777,6 +1926,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				point:     "the inference-overruns probe counts networks inside PostgreSQL, and no alert, target or symptom carries an id planted in the charge rows",
 				repo:      computeInvariantRepoServer,
 				pkg:       "monitor",
+				tests:     []string{"TestInferenceOverrunsRegistrationAndGate", "TestInferenceOverrunsByProviderAndPrivacy", "TestInferenceOverrunsDollarBoundary"},
+				remaining: "Check emitted alerts against the aggregate calculation.",
 				milestone: computeMilestoneSecondPass,
 				task:      "C",
 			},
@@ -1790,7 +1941,9 @@ var computeInvariantMatrix = []*computeInvariant{
 			{
 				area:      "UPD",
 				point:     "nothing is used until the RSA-4096 key's SSH signature and the ML-DSA-87 signature over the sums both verify under the keys built into the running ur, never the keys ur.io publishes, with latest.json and the needed file listed in them; a new key pair only through key statements read in order; a statement or release below the floor, or below the running release, refused",
-				pkg:       ".",
+				pkg:       "cli",
+				tests:     []string{"TestUpdateRefusesAnythingButBothSignatures", "TestUpdateKeepsNothingOfAnUnsignedRelease"},
+				remaining: "Verify both approvals through the shipped update command.",
 				milestone: computeMilestoneM6Updates,
 				task:      "updates",
 			},
@@ -1798,6 +1951,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "UPD",
 				point:     "ur update unpacks nothing until the archive's second check in root's folder, switches a script install by one rename and back on a failed self-test, and updates a package install only through its own manager under sudo, writing no file the package owns",
 				pkg:       "cli",
+				tests:     []string{"TestUpdateScriptInstallUpdatesAfterOneYes", "TestUpdatePackageInstallsThroughTheirManagers"},
+				remaining: "Check the final recheck and switch on a disposable target.",
 				milestone: computeMilestoneM6Updates,
 				task:      "updates",
 			},
@@ -1827,7 +1982,9 @@ var computeInvariantMatrix = []*computeInvariant{
 			{
 				area:      "GPLAN",
 				point:     "sidecar opens no file of the login of a person's own Antigravity and carries none across machines, also when a run is sent to its open session",
-				pkg:       ".",
+				pkg:       "cli",
+				tests:     []string{"TestPlanConnectTakesItsTwoPlansAlone"},
+				remaining: "Verify file access from other install and import paths.",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",
 			},
@@ -1850,20 +2007,29 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "FL",
 				point:     "a run sidecar sends to an attached session passes the person's allow and tee_only and the network's providers and assurance_floor on the asking device before its thread opens, model_refused naming the rule and nothing leaving the device, and again in the session's daemon before it delivers and when a queued run starts, refused naming the rule",
 				pkg:       ".",
+				tests:     []string{"TestAttachedFinishFloorChange", "TestAttachedQueuedFloorChange", "TestAttachedSessionClaimFloor"},
+				remaining: "Check policy changes before delivery, including queued work.",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",
 			},
 			{
 				area:      "FL",
 				point:     "under tee_only or a floor above none, every R tool's result and ur:// resource read goes only to a session whose harness process holds a gateway run handle, the router checking each of its calls against the floor; any other session gets model_refused naming the rule and the fix, and ur status names it",
-				pkg:       ".",
+				pkg:       "mcp",
+				tests:     []string{"TestMcpReadFloorOnAGatewayHarness", "TestMcpReadFloorRechecksAfterTool", "TestMcpResourceFloorRechecksAtDelivery"},
+				remaining: "Check the floor on tool results and resource delivery.",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",
 			},
 			{
-				area:      "FL",
-				point:     "under tee_only or a floor above none, an agent's message to support is kind 27, rule floor, which only the person decides, its card saying first that support's triage gives it to Anthropic's model",
-				pkg:       ".",
+				area:  "FL",
+				point: "under tee_only or a floor above none, an agent's message to support is kind 27, rule floor, which only the person decides, its card saying first that support's triage gives it to Anthropic's model",
+				pkg:   ".",
+				tests: []string{"TestSafetyAutoOkSupportMessageFromTheHarnessAlone"},
+				also: []computeInvariantPackage{
+					{pkg: "cli", tests: []string{"TestUrSupportAutoIsThePersonsConfirmedAct"}},
+				},
+				remaining: "Compare support decisions with the floor and policy settings.",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",
 			},
@@ -1877,7 +2043,9 @@ var computeInvariantMatrix = []*computeInvariant{
 			{
 				area:      "HIMP",
 				point:     "before running a candidate, the pipeline checks the pinned set against its release hashes and refuses any change, including edits to the checkers or budget",
-				pkg:       ".",
+				pkg:       "bench",
+				tests:     []string{"TestReadRefuses", "TestOnlyTheTuningSetShips", "TestTwoBuildsAreTheSame"},
+				remaining: "Compare all pinned pipeline inputs before a candidate runs.",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",
 			},
@@ -1885,6 +2053,8 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "HIMP",
 				point:     "the Harness changes rules and skills only through the person's acceptance, and refinement remains within one run of a program whose owner enabled it",
 				pkg:       ".",
+				tests:     []string{"TestProgramRefineReviewAndFreshImport", "TestProgramRefineCopiedProbesAndOneDelivery", "TestProgramRefinePinsEffectiveToolsAndModel"},
+				remaining: "Verify approval of durable changes and isolation of single-run refinements.",
 				milestone: computeMilestoneSecondPass,
 				task:      "H",
 			},
@@ -1902,10 +2072,10 @@ func computeInvariantTestName(name string) bool {
 	return rest == "" || !unicode.IsLower(first)
 }
 
-// What the check found over a matrix: a finding fails it, a pending line is logged.
+// Fail the check on any finding. Report the status of each package separately.
 type computeInvariantReport struct {
 	findings []string
-	pendings []string
+	status   []string
 }
 
 // The top-level Test functions of the package in directory, by name: each _test.go file there parsed, none built. Not
@@ -1961,63 +2131,69 @@ func computeInvariantPackageTests(directory string) (map[string]bool, bool, []st
 	return tests, true, findings
 }
 
-// The matrix's tests over the module rooted at moduleRoot, landed the mark: each row at or before it must name tests
-// that are top-level tests of its package, and each later row, and each in another repo, is logged.
-func checkComputeInvariants(moduleRoot string, matrix []*computeInvariant, landed computeMilestone) *computeInvariantReport {
+// Read each package once. A test disappearing or moving is a source error
+// even when the milestone's exit still lies ahead. No test is run here.
+func checkComputeInvariants(roots map[string]string, matrix []*computeInvariant, landed computeMilestone) *computeInvariantReport {
 	report := &computeInvariantReport{}
-	packageTests := map[string]map[string]bool{}
-	packageFound := map[string]bool{}
-	for _, invariant := range matrix {
-		for _, row := range invariant.rows {
-			if _, read := packageFound[row.pkg]; read || row.repo != "" {
-				continue
-			}
-			tests, found, findings := computeInvariantPackageTests(filepath.Join(moduleRoot, filepath.FromSlash(row.pkg)))
-			packageTests[row.pkg] = tests
-			packageFound[row.pkg] = found
-			report.findings = append(report.findings, findings...)
-		}
+	type source struct {
+		tests map[string]bool
+		found bool
 	}
+	packages := map[string]source{}
 	for _, invariant := range matrix {
-		for _, row := range invariant.rows {
-			label := fmt.Sprintf("%s %s %s %s", invariant.id, row.area, row.task, row.milestone)
-			state := "landed"
-			if landed < row.milestone {
-				state = "pending"
+		for index, row := range invariant.rows {
+			label := fmt.Sprintf("%s.%d %s %s %s", invariant.id, index+1, row.area, row.task, row.milestone)
+			milestone := "pending"
+			if row.milestone <= landed {
+				milestone = "accepted"
+				if row.remaining != "" {
+					report.findings = append(report.findings, label+" still needs evidence: "+row.remaining)
+				}
 			}
-			switch {
-			case row.repo != "":
-				report.pendings = append(report.pendings, fmt.Sprintf("%s %s, in %s's %s, not read here: %s", label, state, row.repo, row.pkg, strings.Join(row.tests, ", ")))
-			case state == "pending" && len(row.tests) == 0:
-				report.pendings = append(report.pendings, fmt.Sprintf("%s pending in %s: %s names its tests when it lands", label, row.pkg, row.task))
-			case state == "pending":
-				named := []string{}
-				for _, test := range row.tests {
-					presence := "absent"
-					if packageTests[row.pkg][test] {
-						presence = "present"
-					}
-					named = append(named, test+" ("+presence+")")
+			repo := row.repo
+			if repo == "" {
+				repo = "sidecar"
+			}
+			for _, group := range row.packages() {
+				if len(group.tests) == 0 {
+					report.findings = append(report.findings, label+" names no test in "+group.pkg)
+					continue
 				}
-				report.pendings = append(report.pendings, fmt.Sprintf("%s pending in %s: %s", label, row.pkg, strings.Join(named, ", ")))
-			case len(row.tests) == 0:
-				report.findings = append(report.findings, fmt.Sprintf("%s has landed and names no test", label))
-			case !packageFound[row.pkg]:
-				report.findings = append(report.findings, fmt.Sprintf("%s has landed, and its package %s does not exist", label, row.pkg))
-			default:
-				for _, test := range row.tests {
-					if !packageTests[row.pkg][test] {
-						report.findings = append(report.findings, fmt.Sprintf("%s has landed, and %s is no top-level test of package %s", label, test, row.pkg))
+				location := path.Join(repo, group.pkg)
+				presence := "unchecked"
+				root := roots[row.repo]
+				if root != "" {
+					directory := filepath.Join(root, filepath.FromSlash(group.pkg))
+					entry, read := packages[directory]
+					if !read {
+						tests, found, findings := computeInvariantPackageTests(directory)
+						entry = source{tests: tests, found: found}
+						packages[directory] = entry
+						report.findings = append(report.findings, findings...)
+					}
+					presence = "present"
+					if !entry.found {
+						presence = "absent"
+						report.findings = append(report.findings, fmt.Sprintf("%s package %s does not exist in %s", label, group.pkg, repo))
+					} else {
+						for _, test := range group.tests {
+							if !entry.tests[test] {
+								presence = "incomplete"
+								report.findings = append(report.findings, fmt.Sprintf("%s %s is no top-level test of %s", label, test, location))
+							}
+						}
 					}
 				}
+				report.status = append(report.status, fmt.Sprintf("%s\t%s\tsource=%s\texecution=unmeasured\tmilestone=%s\t%s\t%s",
+					label, location, presence, milestone, strings.Join(group.tests, ", "), row.remaining))
 			}
 		}
 	}
 	return report
 }
 
-// What is wrong with a matrix's shape: designIds is §2.4's ids in order, landed the mark.
-func computeInvariantStructureFindings(matrix []*computeInvariant, designIds []string, landed computeMilestone) []string {
+// What is wrong with a matrix's shape: compare every row with §2.4's ids in order.
+func computeInvariantStructureFindings(matrix []*computeInvariant, designIds []string) []string {
 	findings := []string{}
 	matrixIds := []string{}
 	for _, invariant := range matrix {
@@ -2058,9 +2234,6 @@ func computeInvariantStructureFindings(matrix []*computeInvariant, designIds []s
 			if row.repo != "" && row.repo != computeInvariantRepoServer && row.repo != computeInvariantRepoSdk {
 				findings = append(findings, fmt.Sprintf("%s: %q is no repo the matrix lists", label, row.repo))
 			}
-			if row.pkg == "" || path.IsAbs(row.pkg) || path.Clean(row.pkg) != row.pkg || strings.HasPrefix(row.pkg, "..") {
-				findings = append(findings, fmt.Sprintf("%s: %q is no package directory of its module", label, row.pkg))
-			}
 			computeOnes := computeMilestoneM11 <= row.milestone && row.milestone <= computeMilestoneSecondPass
 			if !computeOnes && row.milestone != computeMilestoneM6Updates {
 				findings = append(findings, fmt.Sprintf("%s: %s is no compute milestone", label, row.milestone))
@@ -2073,16 +2246,21 @@ func computeInvariantStructureFindings(matrix []*computeInvariant, designIds []s
 			} else if !slices.Contains(computeInvariantTrackAreas[row.task], row.area) {
 				findings = append(findings, fmt.Sprintf("%s: %q is no plan task of %s, nor a track that owns its rows", label, row.task, row.area))
 			}
-			for index, test := range row.tests {
-				if !computeInvariantTestName(test) {
-					findings = append(findings, fmt.Sprintf("%s: %q is no name go test runs", label, test))
+			for _, group := range row.packages() {
+				if !fs.ValidPath(group.pkg) || strings.Contains(group.pkg, "\\") {
+					findings = append(findings, fmt.Sprintf("%s: %q is no package directory of its module", label, group.pkg))
 				}
-				if slices.Contains(row.tests[:index], test) {
-					findings = append(findings, fmt.Sprintf("%s names %s twice", label, test))
+				if len(group.tests) == 0 {
+					findings = append(findings, fmt.Sprintf("%s names no test in %s", label, group.pkg))
 				}
-			}
-			if len(row.tests) == 0 && row.milestone <= landed {
-				findings = append(findings, fmt.Sprintf("%s has landed at %s and names no test", label, row.milestone))
+				for index, test := range group.tests {
+					if !computeInvariantTestName(test) {
+						findings = append(findings, fmt.Sprintf("%s: %q is no name go test runs", label, test))
+					}
+					if slices.Contains(group.tests[:index], test) {
+						findings = append(findings, fmt.Sprintf("%s names %s twice", label, test))
+					}
+				}
 			}
 		}
 	}
@@ -2144,22 +2322,32 @@ func testComputeDesignInvariantIds(t testing.TB) []string {
 // Each of §2.4's invariants once and in order, each with its areas, a row for each area, and rows whose tests, tasks,
 // milestones and packages are well formed.
 func TestComputeInvariantsEachNamed(t *testing.T) {
-	for _, finding := range computeInvariantStructureFindings(computeInvariantMatrix, testComputeDesignInvariantIds(t), computeInvariantsLanded) {
+	for _, finding := range computeInvariantStructureFindings(computeInvariantMatrix, testComputeDesignInvariantIds(t)) {
 		t.Error(finding)
 	}
 }
 
-// Each landed row's tests are top-level tests of their package, every package the matrix names parses, and each pending
-// row is logged with its task.
+// The server runs this file against the commits from its release lock.
+// Local runs have no dependency on the layout of a developer's checkout.
+var (
+	computeServerRoot = flag.String("compute-server-source", "", "server source for the compute matrix")
+	computeSdkRoot    = flag.String("compute-sdk-source", "", "sdk source for the compute matrix")
+)
+
+// Report the source, execution and acceptance state for each package.
 func TestComputeInvariantTestsExist(t *testing.T) {
-	report := checkComputeInvariants(".", computeInvariantMatrix, computeInvariantsLanded)
+	roots := map[string]string{"": ".", computeInvariantRepoServer: *computeServerRoot, computeInvariantRepoSdk: *computeSdkRoot}
+	if (*computeServerRoot == "") != (*computeSdkRoot == "") {
+		t.Fatal("the release check requires both the server and SDK source")
+	}
+	report := checkComputeInvariants(roots, computeInvariantMatrix, computeInvariantsLanded)
 	for _, finding := range report.findings {
 		t.Error(finding)
 	}
-	for _, pending := range report.pendings {
-		t.Log(pending)
+	for _, status := range report.status {
+		t.Log(status)
 	}
-	if len(report.findings) == 0 && len(report.pendings) == 0 {
+	if len(report.status) == 0 {
 		t.Error("the check read no row")
 	}
 }
@@ -2188,22 +2376,22 @@ func TestComputeInvariantCheckerFindsMissing(t *testing.T) {
 		}},
 	}}
 
-	report := checkComputeInvariants(root, matrix, computeMilestoneM11)
+	report := checkComputeInvariants(map[string]string{"": root}, matrix, computeMilestoneM11)
 	if len(report.findings) != 1 || !strings.Contains(report.findings[0], "TestMissing") {
 		t.Fatalf("missing: %q", report.findings)
 	}
-	if pending := checkComputeInvariants(root, matrix, computeMilestoneM10); len(pending.findings) != 0 || len(pending.pendings) != 1 || !strings.Contains(pending.pendings[0], "TestMissing (absent)") {
-		t.Errorf("before the mark: %q, %q", pending.findings, pending.pendings)
+	if pending := checkComputeInvariants(map[string]string{"": root}, matrix, computeMilestoneM10); len(pending.findings) != 1 || !strings.Contains(pending.findings[0], "TestMissing") || len(pending.status) != 1 || !strings.Contains(pending.status[0], "milestone=pending") {
+		t.Errorf("before the mark: %q, %q", pending.findings, pending.status)
 	}
 
 	write("probe/missing_test.go", "package probe\n\nimport \"testing\"\n\nfunc TestMissing(t *testing.T) {}\n")
-	if report := checkComputeInvariants(root, matrix, computeMilestoneM11); len(report.findings) != 0 {
+	if report := checkComputeInvariants(map[string]string{"": root}, matrix, computeMilestoneM11); len(report.findings) != 0 {
 		t.Errorf("present: %q", report.findings)
 	}
 }
 
 // Only a top-level test counts: never a subtest, a method, TestMain, a lowercase name or a function in a file go test
-// does not build as a test; a file that does not parse fails the check whatever its rows; and a landed row's missing
+// does not build as a test; a file that does not parse fails the check whatever its rows; and a row's missing
 // package fails while another repo's row is listed and not read.
 func TestComputeInvariantCheckerCountsOnlyTopLevelTests(t *testing.T) {
 	root := t.TempDir()
@@ -2237,7 +2425,7 @@ func TestComputeInvariantCheckerCountsOnlyTopLevelTests(t *testing.T) {
 	)
 	matrix := []*computeInvariant{{id: "IC-1", areas: []string{"CTRUST"}, rows: rows}}
 
-	report := checkComputeInvariants(root, matrix, computeMilestoneM11)
+	report := checkComputeInvariants(map[string]string{"": root}, matrix, computeMilestoneM11)
 	missing := []string{}
 	for _, finding := range report.findings {
 		for _, test := range []string{"TestOuter", "TestInner", "TestMethod", "TestMain", "Testlowercase", "TestTwoResults", "TestInLibrary", "TestIgnored", "TestAnything", "TestElsewhere"} {
@@ -2254,21 +2442,22 @@ func TestComputeInvariantCheckerCountsOnlyTopLevelTests(t *testing.T) {
 	if !slices.Equal(missing, want) {
 		t.Errorf("found missing %q, want %q, from %q", missing, want, report.findings)
 	}
-	if !slices.ContainsFunc(report.pendings, func(line string) bool { return strings.Contains(line, "not read here: TestElsewhere") }) {
-		t.Errorf("another repo's row: %q", report.pendings)
+	if !slices.ContainsFunc(report.status, func(line string) bool {
+		return strings.Contains(line, "source=unchecked") && strings.Contains(line, "TestElsewhere")
+	}) {
+		t.Errorf("another repo's row: %q", report.status)
 	}
 
 	write("probe/broken_test.go", "package probe\n\nfunc TestBroken(t *testing.T) {\n")
 	pendingRows := []*computeInvariantRow{{area: "CTRUST", pkg: "probe", tests: []string{"TestOuter"}, milestone: computeMilestoneM12a, task: "CTRUST-M12-01"}}
-	report = checkComputeInvariants(root, []*computeInvariant{{id: "IC-1", areas: []string{"CTRUST"}, rows: pendingRows}}, computeMilestoneM11)
+	report = checkComputeInvariants(map[string]string{"": root}, []*computeInvariant{{id: "IC-1", areas: []string{"CTRUST"}, rows: pendingRows}}, computeMilestoneM11)
 	if len(report.findings) != 1 || !strings.Contains(report.findings[0], "broken_test.go does not parse") {
 		t.Errorf("a broken file: %q", report.findings)
 	}
 }
 
 // The structure check refuses each planted fault: an id out of §2.4's order, an area no row keeps, a row of an area its
-// invariant does not list, a task of another area or milestone, a name go test does not run, and a landed row naming
-// no test.
+// invariant does not list, a task of another area or milestone, a name go test does not run, and a row naming no test.
 func TestComputeInvariantStructureRefusals(t *testing.T) {
 	valid := func() []*computeInvariant {
 		return []*computeInvariant{
@@ -2282,18 +2471,18 @@ func TestComputeInvariantStructureRefusals(t *testing.T) {
 				id:      "IC-2",
 				summary: "two",
 				areas:   []string{"SUP"},
-				rows:    []*computeInvariantRow{{area: "SUP", point: "b", pkg: "mcp", milestone: computeMilestoneM13b, task: "support-skill"}},
+				rows:    []*computeInvariantRow{{area: "SUP", point: "b", pkg: "mcp", tests: []string{"TestB"}, milestone: computeMilestoneM13b, task: "support-skill"}},
 			},
 			{
 				id:      "IC-3",
 				summary: "three",
 				areas:   []string{"HUMAN"},
-				rows:    []*computeInvariantRow{{area: "HUMAN", point: "c", pkg: ".", milestone: computeMilestoneSecondPass, task: "H"}},
+				rows:    []*computeInvariantRow{{area: "HUMAN", point: "c", pkg: ".", tests: []string{"TestC"}, milestone: computeMilestoneSecondPass, task: "H"}},
 			},
 		}
 	}
 	designIds := []string{"IC-1", "IC-2", "IC-3"}
-	if findings := computeInvariantStructureFindings(valid(), designIds, computeMilestoneM11); len(findings) != 0 {
+	if findings := computeInvariantStructureFindings(valid(), designIds); len(findings) != 0 {
 		t.Fatalf("a valid matrix: %q", findings)
 	}
 	type fault struct {
@@ -2350,7 +2539,7 @@ func TestComputeInvariantStructureRefusals(t *testing.T) {
 		}, find: "no area of DESIGN-COMPUTE's"},
 	}
 	for index, each := range faults {
-		findings := computeInvariantStructureFindings(each.plant(valid()), designIds, computeMilestoneM11)
+		findings := computeInvariantStructureFindings(each.plant(valid()), designIds)
 		if !slices.ContainsFunc(findings, func(finding string) bool { return strings.Contains(finding, each.find) }) {
 			t.Errorf("fault %d: %q holds no %q", index, findings, each.find)
 		}
