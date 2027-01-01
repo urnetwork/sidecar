@@ -18,10 +18,12 @@ import (
 )
 
 // The component of a client that has evsTestClock, for a Sidecar that runs: without the loop that looks at the folder rules every
-// minute. A minute is over at once here, so that loop would never stand still, and pass waitLimit where a test takes long.
+// minute, and with the mapper's at its first round. A wait is over at once here, so those loops would never stand still, and
+// pass waitLimit where a test takes long.
 func newEvsTestComponent(client *EvsClient) *EvsComponent {
 	component := NewEvsComponent(client)
 	client.prefixJudge().settings.RepairPassInterval = 0
+	client.settings.MapperSpread = evsTestRoundWait
 	return component
 }
 
