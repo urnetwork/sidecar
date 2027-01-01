@@ -146,6 +146,7 @@ A suggestion is a whole command that the model can run next. A model does run it
 - Its names fit what they hold. Don't suggest writing the numbers of 2026 to `trips-2025.csv`.
 - It stands behind the facts that it follows from, so that the model can judge it.
 - One is enough, except for an edit that was held.
+- It has one edit in it. A small model folds two edits of one call into one, and then half of the work is missing. Take one edit over the whole stretch instead.
 
 **When not to:**
 
