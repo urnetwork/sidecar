@@ -4,7 +4,7 @@ Use the [fix register](../PEERREVIEW1.md) for the change and test results for ea
 
 ## Source selection
 
-The [candidate table](candidate.tsv) gives full Git object IDs for 23 repositories. The release build is `build e3f52b224a1f`, the server lock is at `server ec59542031f9`, and the pinned Sidecar implementation is `sidecar 4695e1093bfb`. The report follows the pinned implementation on the same branch. This keeps the implementation revision independent of the report. A nightly follows separate source selection rules.
+The [candidate table](candidate.tsv) gives full Git object IDs for 23 repositories. The release build is `build fa90eb936227`, the server lock is at `server aadc6c758bd7`, and the pinned Sidecar implementation is `sidecar 4695e1093bfb`. The report follows the pinned implementation on the same branch. This keeps the implementation revision independent of the report. A nightly follows separate source selection rules.
 
 The release script updated the server lock and the build submodules. A second run changed no file or commit. The server test compared all 12 shared revisions and rejected a deliberately moved gitlink. The 19 selected build links include the server and native clients. Web and OpenWrt retain the builder's existing revisions. The lock retains the existing main-line revision of quic-go. The table also covers the site, packaging recipe and tests repositories.
 
@@ -12,7 +12,7 @@ A separate check compared 98,342 files in the 20 build repositories with their G
 
 ### Branch history
 
-The [history table](integration-commits.tsv) records the 99 fix commits and 16 merges across 15 repositories. Five repositories already had a local `sidecar` branch. Ten received one from the upstream branch. The [fix register](fixes.tsv) records 123 links between findings and 107 distinct commits, including eight earlier commits. Each row of the [candidate table](candidate.tsv) has the full implementation ID.
+The [history table](integration-commits.tsv) records the 101 fix commits and 16 merges across 15 repositories. Five repositories already had a local `sidecar` branch. Ten received one from the upstream branch. The [fix register](fixes.tsv) records 125 links between findings and 109 distinct commits, including eight earlier commits. Each row of the [candidate table](candidate.tsv) has the full implementation ID.
 
 The first fix follows `first_fix_parent`. The `integration_merge`, `followup_merge` and `pull_merge` columns pair each merge with its incoming second parent. The `tracking_source` column records the upstream tip pulled before publication. All 15 branches advanced by fast-forward. The remote tips were read back and verified against the published revisions on January 1, 2027. The documentation follows the implementation in Sidecar. Other repositories point directly to their candidate revisions.
 
@@ -20,7 +20,7 @@ Five tracking branches advanced between source selections. Their 22 commits touc
 
 The final pull brought in 12 more Sidecar commits touching 68 paths. Merge `ac846392e6a3` reconciled eight conflicts. It preserves the route decisions for the network’s own addresses, the system tool paths and the signature checks. Build 4 introduced the network ranges. Build 5 adds `tunnel_dns`. A build 4 helper can carry device traffic, a build 5 helper must confirm its resolver before carrying default traffic, and a helper below build 4 is refused when opening the tunnel.
 
-The server branch had a worktree registration for a missing directory. A temporary worktree allowed the fast-forward while preserving the existing checkout and its registration. The release script changed only the server’s Sidecar pin and the two corresponding build gitlinks in the last step.
+The server branch had a worktree registration for a missing directory. A temporary worktree allowed the fast-forward while preserving the existing checkout and its registration. After the last pull, the release script changed the server’s Sidecar pin and the two corresponding build gitlinks. A subsequent test correction in `server aadc6c758bd7` left the server lock intact. Only the server gitlink moved in `build fa90eb936227`.
 
 Tests used isolated source copies, synthetic accounts and disposable service fixtures. No payments, deployments, signing or package publication took place.
 
@@ -40,7 +40,7 @@ All 24 top-level tests in `server/local/source-graph` passed (46 including subte
 
 The three commands `ur`, `ur-engine` and `ur-tun-helper` built for Linux, Windows and macOS on amd64 and arm64. The 18 outputs passed the target, architecture, trim-path, CGO and release hygiene checks. The verifier compared embedded revision information where present and confirmed the gVisor and SCTP replacements in the CLI and engine. The Linux amd64 CLI printed its help. Cross-compilation leaves native installation, tunnel operation and signing to qualification.
 
-These service and command builds used the earlier qualification inputs. The last pull changed the CLI, the helper and routing code.
+These service and command builds used earlier inputs. The service suite passed at `build 8900045701ee`. The last pull changed the CLI, the helper and routing code. The integrated API runs at `build f7596108c729` passed the same 461 and 564 top-level tests as the preceding suite, including all six original failures.
 
 The published revision passed the comparison of 12 shared pins, the negative control for a moved gitlink and the source check for the compute invariants. All 20 selected release workflow tests passed at that revision.
 
@@ -57,6 +57,12 @@ The published revision passed the comparison of 12 shared pins, the negative con
 | [R30](performance.md#r30) | The journal draws another entry ID when a candidate collides with a reserved one. | The test deliberately returned the parent ID first. The append redrew before writing. All 63 selected session checks passed. |
 
 **Deployment order.** Apply the additive server migration `1099` before enabling the handlers that admit agent work and purchases. The schema checks ran with an isolated PostgreSQL instance. Payment tests used a simulated facilitator. If an external payment reply is lost, the hold continues to consume the original allowance until a definitive outcome arrives. A missing receipt alone does not justify releasing funds.
+
+### Hosted payment refusals
+
+The [R03](accounting.md#r03) regression test at `server ec59542031f9` imported the Sidecar ledger from `server/mcp`. That failed `TestServerMcpImportsNoSidecar`, which checks the boundary in D-MCP-7. The test now lives in `server/computehost`, where the application joins these two packages. It uses the public MCP routes and the normal application standing check. The production packages and the import rule are unchanged.
+
+With a pending launch and a paused ledger, the original client and key reached admission once. The handler stopped before launch and returned a single HTTP 402 response without a payment header. The regular client received the paused reason and an empty list of offers. The curated client received only the plan or balance message and its reason. Both the default and `sidecar_pending` builds passed. Both import rules passed 25 repetitions each. All 14 Sidecar MCP checks passed again on the pinned sources.
 
 ### Extension packaging
 
@@ -107,9 +113,11 @@ The [R44 execution ledger](compute-verification.tsv) links every named test to i
 | `ur_enclave` | 0 | 2 |
 | **Total** | **392** | **2** |
 
-The 392 portable checks passed first at `sidecar a6e7956406db` and `server 6dbf3e6a75a9`, then again at `sidecar cb8cb24849d5` and `server 68b57a6c6aa3`. The ledger identifies the second run. A separate comparison located all 394 declarations in Git and found the same contents in all 223 test files at both sets of revisions. The Grafana group used promtool 3.5.0. The two enclave checks in IC-14.3 and IC-23.5 still require their native environment. The matrix retains its own milestone rules. In particular, 71 rows still describe additional evidence needed for acceptance.
+The 392 portable checks passed first at `sidecar a6e7956406db` and `server 6dbf3e6a75a9`, then again at `sidecar cb8cb24849d5` and `server 68b57a6c6aa3`. The ledger identifies the second run. The same 392 tests also passed at `sidecar 01d1b6502e45` and `server cb4a0ec0071b`. A separate comparison located all 394 declarations in Git and found the same contents in all 223 test files at the first two sets of revisions. Two of the 223 files changed in the last pull. They contain the CLI tests for doctor and update. The Grafana group used promtool 3.5.0. The two enclave checks in IC-14.3 and IC-23.5 still require their native environment. The matrix retains its own milestone rules. In particular, 71 rows still describe additional evidence needed for acceptance.
 
 ## Runtime and performance
+
+On the pinned sources, all 316 selected root mail checks, 175 storage and recovery checks, 163 CLI checks, 47 MCP checks and 310 SDK checks passed. Two SDK tests exercised the Go app page response and its immediate estimate another 150 times each. They passed every run.
 
 * **Shared time and recovery.** With the Go race detector, all 11 selected Sidecar tests passed three times each. These covered journal recovery, cost and size accounting, collision handling, the revocation timer, mail time, setup interrupted by a lost reply and two devices adopting a single network time zone. [R09](clients.md#r09) changes user-facing dates and times. Signed timestamps and quota days retain UTC.
 * **Shell limits.** On the earlier candidate, five gzip checks passed on both attempts. One full package run at reduced scheduling priority failed in `TestRunawayScriptsEnd`. The `seq inf` case reached its one-second limit before producing 1 MiB. The unchanged suite passed all 47 tests at normal priority in 29.69 s. No limit or assertion was relaxed.
@@ -118,11 +126,29 @@ The 392 portable checks passed first at `sidecar a6e7956406db` and `server 6dbf3
 
 ## Desktop and distribution checks
 
-* **[Full-tunnel DNS](clients.md#r05).** The version gate refuses old helpers. A network-isolated Linux VM exercised kernel routes with a simulated resolver bus. A separate VM used systemd-resolved and answered 24 A and AAAA queries across split and default routes, server and address-family changes, teardown and reattachment. A third guest combined the helper’s route update with systemd-resolved on two virtual Ethernet links. All eight changes succeeded and the same 24 queries returned the expected answers. This included two private IPv4 resolvers and one private IPv6 resolver. The host resolver answered again after both detachments. The lab used only synthetic domains and a private test network. A complete installed helper and service pairing still needs native qualification on each advertised OS.
 * **[Supervised npm proxy](release.md#r11).** Launch the installed `./node_modules/.bin/egress` directly under supervision. The fixture checked that both listeners closed and recorded one removal. A separate control still reproduced the failure when only the `npx` process received the signal. The fixture removed the entire test group and verified exit. The interactive version check passed.
 * **[Native linkage](release.md#r18).** The CMake archive and vcpkg consumers linked the Linux library by its shared-object name and called its ABI after the original library directory was hidden. Both checks passed again with the rebuilt SDK at `b96856067ece`. The four consumer binaries listed only `libURnetworkSdk.so` and `libc.so.6` as needed libraries. amd64 ran natively and arm64 ran under QEMU. The wheel test used an isolated local wheelhouse, checked the installed console script and rejected a missing wheel or wrong version. No registry release or package signing took place.
 * **[Linux UI timing](changes.md#r52).** The mapped-window stall ended in 10.00012 s and the next draw succeeded. Full preview runs exposed a callback after shutdown and an attempt to inspect a GTK-managed row after disposal. The two new queue regressions failed before the fix. The nine queue cases passed 100 runs afterward. Both row ownership cases passed 100 times after the managed case had failed. Under Xvfb with AT-SPI, the developer preview passed 215 checks in 93.62 s, then 215 in 86.62 s with the rebuilt SDK. The final amd64 SDK and preview passed the same 215 checks in 82.18 s under the 120-second limit. All three runs completed without a GTK critical assertion. Existing size and child-finalization warnings also appeared in the earlier build.
 * **Other clients.** The portable Android, Apple and Windows checks passed on Linux. Native Compose, Apple UI, Windows UI and macOS signing checks still require their platform runtimes. The catalog tests verify keys and generated files. Native speakers still need to review the localized wording.
+
+### Tunnel and update checks after the last pull
+
+The [R05 change](clients.md#r05) landed alongside new routes for the network’s own address ranges. The tests check which traffic can use each helper version. They also check the selected system programs, verification of an update before installation and rollback.
+
+| Selection | Passed | Where it ran |
+|---|---:|---|
+| Tunnel, system tools, doctor and updates | 246 of 247 | 230 on the host and 16 in a Linux guest |
+| Bridge routing and egress | 53 | Linux, including the policy comparison with a reference implementation |
+| Tunnel protocol | 25 | Linux |
+| Linux helper | 45 | Linux guest, including both kernel cases skipped on the host |
+| Windows helper | 34 | Windows model on Linux |
+| macOS helper | 20 | Simulated network and resolver operations on Linux |
+
+On the first CLI run, three tests refused the system tools. The user namespace reported the owner of the host’s root-owned programs as UID 65534. I confirmed this with `stat`. The tests passed under an ordinary account in a guest whose system files belonged to UID 0. The ownership requirement stayed in place. The guest also supplied a parent process for one test and ran the twelve tests that need their own kernel networking environment. Only `TestUpdatePublishedRelease` remains. It checks an actual release against its signing keys.
+
+The first full helper run in the guest lacked a loopback route. After I brought up loopback, supplied the sources for the import check and ran the account test as a second user, every Linux helper test passed. The native trial programs also compiled for all six combinations of OS and architecture.
+
+A network-isolated Linux VM exercised kernel routes with a simulated resolver bus. A separate VM used systemd-resolved and answered 24 A and AAAA queries across split and default routes, server and address-family changes, teardown and reattachment. A third guest combined the helper’s route update with systemd-resolved on two virtual Ethernet links. All eight changes succeeded and the same 24 queries returned the expected answers. This included two private IPv4 resolvers and one private IPv6 resolver. The host resolver answered again after both detachments. The lab used only synthetic domains and a private test network. A complete installed helper and service pairing still needs native qualification on each advertised OS.
 
 ### Site and app checks after integration
 
@@ -156,9 +182,19 @@ Clang 18 rejected two controller templates in `Screen.hpp` when that header came
 
 ## Linux service discovery
 
-For [R57](integration.md#r57), the published discovery manifests select CLI `6a882c139744`. The guest evidence in the table below used the earlier CLI at `1dc18fbd13db`. Both manifests passed. Deliberately changing the package or a fixture stopped the check. All five profiles passed the build and decoder stage. This stage produces no native runtime evidence.
+For [R57](integration.md#r57), the published discovery manifests select CLI `6a882c139744`. Both manifests passed. Deliberately changing the package or a fixture stopped the check. All five profiles passed the build and decoder stage. This stage produces no native runtime evidence.
 
-The runtime trials used separate network namespaces inside Linux guests with no external network interface. The same CLI test binary ran all five profiles. It was built separately from the pinned archives with the launcher's Go flags. Its SHA-256 was `f16db7ebb5786fa8e4e15fba488482c62d26fcd28156a19c198ec8afb76c5ca7`. The guests used the project's private fixture, test selectors, decoder, deadlines and evidence checks. Each passing run verified every recorded digest. Times below come from the Go test output in the guest.
+A single run of all five profiles also passed in a network-isolated VM using QEMU’s instruction clock with the updated pins. The test binary’s SHA-256 was `d6082c3ab4d611c493b40c587fa1c79dddba19a76a0f56b3bfadc2ba2870caa3`. All evidence digests verified.
+
+| Profile | Go test limit | Guest time |
+|---|---:|---:|
+| `packets` | 120 s | 7.23 s |
+| `reflector-poll` | 150 s | 127.31 s |
+| `watch-lifecycle` | 150 s | 10.63 s |
+| `watch-peer-loss` | 150 s | 120.62 s |
+| `watch-partition` | 220 s | 174.21 s |
+
+The earlier CLI at `1dc18fbd13db` passed under both clocks. The runtime trials used separate network namespaces inside Linux guests with no external network interface. The same CLI test binary ran all five profiles. It was built separately from the pinned archives with the launcher's Go flags. Its SHA-256 was `f16db7ebb5786fa8e4e15fba488482c62d26fcd28156a19c198ec8afb76c5ca7`. The guests used the project's private fixture, test selectors, decoder, deadlines and evidence checks. Each passing run verified every recorded digest. Times below come from the Go test output in the guest.
 
 | Profile | Go test limit | Real time | Virtual time |
 |---|---:|---:|---:|
@@ -172,7 +208,7 @@ The real-time column combines passing trials on the guest’s ordinary clock. Th
 
 ## Change checks
 
-Each of the 15 clones received its own repository’s `.githooks/commit-msg` in the vacant `.git/hooks/commit-msg` path, as specified in `connect/CODESTYLE.md`. All 15 installed copies matched the selected source. The 99 fix commits passed the message hooks and `git diff --check`. The Go pass followed `connect/CODESTYLE.md`, including the declaration comments, named struct fields and treatment of generated sources. All 304 touched Go files checked with `gofmt -l` were clean. The application logic for deciding which send options a request offers lives in the SDK. The clients display the permitted options and send the chosen scope and version.
+Each of the 15 clones received its own repository’s `.githooks/commit-msg` in the vacant `.git/hooks/commit-msg` path, as specified in `connect/CODESTYLE.md`. All 15 installed copies matched the selected source. The 101 fix commits passed the message hooks and `git diff --check`. The Go pass followed `connect/CODESTYLE.md`, including the declaration comments, named struct fields and treatment of generated sources. All 305 touched Go files present in the candidate were clean under `gofmt -l`. The former test path in the server MCP package was removed. The application logic for deciding which send options a request offers lives in the SDK. The clients display the permitted options and send the chosen scope and version.
 
 The non-Go syntax pass covered 169 files. The four CSS alerts correspond to the range comparisons for [R33](clients.md#r33). Chromium exercised both sides and the exact boundaries in ten passing cases.
 
@@ -180,7 +216,7 @@ The non-Go syntax pass covered 169 files. The four CSS alerts correspond to the 
 
 These are focused selections for a fresh checkout. Use the commits in the [candidate table](candidate.tsv), sibling repositories with their usual names and the project's pinned toolchain and dependencies. The examples use Go 1.27.5. Keep each repository's module replacements in effect. The build repository needs its `sidecar` ref at the selected commit for the gitlink test.
 
-From `server`, the first command checks the build comparison, the moved-link control and the compute source mapping. The remaining commands need the project's isolated test environment, with disposable PostgreSQL and Redis and the local payment fixture. The spending tests exercise contention and lost replies.
+From `server`, the first command checks the build comparison, the moved-link control and the compute source mapping. The remaining commands need the project's isolated test environment, with disposable PostgreSQL and Redis and the local payment fixture. The spending tests exercise contention and lost replies. The compute host test checks both kinds of payment refusal through the public MCP routes.
 
 ```bash
 go test -mod=readonly -count=1 -run '^(TestSidecarPinsEqualBuildSubmodules.*|TestReleaseSourceGraphComputeInvariantSources)$' ./local/source-graph
@@ -190,14 +226,16 @@ go test -mod=readonly -count=1 -run '^(TestSidecarPinsEqualBuildSubmodules.*|Tes
     go test -mod=readonly -count=1 -run '^TestX402Agent(SharedSpend|SpendRecovery)$' ./controller
     go test -mod=readonly -count=1 -tags sidecar_pending -run '^TestX402Agent(SharedSpend|SpendRecovery)$' ./controller
     go test -mod=readonly -count=1 -tags sidecar_pending -run '^Test(AgentComputeOperationUsage|AgentComputeEnclaveUsage|AgentSpendCrossesMonth|ApiKeyUsageRange)$' ./model
+    go test -mod=readonly -count=1 -run '^TestHostedInlineCredit$' ./computehost
 )
 ```
 
-From `sidecar`, check the first-send choice, retry timing, entry IDs, journal recovery, network time and interrupted archive reads. On Linux, the last command checks the two discovery manifests without entering a network namespace.
+From `sidecar`, check the first-send choice, retry timing, entry IDs, journal recovery, network time, interrupted archive reads and the server MCP import rules. On Linux, the last command checks the two discovery manifests without entering a network namespace.
 
 ```bash
 go test -mod=readonly -count=1 -run '^Test(AgentMailFirstDecision|RevokeWakesTheRecordForItsNextLook|HarnessRedrawsAnEntryIdBeforeWriting|IndexJournalInterruptedCommit|TwoDevicesGiveANetworkOneTimeZone|AFirstSetUpKeepsItsTimeZone)$' .
 go test -mod=readonly -count=1 -run '^TestG(un)?zip' ./bash
+go test -mod=readonly -count=1 -run '^TestServerMcp(MayImportTheHostGuardInTestsAlone|ImportsNoSidecar)$' ./mcp
 make check-mdns
 ```
 
