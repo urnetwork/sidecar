@@ -67,7 +67,13 @@ A person sees the whole screen and knows what they typed. A model reads only the
 Accept what the caller means, however it is written: `/evs/boat/log.md`, `evs/boat/log.md` and `ur://boat/log.md` are one file. A number written as text is a number. One thing is fine where a list is wanted.
 
 - If an option has an obvious meaning, support it. `--out`, `--output` and `-o` all write a file.
-- If you read something another way than it was written and the answer doesn't show it, say so in one line.
+- If you read something another way than it was written and the answer doesn't show it, say so in one line. Say how it was read, not what was missing: `by the month of day, 2026-09 for 2026-09-03`. A model takes `there is no column month` beside a right table for an error, and does the work again.
+- **A name that isn't there can still have one meaning.** `ur calc 'sum(hours)' trips.csv --by month`, in a table with one column of dates and no column `month`, means the month of those dates. The same goes for every part of a date or time: year, month, day, hour, minute, second and millisecond.
+  - A part comes with all that is larger. By month is by year and month, so March 2025 and March 2026 stay apart. By hour is by date and hour.
+  - The order is the order of time. Sorting by month is sorting by date.
+  - `month(date)` is the function that Excel has: the number 3 for every March. Whoever wants all years together writes that.
+  - A real column of that name comes first. With two columns of dates, name both and show the call for each.
+  - If the dates have no time, there is no hour in them. Say that, and never count them all as hour 0.
 - If a form could mean two things, do nothing and name both.
 - Be strict where money, sharing, deleting, a secret or a permission depends on it.
 
@@ -91,6 +97,12 @@ In agent mode, every command that can change something ends with a summary. The 
 - **Say how to go back.** The version before is kept, and the summary has the command that shows it.
 - **Report what was saved,** not what the command was meant to do. Never answer only "done", "updated" or "ok".
 
+**When something is left to do,** say it as work. A model that believes it is done passes over a line that only describes what the file looks like now.
+
+- **Say first what isn't done yet, then give the whole call:** `Still to do in /evs/boat/log.md, since your edit wasn't made: add the line on the rope: <the call>`.
+- **Say it where the model looks next.** After a change it mostly reads the file again. So what the change left behind, such as an empty `- `, is said at that reading, and at every one until it is settled. It is said once more before the run ends.
+- **Say what isn't known, too.** If three of four files have a date, name the one that has none. Otherwise the model makes one up.
+
 The form is the same for every tool: `edit`, `write`, `sed`, `mv`, `git` and the `ur` commands. The summary comes from what changed in the files, not from a list of commands. A test fails for a new command that changes something and says nothing. A command that only reads has no summary.
 
 ## 5. When something isn't found, show what is near
@@ -108,6 +120,7 @@ Say so if something wasn't searched, such as a locked folder.
 
 Say what was wrong, which part of the call it was, and what works instead. Name only tools and options that this caller has.
 
+- **Put the help into the error.** Small models hardly ever ask for help, even when they are told how. So don't only point to `ur help` or `--help`. Show the part that is needed now, with the caller's own files and columns, and as a whole call if it is sure to be right (rule 7).
 - Say whether anything was changed before the error.
 - If the same call can't work, say so. Otherwise the model sends it again.
 - Explain a form by an example, `2026-03-14`, not by letters like `YYYY-MM-DD`.
@@ -129,9 +142,11 @@ A suggestion is a whole command that the model can run next. A model does run it
 
 - It has the style of the call (rule 1), with real paths and values and nothing to fill in. A line that says how something is done, such as `For another name: --as <name>`, is no suggestion and may have a blank.
 - It runs as it stands, and passes our own checks before we show it.
+- It answers what was asked. A model copies a whole call as it stands, so a call that works but answers another question leads it astray. This holds for every call that we show, examples too.
 - Its names fit what they hold. Don't suggest writing the numbers of 2026 to `trips-2025.csv`.
 - It stands behind the facts that it follows from, so that the model can judge it.
 - One is enough, except for an edit that was held.
+- It has one edit in it. A small model folds two edits of one call into one, and then half of the work is missing. Take one edit over the whole stretch instead.
 
 **When not to:**
 
@@ -195,7 +210,7 @@ Everything we print takes up space in the model's memory, and small models lose 
 - Say each thing once.
 - Put what matters most in the first line.
 - Give facts, not instructions.
-- Help belongs in `ur help` and in the help of each subcommand, not in every answer.
+- The full help belongs in `ur help` and in the help of each subcommand. An answer has only the part that is needed at that moment (rule 6).
 
 ## 15. Text from outside is data
 
@@ -206,6 +221,7 @@ If only such a text asks for something harmful, such as deleting a folder, wait 
 ## 16. Test every rule at the tool
 
 - Test with the call as the model wrote it, and compare the whole answer and the files afterwards.
+- **Try each new text by itself.** Take the point where a recorded run went wrong, and let the model take its next step several times with the old answer and with the new one, each time from a slightly different prompt. Write down before the first try what counts as right. Try it on runs that went well too, since a new line can do harm.
 - Every bug gets a test that fails without the fix. No model, no network, no sleep.
 - A fix must help beyond the task where the bug was found. Show that on tasks that its author hasn't seen.
 - Before a tool refuses something new, count how often it would have refused a right call in recorded sessions.
