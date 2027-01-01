@@ -692,32 +692,44 @@ type testCompatResult struct {
 }
 
 // Report every attempted case before the worker can retire its network.
-func (self *testCompatNetwork) runPart(part *testCompatPart, results chan<- *testCompatResult) error {
+func (self *testCompatNetwork) runPart(part *testCompatPart, results chan<- *testCompatResult, running *sync.RWMutex) error {
 	started := time.Now()
 	for index, one := range part.cases {
 		entry := part.scriptEntries[one.Script]
 		result := &testCompatResult{part: part.name, number: index + 1, one: one}
-		for tried := 1; ; tried++ {
-			answer, err := self.run(one.Script)
-			if err != nil {
-				result.err = err
-				break
+		// A timed script compares events before a fixed deadline. Give it
+		// the shared engines alone, including during restore. Keep ordinary
+		// file operations parallel and the command deadlines unchanged.
+		func() {
+			tries := compat.TryCount(one.Script)
+			lock := running.RLocker()
+			if tries > 1 {
+				lock = running
 			}
-			result.why, result.difference = self.judge(one.Script, cmp.Or(entry.Ours, entry.Real), answer)
-			result.completed = true
-			begin := time.Now()
-			if err := self.restore(); err != nil {
-				result.err = fmt.Errorf("restore: %w", err)
-				break
+			lock.Lock()
+			defer lock.Unlock()
+			for tried := 1; ; tried++ {
+				answer, err := self.run(one.Script)
+				if err != nil {
+					result.err = err
+					break
+				}
+				result.why, result.difference = self.judge(one.Script, cmp.Or(entry.Ours, entry.Real), answer)
+				result.completed = true
+				begin := time.Now()
+				if err := self.restore(); err != nil {
+					result.err = fmt.Errorf("restore: %w", err)
+					break
+				}
+				if elapsed := time.Since(begin); elapsed > 3*time.Second {
+					self.t.Logf("%s case %d restore took %s", part.name, index+1, elapsed)
+				}
+				if result.difference == "" || tried >= tries {
+					break
+				}
+				self.t.Logf("again, since it goes by moments: %s\n%s", one.Script, result.difference)
 			}
-			if elapsed := time.Since(begin); elapsed > 3*time.Second {
-				self.t.Logf("%s case %d restore took %s", part.name, index+1, elapsed)
-			}
-			if result.difference == "" || tried >= compat.TryCount(one.Script) {
-				break
-			}
-			self.t.Logf("again, since it goes by moments: %s\n%s", one.Script, result.difference)
-		}
+		}()
 		results <- result
 		if result.err != nil {
 			return result.err
@@ -801,11 +813,12 @@ func TestUrBashDoesAsTheRealOnesOverANetwork(t *testing.T) {
 	close(parts)
 	results := make(chan *testCompatResult)
 	var group sync.WaitGroup
+	var running sync.RWMutex
 	for range testCompatNetworkCount {
 		group.Go(func() {
 			network := <-networks
 			for part := range parts {
-				if err := network.runPart(part, results); err != nil {
+				if err := network.runPart(part, results, &running); err != nil {
 					return
 				}
 			}
