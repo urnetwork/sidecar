@@ -19,7 +19,7 @@ else
 modules := . ../cli $(patsubst %/go.mod,%,$(wildcard ../smtpproof/v*/go.mod)) ../mlsinterop
 endif
 
-.PHONY: check leaktest enclave-files size page-leg-spike ios-extension-leg index-vectors go-apps-toolchain go-apps-test proto metadata release-audit stack-test rooms-test tagged-test tagged-linux-test
+.PHONY: check check-mdns leaktest enclave-files size page-leg-spike ios-extension-leg index-vectors go-apps-toolchain go-apps-test proto metadata release-audit stack-test rooms-test tagged-test tagged-linux-test
 
 # Every module's tests, then again under sidecar_testhooks, then §4.7's rules in check/. -count=1
 # throughout: go test caches on what a test opens, and not on what a go list it runs reads, so a
@@ -30,7 +30,7 @@ endif
 # tests run in, and on a darwin host Xcode, which the ios legs compile with, and fails without them:
 # a rule that did not run has not passed. Every leg compiles; a cgo leg whose C toolchain this host
 # lacks compiles with cgo off, and the run's last lines name each one.
-check:
+check: check-mdns
 	@set -e; for module in $(modules); do \
 		echo "go test in $$module"; \
 		(cd $$module && $(GO) test -count=1 -timeout $(TEST_TIMEOUT) ./...); \
@@ -40,6 +40,13 @@ check:
 	$(MAKE) leaktest GO="$(GO)"
 	$(MAKE) enclave-files GO="$(GO)"
 	cd check && $(GO) test -count=1 -timeout $(TEST_TIMEOUT) -tags sidecar_check
+
+# Both native fixture manifests and their packages, without a network namespace.
+check-mdns:
+	@if [ "$$(uname -s)" = Linux ]; then \
+		sidecartest/mdns/run.sh --check-inputs && \
+		sidecartest/mdns/run.sh --check-inputs --watch-lifecycle; \
+	fi
 
 # §22.7's self-test, the leak leg: a sidecar_leaktest build leaks a canary into each capture class,
 # which must catch it (sidecartest/leak_enabled.go), and the untagged legs above only skip it. Only
