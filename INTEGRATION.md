@@ -156,7 +156,7 @@ row is a test of the suite's own, or of a server package. A test without a row h
 | `feedback` | 1 | 1 |
 | `mxedgehost` | 2 | 2 |
 | `quotahost` | 2 | 2 |
-| `sidecare2e` | 40 | 288 |
+| `sidecare2e` | 41 | 291 |
 | `sidecarhost` | 2 | 2 |
 | `smtpedgehost` | 2 | 2 |
 | `socketshost` | 2 | 2 |
@@ -165,8 +165,10 @@ row is a test of the suite's own, or of a server package. A test without a row h
 | `tlsedgehost` | 2 | 2 |
 <!-- /schedule -->
 
-The tables here and in section 11 come from `sidecare2e/schedule_tables.py`, which reads the schedule. After a change
-of the schedule, `sidecare2e/schedule_tables.py --into <this file>` writes them again.
+The server generates this table, the section 10 inventory summary and the section 11 tables from the same inputs.
+From the server checkout at the candidate revision, run
+`python3 sidecare2e/schedule_tables.py --into ../sidecar/INTEGRATION.md` after a schedule change.
+Use `--check` in place of `--into` to check for drift without writing the plan.
 
 **Build tags.** Every file carries `sidecar_e2e && sidecar_pending`, almost all `sidecar_localstack`. A user row's build
 adds `sidecar_testhooks` and `sidecar_native_s5`, and a row can ask for more. Most user tests carry
@@ -398,7 +400,11 @@ all the end to end integration tests. These tests should tie together the sdk an
 that we can make sure the real flows are working. I want to map out at least 24 end to end integration tests, but
 ideally even more."*
 
-This section plans **619 tests** in 51 areas: 294 P0, 304 P1 and 21 P2. It assumes the first version is all of
+<!-- schedule: overview -->
+The server inventory covers **620 cases** in 51 areas with 295 P0, 304 P1 and 21 P2.
+<!-- /schedule -->
+
+The detailed plan also includes checks outside the server inventory. The first version assumes all of
 DESIGN.md (M0 to M10) and DESIGN-COMPUTE.md (M11 to M16). Each test is one use case from the designs, followed from a
 person's first act to the result they see. Every one has its test since 2026-12-24, and [section
 11](#11-the-schedule-area-by-area) says which are scheduled. A test's "Builds on" line names what it stands on.
@@ -24511,7 +24517,7 @@ runs under `sidecare2e/bounce1-private.sh` alone, in a Linux image that has both
 
 ## 11. The schedule, area by area
 
-*Generated 2026-12-29 from `scheduled-tests.txt` and `user-tests.tsv` by `sidecare2e/schedule_tables.py` (5.2), at the
+*Generated from `scheduled-tests.txt` and `user-tests.tsv` by `sidecare2e/schedule_tables.py` (5.2), at the
 server revision that holds the script. These tables replace the build targets of 2026-12-16, whose assessment of each
 test (what it drives, its harness, what it waited on) is in this file at sidecar `ff4c68448`.*
 
@@ -24569,7 +24575,7 @@ which could pass here, that owner decision 1599 took out (10.1).
 | HOME | 13 | 4 | 8 | 1 | 18 | 18 | 55 | 0 | 1 |
 | TEAM | 9 | 3 | 5 | 1 | 9 | 9 | 26 | 0 | 3 |
 | WEB | 6 | 3 | 3 | 0 | 11 | 11 | 16 | 0 | 2 |
-| WASM | 2 | 2 | 0 | 0 | 2 | 2 | 0 | 0 | 1 |
+| WASM | 3 | 3 | 0 | 0 | 3 | 3 | 0 | 0 | 1 |
 | MAIL | 8 | 3 | 4 | 1 | 14 | 14 | 17 | 0 | 3 |
 | NET | 7 | 3 | 4 | 0 | 11 | 11 | 13 | 0 | 0 |
 | REC | 7 | 2 | 5 | 0 | 12 | 12 | 14 | 0 | 6 |
@@ -24615,7 +24621,7 @@ which could pass here, that owner decision 1599 took out (10.1).
 | ATTACH | 17 | 11 | 6 | 0 | 17 | 17 | 4 | 0 | 0 |
 | NOTICE | 14 | 11 | 3 | 0 | 14 | 14 | 2 | 0 | 0 |
 | BOUNCE | 1 | 1 | 0 | 0 | 1 | 1 | 0 | 0 | 0 |
-| **All** | **619** | **294** | **304** | **21** | **709** | **702** | **643** | **30** | **53** |
+| **All** | **620** | **295** | **304** | **21** | **710** | **703** | **643** | **30** | **53** |
 <!-- /schedule -->
 
 The last pass by area, on the build and in the time that the head of this section names. A planned test has passed when
@@ -25658,6 +25664,7 @@ WASM-1 and WASM-14 run on the stack. What holds the others stands with each of t
 | Test | Pri. | Scheduled | Further tests | Not scheduled, and why |
 | --- | --- | --- | --- | --- |
 | [WASM-1](#wasm-1) | P0 | hosted | — | live leg: the phone apps |
+| [WASM-15](#wasm-15) | P0 | hosted | — | — |
 | [WASM-14](#wasm-14) | P0 | default | — | — |
 <!-- /schedule -->
 

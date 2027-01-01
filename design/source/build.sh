@@ -18,6 +18,11 @@ if [ "${1:-}" = --check ]; then
 	for name in DESIGN.md DESIGN-DEFER.md; do
 		diff "$root/$name" "$made/$name" || { echo "$name isn't what design/source makes: put the lines marked < into the sources" >&2; exit 1; }
 	done
+	# With the server checkout present, compare the plan to that exact schedule.
+	schedule="$root/../server/sidecare2e/schedule_tables.py"
+	if [ -f "$schedule" ]; then
+		python3 -B "$schedule" --check "$root/INTEGRATION.md"
+	fi
 	echo "DESIGN.md and DESIGN-DEFER.md are what design/source makes"
 	exit 0
 fi
