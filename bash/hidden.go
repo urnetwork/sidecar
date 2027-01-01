@@ -151,7 +151,7 @@ func (self *script) hidden(ctx context.Context, made *note, name string, words [
 		self.enter(ctx, handler)
 		return same
 	case leaveName:
-		if status, ok := self.runExitTrap(ctx, handler); ok {
+		if status, ok := self.runExitTrap(ctx, handler, handler.LastExitStatus); ok {
 			return self.native(ctx, "exit", strconv.Itoa(status))
 		}
 		return same
@@ -424,7 +424,8 @@ func (self *script) failed(ctx context.Context, handler interp.HandlerContext, m
 		return nil
 	}
 	key := self.executed.Load()<<20 | int64(self.noteCount())
-	if (self.depthOf(handler.Env) == 0 || strings.Contains(flags, "E")) && self.failedAt.Swap(key) != key {
+	// what fails in a trap has none of its own, an exit with another status than 0 among it
+	if (self.depthOf(handler.Env) == 0 || strings.Contains(flags, "E")) && !self.inTrap.Load() && self.failedAt.Swap(key) != key {
 		self.trapStatus.Store(0)
 		self.runTrap(ctx, handler, "ERR")
 		if ended := self.trapStatus.Swap(0); ended != 0 {
@@ -436,8 +437,17 @@ func (self *script) failed(ctx context.Context, handler interp.HandlerContext, m
 		self.failedAt.Store(self.executed.Load()<<20 | int64(self.noteCount()))
 	}
 	if strings.Contains(flags, "e") {
+		if exitTrapOf(ctx, handler) != nil {
+			// set -e ends the trap here, and the shell with what failed
+			self.trapStatus.Store(int32(handler.LastExitStatus) + 1)
+			return nil
+		}
 		// set -e ends the shell right after this
-		if status, ok := self.runExitTrap(ctx, handler); ok {
+		if status, ok := self.runExitTrap(ctx, handler, handler.LastExitStatus); ok {
+			if handler.Env.Get("BASH_SUBSHELL").String() == "0" {
+				// the interpreter forgets this one too, and ends with what failed
+				self.exitStatus.Store(int32(status) + 1)
+			}
 			return self.native(ctx, "exit", strconv.Itoa(status))
 		}
 	}
@@ -467,15 +477,43 @@ func (self *script) runTrap(ctx context.Context, handler interp.HandlerContext, 
 	return self.evaluate(ctx, handler, variable.String(), place, cmpOr(before, "trap"))
 }
 
-// The trap of a subshell's end. ok says that it ended the subshell itself, with status.
-func (self *script) runExitTrap(ctx context.Context, handler interp.HandlerContext) (status int, ok bool) {
-	if handler.Env.Get(shellTrapName+"EXIT").String() == "" {
+// A trap of EXIT that runs.
+type exitTrap struct {
+	// The level of the shell that it is of. Each ( ) of a script with a trap has one more than what is around it.
+	level string
+	// What $? was as it began: an exit without a number ends the shell with that.
+	before int
+}
+
+type exitTrapKey struct{}
+
+// The trap of EXIT of the shell that calls where that is what runs, else nil.
+func exitTrapOf(ctx context.Context, handler interp.HandlerContext) *exitTrap {
+	if running, ok := ctx.Value(exitTrapKey{}).(*exitTrap); ok && running.level == handler.Env.Get("BASH_SUBSHELL").String() {
+		return running
+	}
+	return nil
+}
+
+// The trap of a shell's end, where before is $?. ok says that it ended the shell itself, with status.
+func (self *script) runExitTrap(ctx context.Context, handler interp.HandlerContext, before int) (status int, ok bool) {
+	level := handler.Env.Get("BASH_SUBSHELL").String()
+	// the interpreter takes an exit with another status than 0 for a failure too, and asks once more
+	if handler.Env.Get(shellTrapName+"EXIT").String() == "" || self.inTrap.Load() || level == "0" && self.exitTrapRan.Load() {
 		return 0, false
 	}
+	running := &exitTrap{level: level, before: before}
 	self.trapStatus.Store(0)
-	_ = self.runTrap(ctx, handler, "EXIT")
+	_ = self.runTrap(context.WithValue(ctx, exitTrapKey{}, running), handler, "EXIT")
 	self.quietly(ctx, "unset "+shellTrapName+"EXIT")
 	ended := self.trapStatus.Swap(0)
+	if running.level == "0" {
+		self.exitTrapRan.Store(true)
+		if ended == 0 && self.runner.Exited() && strings.Contains(handler.Env.Get(shellFlagsName).String(), "e") {
+			// a word that can't be expanded, which without set -e ends the trap alone
+			ended = 1 + 1
+		}
+	}
 	return int(ended) - 1, ended != 0
 }
 

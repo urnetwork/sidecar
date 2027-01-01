@@ -85,9 +85,11 @@ type script struct {
 	// A trap runs, within which none runs. trapStatus is one more than what it ended the shell with, 0 for not.
 	inTrap     atomic.Bool
 	trapStatus atomic.Int32
+	// The script's trap of EXIT ran. Where that ended the shell, the shell takes no command that would unset it.
+	exitTrapRan atomic.Bool
 	// The output of the last $(...) that had a byte 0.
 	substitution atomic.Value
-	// One more than what a trap of ERR ended the script with, 0 for not.
+	// One more than what a trap of ERR, or that of EXIT under set -e, ended the script with, 0 for not.
 	exitStatus atomic.Int32
 	// How many files source has begun and not ended.
 	sourceCount atomic.Int32
@@ -799,7 +801,7 @@ func (self *script) finish(ctx context.Context, end *scriptEnd) (int, error) {
 	if end.err != nil {
 		return end.status, end.err
 	}
-	if text, set := self.trapText("EXIT"); set && text != "" && self.killed.Load() == 0 {
+	if text, set := self.trapText("EXIT"); set && text != "" && self.killed.Load() == 0 && !self.exitTrapRan.Load() {
 		self.statusStep(ctx, end.status)
 		self.trapStatus.Store(0)
 		ran := self.runStatement(ctx, hiddenStep(leaveName))
