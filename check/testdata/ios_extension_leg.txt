@@ -420,6 +420,7 @@ record_accounting.go
 record_action_build.go
 record_action_kinds.go
 record_action_rules.go
+record_agent_mail.go
 record_approval_log.go
 record_approval_retired.go
 record_batch.go
@@ -564,6 +565,7 @@ smtp_settings.go
 socket_key_ring.go
 socket_key_rotate.go
 socket_name.go
+state_append_truncate_other.go
 state_backend.go
 state_batch.go
 state_class.go
