@@ -11,10 +11,8 @@ import (
 
 // The members of the Harness's answers whose own meaning keeps another form.
 var harnessToolForms = map[string]string{
-	"calendar_add proposals.start": "an event keeps the zone it is in",
-	"calendar_list text":           "an event keeps the zone it is in, and the uid that its calendar gave it",
-	"calendar_add proposals.end":   "an event keeps the zone it is in",
-	"jj text":                      "a commit's time is written as jj itself writes it",
+	"calendar_list text": "an event keeps the zone it is in, and the uid that its calendar gave it",
+	"jj text":            "a commit's time is written as jj itself writes it",
 }
 
 // The tools that no made-up data here gives an answer, each with its reason.
