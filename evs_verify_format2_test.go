@@ -722,16 +722,18 @@ func BenchmarkEvsFormat2Walk100Versions(b *testing.B) {
 			format2: evsTestVersionless(protocol.EvsVersioning_EVS_VERSIONING_INDEX, fmt.Sprint("shard ", version))})
 		statements = append(statements, &protocol.EvsReadStatement{Version: version, Statement: world.commits[version-1].statement})
 	}
-	// the walk reads the config and the settings alone, so a bare client carries it
+	// Use the same format reader as a native client. Forwarding clients omit it.
 	client := &EvsClient{
 		args: &EvsClientArgs{Config: func() GkmAuthView { return world.config }}, settings: DefaultEvsSettings(), log: NewNoopLogger(),
 	}
+	client.format2Reads = evsNewFormat2Reader()
 	verifier := newEvsVerifier(client)
 	start := EvsChainStart(world.repoId, world.refId)
+	head := world.commits[len(world.commits)-1].chain
 	b.ResetTimer()
 	for b.Loop() {
 		walked, err := verifier.walk(b.Context(), world.repoId, world.refId, 0, start, statements, 100)
-		if err != nil || len(walked) != 100 {
+		if err != nil || len(walked) != 100 || walked[99].Version != 100 || walked[99].Chain != head {
 			b.Fatalf("walked %d: %v", len(walked), err)
 		}
 	}
