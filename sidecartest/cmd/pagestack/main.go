@@ -75,6 +75,11 @@ var pagestackKeyOriginFiles = map[string]string{
 	"/v1/loader.js":    "text/javascript; charset=utf-8",
 	"/v1/worker.js":    "text/javascript; charset=utf-8",
 	"/v1/sidecar.wasm": "application/wasm",
+	// the programs that a member's page asks for once it needs them, where the harness staged them (stack.mjs)
+	"/v1/sidecar-store.wasm":  "application/wasm",
+	"/v1/sidecar-proof.wasm":  "application/wasm",
+	"/v1/sidecar-tuning.wasm": "application/wasm",
+	"/v1/sidecar-cloud.wasm":  "application/wasm",
 }
 
 // The fixture names under the domain: the page's two origins, the key origin, and the services the key origin's
@@ -483,7 +488,7 @@ func (self *pagestackHandler) servePage(writer http.ResponseWriter, request *htt
 	writer.Write(content)
 }
 
-// The key origin's four files and nothing else, each answer with its CSP.
+// The key origin's files and nothing else, each answer with its CSP.
 func (self *pagestackHandler) serveKeyOrigin(writer http.ResponseWriter, request *http.Request) {
 	writer.Header().Set("Content-Security-Policy", self.csp)
 	writer.Header().Set("Referrer-Policy", "no-referrer")

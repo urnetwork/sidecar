@@ -30,7 +30,7 @@ func testPagestackHandler(t *testing.T) *pagestackHandler {
 	if err := os.MkdirAll(filepath.Join(settings.keyOrigin, "v1"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"index.html", "loader.js", "worker.js", "sidecar.wasm"} {
+	for _, name := range []string{"index.html", "loader.js", "worker.js", "sidecar.wasm", "sidecar-store.wasm"} {
 		if err := os.WriteFile(filepath.Join(settings.keyOrigin, "v1", name), []byte(name), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -67,7 +67,8 @@ func testPagestackServe(handler http.Handler, method string, host string, path s
 func TestKeyOriginServesOnlyItsFilesWithItsCsp(t *testing.T) {
 	handler := testPagestackHandler(t)
 	host := "sidecar.sidecartest.example:58443"
-	for path, want := range map[string]string{"/v1/": "index.html", "/v1/loader.js": "loader.js", "/v1/sidecar.wasm": "sidecar.wasm"} {
+	for path, want := range map[string]string{"/v1/": "index.html", "/v1/loader.js": "loader.js", "/v1/sidecar.wasm": "sidecar.wasm",
+		"/v1/sidecar-store.wasm": "sidecar-store.wasm"} {
 		answer := testPagestackServe(handler, http.MethodGet, host, path, nil)
 		if answer.Code != http.StatusOK || answer.Body.String() != want || answer.Header().Get("Content-Security-Policy") != handler.csp ||
 			answer.Header().Get("X-Frame-Options") != "" {
@@ -77,7 +78,7 @@ func TestKeyOriginServesOnlyItsFilesWithItsCsp(t *testing.T) {
 	if answer := testPagestackServe(handler, http.MethodGet, host, "/v1/sidecar.wasm", nil); answer.Header().Get("Content-Type") != "application/wasm" {
 		t.Errorf("the wasm's type: %q", answer.Header().Get("Content-Type"))
 	}
-	for _, path := range []string{"/secret.txt", "/v1/../secret.txt", "/v2/", "/v1/other.js"} {
+	for _, path := range []string{"/secret.txt", "/v1/../secret.txt", "/v2/", "/v1/other.js", "/v1/sidecar-other.wasm", "/v1/sidecar-cloud.wasm"} {
 		answer := testPagestackServe(handler, http.MethodGet, host, path, nil)
 		if answer.Code != http.StatusNotFound || answer.Header().Get("Content-Security-Policy") != handler.csp {
 			t.Errorf("%s: %d, csp %q", path, answer.Code, answer.Header().Get("Content-Security-Policy"))
