@@ -48,6 +48,7 @@ var (
 		"192.168.0.0/16", "224.0.0.0/4", "240.0.0.0/4",
 	}
 	egressReferenceNonPublicV6 = []string{"::/128", "::1/128", "fe80::/10", "fc00::/7", "ff00::/8"}
+	egressReferenceManyHosts   = []string{"224.0.0.0/4", "255.255.255.255/32", "ff00::/8"}
 	egressReferenceRuleFive    = []string{"127.0.0.0/8", "169.254.0.0/16", "224.0.0.0/4", "0.0.0.0/32", "::1/128", "fe80::/10", "ff00::/8", "::/128"}
 )
 
@@ -435,7 +436,7 @@ func egressReferenceResolve(
 		return deny("block")
 	}
 	// rule 4
-	if noDocumentUntagged {
+	if noDocumentUntagged && !egressReferenceIn(egressReferenceManyHosts, addr) {
 		return admitted("4", connect.EgressVerdictPass, netip.AddrPort{}, []byte{4})
 	}
 	// rule 5
