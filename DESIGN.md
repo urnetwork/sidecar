@@ -16872,9 +16872,12 @@ work      every taskworker job of 11.12 and 11.13 runs in the service: GC, hourl
           (QD-1715) for one of two pauses, each a setting: 1 h after a jump of at most 10 minutes, longer than any
           attempt in flight, and 26 h after a larger one (QD-1726); the view is unsure as a store opens too, until it
           has two readings, a second apart, and a sweep's pass due meanwhile, as the turn-on's is at each open of a
-          store that purges, waits for it, looking again every 10 s, no job having failed; an app's jobs run only
-          while the app is in use. A store that closes doesn't wait out the 60 s that its readers have for what a
-          save just replaced: its purge drains for 1 s, and the sweep of its next open deletes what was left
+          store that purges, waits for it, looking again every 10 s, no job having failed; a dry run due meanwhile
+          waits for it too, looking again every 500 ms for the store's first 5 s, so a person who asks just after
+          their device started has an answer, while after a step, or on a clock the OS says is not synchronized, it
+          fails and says to try again later; an app's jobs run only while the app is in use. A store that closes
+          doesn't wait out the 60 s that its readers have for what a save just replaced: its purge drains for 1 s,
+          and the sweep of its next open deletes what was left
 reading   wherever 11.6 to 11.14 say evs or the server, for a local store its holder's service is meant, the cluster
           being its store, taskworker its service and api's checks and appends of the log (§7.9) the holder's;
           usage events, §20's stored count, §19's metrics and §19.4's receipt-key rotation reach no local store, the
