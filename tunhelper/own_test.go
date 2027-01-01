@@ -137,7 +137,7 @@ func TestTheLongestRouteLeads(t *testing.T) {
 		want   bool
 	}{
 		{"", "", false}, {"100.72.0.0/16", "", true}, {"100.73.0.0/16", "", false}, {"100.72.0.0/16", "100.64.0.0/10 0.0.0.0/0", true},
-		{"100.72.0.0/16", "100.72.0.53/32", false}, {"100.72.0.0/16 100.72.0.53/32", "100.72.0.53/32", true}, {"64.0.0.0/2", "100.64.0.0/10", false},
+		{"100.72.0.0/16", "100.72.0.53/32", false}, {"100.72.0.0/16 100.72.0.53/32", "100.72.0.53/32", true}, {"0.0.0.0/1", "100.64.0.0/10", false},
 	} {
 		if got := Leads(netip.MustParseAddr("100.72.0.53"), testParse(t, c.tunnel), testParse(t, c.others)); got != c.want {
 			t.Errorf("%q beside %q: %v", c.tunnel, c.others, got)
