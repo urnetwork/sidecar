@@ -666,6 +666,38 @@ func TestBridgeRouteFollowsTheEgressSpec(t *testing.T) {
 	}
 }
 
+// An exit gets no packet that is for a group or for every host of the link, and nothing answers one. What else the burst has
+// goes on.
+func TestBridgeRouteTakesNoExitForWhatIsForManyHosts(t *testing.T) {
+	test := newRouteTest(t, routeTestExitsFixture(), nil)
+	public := routeTestUdp(routeTestSource, "203.0.113.9", 443)
+	exit := test.awaitLink(public)
+	many := [][]byte{
+		routeTestUdp(routeTestSource, "224.0.0.252", 5355), routeTestUdp(routeTestSource, "224.0.0.251", 5353),
+		routeTestUdp(routeTestSource, "239.255.255.250", 1900), routeTestUdp(routeTestSource, "255.255.255.255", 137),
+		routeTestIpv6Udp("fe80::1", "ff02::1:3", 5355), routeTestIpv6Udp("fe80::1", "ff02::fb", 5353),
+	}
+	burst := [][]byte{}
+	for _, packet := range append(slices.Clone(many), public) {
+		burst = append(burst, connect.MessagePoolCopy(packet))
+	}
+	test.bridge.RouteBurst(burst, func(client connect.UserNatClient, packets [][]byte) {
+		for _, packet := range packets {
+			if client == nil {
+				t.Errorf("%x takes the default route", packet)
+			} else if !client.SendPacket(connect.TransferPath{}, protocol.ProvideMode_Network, packet, time.Second) {
+				t.Errorf("%x went nowhere", packet)
+			}
+		}
+	})
+	if took := exit.Packets(); len(took) != 1 || !bytes.Equal(took[0], public) {
+		t.Errorf("the exit took %x", took)
+	}
+	if answers := test.takeReceived(); len(answers) != 0 {
+		t.Errorf("answered %x", answers)
+	}
+}
+
 // The status counts the exits the router may pick under the egress spec's exits, the client's egress destination that
 // `ur tun` plans default traffic by (QD-1052): each approved exit, none for exits that name none, and none under auto
 // or none whatever their rules hold.
