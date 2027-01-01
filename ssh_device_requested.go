@@ -163,40 +163,58 @@ type requestedSshDevice struct {
 // The device of id as such a one, with this member's scope by capture. Nil with no error where no such grant stands,
 // and ErrHarnessRpcRefused where one does and its use here is refused. It is resolved by its concrete admission only:
 // another member's devices are not enumerated, nor that member's settings loaded. isSingleSessions takes a device under
-// grants of single sessions alone (requestedDeviceManagementBy).
+// grants of single sessions alone (requestedDeviceManagementBy). The scope is waited for as one for the member's own
+// devices is: right after the grant lands this device's own work holds what the scope reads, and that refuses nobody.
 func (self *Sidecar) requestedSshDevice(ctx context.Context, capture memberTeamScopeCapture, id Id, isSingleSessions bool) (*requestedSshDevice, error) {
 	if _, agent := HarnessCallFromContext(ctx); agent {
 		return nil, ErrHarnessRpcRefused
 	}
-	local, err := self.followedSshIdentity(ctx)
-	if err != nil {
-		return nil, nil
+	settled := func(ctx context.Context, member Id) (*MemberTeamScope, error) {
+		return self.settleMemberTeamScope(ctx, capture, member)
 	}
-	state, at := local.registry.current()
-	if state == nil || !configRowMemberDevice(state.SidecarRow(id)) {
-		return nil, nil
-	}
-	acl, err := state.Acl()
-	if err != nil {
-		return nil, ErrHarnessRpcRefused
-	}
-	from := AclSidecarSubject(local.device)
-	grant := acl.requestedManagement(from, AclSidecarSubject(id), time.UnixMilli(at), nil)
-	if grant == nil {
-		return nil, nil
-	}
-	member := acl.harnessDeviceMember(from, at)
-	if isSingleSessions {
-		if holder := acl.harnessDeviceMember(AclSidecarSubject(id), at); member == (Id{}) || holder == (Id{}) || holder == member ||
-			!bytes.Equal(grant, aclGrantsOfSingleAgents) {
+	for {
+		local, err := self.followedSshIdentity(ctx)
+		if err != nil {
+			return nil, nil
+		}
+		state, at := local.registry.current()
+		if state == nil || !configRowMemberDevice(state.SidecarRow(id)) {
+			return nil, nil
+		}
+		acl, err := state.Acl()
+		if err != nil {
+			return nil, ErrHarnessRpcRefused
+		}
+		from := AclSidecarSubject(local.device)
+		grant := acl.requestedManagement(from, AclSidecarSubject(id), time.UnixMilli(at), nil)
+		if grant == nil {
+			return nil, nil
+		}
+		member := acl.harnessDeviceMember(from, at)
+		if isSingleSessions {
+			if holder := acl.harnessDeviceMember(AclSidecarSubject(id), at); member == (Id{}) || holder == (Id{}) || holder == member ||
+				!bytes.Equal(grant, aclGrantsOfSingleAgents) {
+				return nil, ErrHarnessRpcRefused
+			}
+		}
+		scope, err := self.memberScopeWithin(ctx, settled, member)
+		if err != nil {
+			if self.log != nil {
+				self.log.Infof("[ssh]no link to another member's device %s: %v", id, err)
+			}
+			return nil, ErrHarnessRpcRefused
+		}
+		if scope.owner.identity.SidecarId != local.device {
+			return nil, ErrHarnessRpcRefused
+		}
+		if scope.state == state {
+			return &requestedSshDevice{local: local, member: member, grant: grant, scope: scope}, nil
+		}
+		// a configuration arrived since the grant was read, which is judged again under it
+		if newest, _ := local.registry.current(); newest == state || ctx.Err() != nil {
 			return nil, ErrHarnessRpcRefused
 		}
 	}
-	scope, err := capture(ctx, member)
-	if err != nil || scope.state != state || scope.owner.identity.SidecarId != local.device {
-		return nil, ErrHarnessRpcRefused
-	}
-	return &requestedSshDevice{local: local, member: member, grant: grant, scope: scope}, nil
 }
 
 // Opens management of the device of name where such a grant stands, else answers that none was requested. permit is the
@@ -230,9 +248,7 @@ func (self *Sidecar) requestedDeviceManagementBy(ctx context.Context, way *teamA
 	if way == nil {
 		return self.requestedDeviceManagement(ctx, nil, name)
 	}
-	return self.openRequestedSshDevice(ctx, func(ctx context.Context, member Id) (*MemberTeamScope, error) {
-		return self.settleMemberTeamScope(ctx, way.capture, member)
-	}, name, true, false)
+	return self.openRequestedSshDevice(ctx, way.capture, name, true, false)
 }
 
 // Opens management of the device of name, which requestedSshDevice finds with capture. personOnly is the target's.
