@@ -355,7 +355,7 @@ func (self *harnessAgent) journalOutputs(ctx context.Context, outputs harnessChe
 	self.stateLock.Lock()
 	leaf := self.leafNodeId
 	self.stateLock.Unlock()
-	entry := NewHarnessPiCustomEntry(NewHarnessPiEntryId(), leaf, self.harness.clock.Now(), "ur_checked_outputs", data)
+	entry := NewHarnessPiCustomEntry(self.entryIds.next(), leaf, self.harness.clock.Now(), "ur_checked_outputs", data)
 	if err := self.appendJournalNode(ctx, entry, nil, false, "", nil); err != nil {
 		return "", err
 	}

@@ -133,7 +133,7 @@ func (self *harnessStream) startReadyReads(ctx context.Context, admission *harne
 			defer agent.stateLock.Unlock()
 			return agent.leafNodeId
 		}()
-		entry := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), leaf, now, message)
+		entry := NewHarnessPiMessageEntry(agent.entryIds.next(), leaf, now, message)
 		marks, err := agent.run.Marks()
 		if err != nil || agent.appendNode(ctx, &HarnessJournalNode{RunId: agent.run.Id(), AgentId: agent.id,
 			Entry: entry, Marks: marks, Tainted: agent.run.Tainted()}) != nil {
@@ -197,7 +197,7 @@ func (self *harnessEarlyRead) journalAside(ctx context.Context, agent *harnessAg
 		return err
 	}
 	journal := func(withDetails bool) error {
-		entry := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), self.entryId, now, result.message(now.UnixMilli(), withDetails))
+		entry := NewHarnessPiMessageEntry(agent.entryIds.next(), self.entryId, now, result.message(now.UnixMilli(), withDetails))
 		return agent.appendNode(ctx, &HarnessJournalNode{
 			names: agent.workspaceNames(), session: agent.cardName(),
 			RunId: agent.run.Id(), AgentId: agent.id, Entry: entry, Tainted: agent.run.Tainted(), Marks: marks,

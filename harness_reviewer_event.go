@@ -62,7 +62,7 @@ func (self *harnessDeliveryReviewer) record(ctx context.Context, result *Harness
 	if err != nil {
 		return ErrHarnessReviewInvalid
 	}
-	entry := NewHarnessPiCustomEntry(NewHarnessPiEntryId(), agent.turnPoint().leaf, agent.harness.clock.Now(), string(HarnessEventReview), body)
+	entry := NewHarnessPiCustomEntry(agent.entryIds.next(), agent.turnPoint().leaf, agent.harness.clock.Now(), string(HarnessEventReview), body)
 	marks, err := agent.run.Marks()
 	if err != nil {
 		marks = harnessMarkAll

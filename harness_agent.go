@@ -190,6 +190,7 @@ type harnessContextNode struct {
 
 // One agent.
 type harnessAgent struct {
+	entryIds harnessEntryIds
 	// What its calls wrote, for the check of its reports.
 	written harnessWritten
 	// /tmp of its scripts where that isn't the workspace, as its shell keeps it (harness_shell.go), nil before the first.
@@ -980,27 +981,32 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingI
 	var parentRunId *Id
 	if continuation != nil {
 		parentId = continuation.ParentNodeId
+		self.entryIds.reserve(parentId)
+		for _, entry := range continuation.Systems {
+			self.entryIds.reserve(entry.Id())
+		}
 		continuedRunId := continuation.ParentRunId
 		parentRunId = &continuedRunId
 		self.written.hide()
 		for _, entry := range continuation.Nodes {
+			self.entryIds.reserve(entry.Id())
 			self.contextNodes = append(self.contextNodes, &harnessContextNode{entry: entry, tokens: self.entryTokens(entry)})
 		}
 	}
 	// the child's first node: a root naming its parent's run and node in its item, never as its parent
 	var linkEntry *HarnessPiEntry
 	if link != nil && continuation == nil {
-		linkEntry = NewHarnessPiLinkEntry(NewHarnessPiEntryId(), "", now, link)
+		linkEntry = NewHarnessPiLinkEntry(self.entryIds.next(), "", now, link)
 		parentId = linkEntry.Id()
 	}
 	// the whole start is prepared and its system messages checked before even the link is written: a last declaration
 	// that cannot fit in a redacted item leaves no child root without its system
-	entries := harnessPiSystemEntries(parentId, sections, toolRuns, now)
+	entries := harnessPiSystemEntries(self.entryIds.next, parentId, sections, toolRuns, now)
 	if continuation != nil {
 		removed, emptied := harnessContinuedTakeBack(self.harness.settings, continuation.Systems, entries, head.tools, sections,
 			harnessToolBudget(self.harness.settings, resolution.Entry))
 		if 0 < len(removed)+len(emptied) {
-			entries = harnessPiSystemEntries(parentId, append(sections, emptied...), toolRuns, now, removed...)
+			entries = harnessPiSystemEntries(self.entryIds.next, parentId, append(sections, emptied...), toolRuns, now, removed...)
 		}
 	}
 	if continuation != nil && continuation.effect != nil {
@@ -1020,7 +1026,7 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingI
 	}
 	// the run's first model_change records the strength it starts in, hanging from the last system message; prepared at the
 	// start's instant, so no timestamp depends on an earlier append
-	change := newHarnessStrengthChangeEntry(systemNodeId, now, modelChange, self.strength)
+	change := newHarnessStrengthChangeEntry(self.entryIds.next(), systemNodeId, now, modelChange, self.strength)
 	source := "default"
 	if _, bound := self.harness.router.(harnessSelectionRouter); bound {
 		if resolution.Entry.Measured {
@@ -1100,14 +1106,14 @@ func (self *harnessAgent) checkSystemEntries(entries []*HarnessPiEntry, continue
 
 // Builds the system message with sections, the names of the tools it takes back and the first tool run, followed by
 // messages that add the remaining tools.
-func harnessPiSystemEntries(parentId string, sections []*HarnessPiSection, runs [][]*HarnessPiTool, now time.Time, removed ...string) []*HarnessPiEntry {
+func harnessPiSystemEntries(nextId func() string, parentId string, sections []*HarnessPiSection, runs [][]*HarnessPiTool, now time.Time, removed ...string) []*HarnessPiEntry {
 	entries := make([]*HarnessPiEntry, 0, len(runs))
 	for _, tools := range runs {
 		message := NewHarnessPiSystemMessage(sections, tools, now.UnixMilli())
 		if 0 < len(removed) {
 			message.object.set(harnessPiToolsRemovedMember, removed)
 		}
-		entry := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), parentId, now, message)
+		entry := NewHarnessPiMessageEntry(nextId(), parentId, now, message)
 		entries = append(entries, entry)
 		parentId = entry.Id()
 		sections, removed = nil, nil
@@ -1248,7 +1254,7 @@ func (self *harnessAgent) journalMessageOf(ctx context.Context, message *Harness
 	if err := self.stampGuests(message); err != nil {
 		return nil, err
 	}
-	entry := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), leaf, self.harness.clock.Now(), message)
+	entry := NewHarnessPiMessageEntry(self.entryIds.next(), leaf, self.harness.clock.Now(), message)
 	if err := self.journalNode(ctx, entry, nil, untrusted, sender, tool); err != nil {
 		return nil, err
 	}

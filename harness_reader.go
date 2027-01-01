@@ -180,7 +180,7 @@ func (self *harnessAgent) rememberReaderTargets(ctx context.Context, values []st
 	if err != nil {
 		return err
 	}
-	entry := NewHarnessPiCustomEntry(NewHarnessPiEntryId(), self.turnPoint().leaf, self.harness.clock.Now(), harnessReaderMarker, raw)
+	entry := NewHarnessPiCustomEntry(self.entryIds.next(), self.turnPoint().leaf, self.harness.clock.Now(), harnessReaderMarker, raw)
 	if err := self.appendJournalNode(ctx, entry, nil, false, "", nil); err != nil {
 		return err
 	}

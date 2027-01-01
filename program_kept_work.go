@@ -315,7 +315,7 @@ func (self *harnessAgent) startProgramWork(ctx context.Context, messages *[]*Har
 	self.stateLock.Lock()
 	leaf := self.leafNodeId
 	self.stateLock.Unlock()
-	entry := NewHarnessPiCustomEntry(NewHarnessPiEntryId(), leaf, self.harness.clock.Now(), harnessProgramWorkEntry, data)
+	entry := NewHarnessPiCustomEntry(self.entryIds.next(), leaf, self.harness.clock.Now(), harnessProgramWorkEntry, data)
 	if err := self.journalWith(ctx, entry, nil, self.run.Tainted(), "program plan"); err != nil {
 		return false, err
 	}

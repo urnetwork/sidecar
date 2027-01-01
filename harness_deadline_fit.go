@@ -266,7 +266,7 @@ func (self *harnessAgent) observeDeadlineSteps(ctx context.Context) error {
 		self.stateLock.Lock()
 		leaf := self.leafNodeId
 		self.stateLock.Unlock()
-		entry := NewHarnessPiCustomEntry(NewHarnessPiEntryId(), leaf, now, "ur_step_duration", data)
+		entry := NewHarnessPiCustomEntry(self.entryIds.next(), leaf, now, "ur_step_duration", data)
 		if err := self.appendJournalNode(ctx, entry, nil, false, "", nil); err != nil {
 			return err
 		}

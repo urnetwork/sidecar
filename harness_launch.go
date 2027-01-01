@@ -546,7 +546,7 @@ func (self *Harness) launchStep(ctx context.Context, parentId Id, spec *HarnessL
 		parent.childIds[child.id] = true
 	}()
 	// the parent's tree names the child; the child's context never takes in the parent's
-	parentLink := NewHarnessPiLinkEntry(NewHarnessPiEntryId(), leaf, self.clock.Now(), &HarnessPiLink{To: "child",
+	parentLink := NewHarnessPiLinkEntry(parent.entryIds.next(), leaf, self.clock.Now(), &HarnessPiLink{To: "child",
 		AgentId: child.id, RunId: child.run.Id(), Place: HarnessLaunchWhereLocal})
 	if err := parent.journalChild(ctx, parentLink, spec); err != nil {
 		child.Close()

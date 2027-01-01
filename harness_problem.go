@@ -217,7 +217,7 @@ func (self *harnessAgent) journalProgramProblems(ctx context.Context) error {
 		}
 		fmt.Fprintf(&note, "\nProblem%s: %q. Reason: %q. Status: %s.", mark, problem.Title, problem.Why, problem.Next)
 	}
-	entry := NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), self.leafNodeId, self.harness.clock.Now(), "ur-harness-program-problems", note.String(), false)
+	entry := NewHarnessPiCustomMessageEntry(self.entryIds.next(), self.leafNodeId, self.harness.clock.Now(), "ur-harness-program-problems", note.String(), false)
 	if err := self.journalWith(ctx, entry, nil, false, ""); err != nil {
 		return err
 	}

@@ -1215,7 +1215,7 @@ func (self *harnessAgent) testLegacyTransition(ctx context.Context) error {
 		cacheBreak = InferCacheBreakSettingChange
 	}
 	if strength == current {
-		change := newHarnessStrengthChangeEntry(leaf, now, modelChange, strength)
+		change := newHarnessStrengthChangeEntry(NewHarnessPiEntryId(), leaf, now, modelChange, strength)
 		if err := self.journalWith(ctx, change, nil, false, ""); err != nil {
 			return err
 		}
@@ -1233,7 +1233,7 @@ func (self *harnessAgent) testLegacyTransition(ctx context.Context) error {
 		change.object.set("harnessMode", "guided")
 	}
 	toolRuns := harnessPiToolRuns(added, settings.SystemToolByteCount)
-	patches := harnessPiSystemEntries(change.Id(), sections, toolRuns, now)
+	patches := harnessPiSystemEntries(NewHarnessPiEntryId, change.Id(), sections, toolRuns, now)
 	// every system message before any entry of the change, as journalStart checks a start's: a declaration the session
 	// record refuses even on its own leaves no transition, model_change or partial chain behind
 	if err := self.checkSystemEntries(patches, false); err != nil {

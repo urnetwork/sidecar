@@ -59,7 +59,7 @@ func (self *harnessAgent) recordFirstReview(ctx context.Context, revision uint64
 	self.stateLock.Lock()
 	leaf := self.leafNodeId
 	self.stateLock.Unlock()
-	entry := NewHarnessPiCustomEntry(NewHarnessPiEntryId(), leaf, self.harness.clock.Now(), harnessReviewEntry, data)
+	entry := NewHarnessPiCustomEntry(self.entryIds.next(), leaf, self.harness.clock.Now(), harnessReviewEntry, data)
 	if err := self.appendJournalNode(ctx, entry, nil, false, "", nil); err != nil {
 		return nil, err
 	}

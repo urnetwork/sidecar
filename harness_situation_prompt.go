@@ -95,7 +95,7 @@ func (self *harnessAgent) situationEntry(ctx context.Context, prompt *harnessSit
 		entry.policyModel != expected.policyModel || !reflect.DeepEqual(entry, expected) {
 		return nil
 	}
-	return NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), leaf, self.harness.clock.Now(), harnessSituationCustomType, text, false)
+	return NewHarnessPiCustomMessageEntry(self.entryIds.next(), leaf, self.harness.clock.Now(), harnessSituationCustomType, text, false)
 }
 
 // What a window leaves for the prompt's request: the lesser of the compaction threshold and the window less the
