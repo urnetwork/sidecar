@@ -1,16 +1,10 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind
 
-// MCP-M7-01's mail tools on the tool framework, over a fake MailClient whose outward calls go through §16.6's real
-// gate of sidecartest's approval world as MailClient's go through its binding's Gate: the same rule picks W or O as
-// mail_send.go's gate row, the world's sinks stand in for the outbox and mailcfg's records, each one effect per key,
-// and the world's run takes the session run's taint before each Authorize, the binding's RunTainted reading the store
-// the session's run is in. The tests hold each tool's tier and hints; outside mail tainting the run before any of it
-// returns, fenced, and a failed taint returning nothing; §22.5's small and over-limit mail_read at every MCP version,
-// the reference followed; a mail hit opening its message alone; member mail going at once; every recipient, Bcc
-// included, in the action and the call's entry; a tainted run's send waiting on a fresh, tainted request (TS1); a
-// refused multi-use request; an alias created once under retry; and ur://mail/{alias}'s read, subscribe and
-// update. MAIL's own client, its outbox and mailcfg writes run in MAIL's tests (mail_send_*_test.go,
-// mail_config_write_test.go); a composed run of these tools on MAIL's client over T2's engines is the review phase's.
+// MCP-M7-01 exercises the mail tools and ur://mail resources against a fake mail client.
+// The client copies the session's taint to the approval world's run before authorization.
+// The real gate records one effect per key in the fake outbox and mail configuration.
+// Outside mail must taint the run before any text returns (TS1). Even the first send to
+// members needs approval. The real client tests cover the outbox and session grants.
 
 package mcp
 
@@ -172,9 +166,9 @@ func testMailSendId(effectRef []byte) sidecar.Id {
 	return sidecar.Id(sum[:16])
 }
 
-// MailClient.Send's rule (mail_send.go's gate row) over the world's gate: members alone in an untainted run, or every
-// outside recipient approved, at once; else one mail_send action, every recipient Bcc included, a template beside it
-// where uses asks for one.
+// The fake has no session grant. Connected callers always go through the
+// gate, even for members or approved addresses. The real client tests
+// cover the session choice and its revocation.
 func (self *fakeMcpMailClient) Send(ctx context.Context, args *sidecar.MailSendArgs) (*sidecar.MailSendResult, error) {
 	copied := *args
 	copied.To, copied.Cc, copied.Bcc = slices.Clone(args.To), slices.Clone(args.Cc), slices.Clone(args.Bcc)
