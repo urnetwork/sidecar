@@ -43,11 +43,6 @@ const (
 	urTunHelperLogFolder  = "/var/log"
 )
 
-// What codesign holds a program of ours to, by its identifier.
-func urTunHelperRequirement(identifier string) string {
-	return `=identifier "` + identifier + `" and anchor apple generic and certificate leaf[subject.OU] = "6BGU69Q742"`
-}
-
 // The plist: the program, the person's number, their socket and the log. 384 is 0600, since a plist has no octal. At
 // most 8 run at once, so that no program of the person's starts root's without end. launchd.plist(5) doesn't have that
 // key, and Apple's own ssh.plist does.
@@ -89,9 +84,6 @@ const urTunHelperPlist = `<?xml version="1.0" encoding="UTF-8"?>
 </plist>
 `
 
-// Only positive evidence of a local build permits the broader caller policy.
-var errUrTunHelperLocalBuild = errors.New("local build of ur")
-
 // The helper on this Mac for one person.
 type urTunHelperMac struct {
 	// Populated on a plan-specific copy so a later installation verifies its own executable.
@@ -125,27 +117,7 @@ func newUrTunHelperMac(account string) (urTunHelperPlace, error) {
 		uid: uid,
 		run: func(ctx context.Context, argv []string, input []byte) error {
 			if argv[0] == "codesign" {
-				const tool = "/usr/bin/codesign"
-				err := exec.CommandContext(ctx, tool, argv[1:]...).Run()
-				var exit *exec.ExitError
-				if !errors.As(err, &exit) || exit.ExitCode() <= 0 || argv[len(argv)-2] != urTunHelperRequirement("network.ur.cli") {
-					return err
-				}
-				// Distinguish unsigned and valid ad-hoc builds from a damaged release or an unavailable verifier.
-				path := argv[len(argv)-1]
-				display := exec.CommandContext(ctx, tool, "--display", "--verbose=2", path)
-				display.Env = append(os.Environ(), "LC_ALL=C")
-				output, displayErr := display.CombinedOutput()
-				if displayErr == nil && slices.Contains(strings.Split(string(output), "\n"), "Signature=adhoc") {
-					if verifyErr := exec.CommandContext(ctx, tool, "--verify", "--strict", path).Run(); verifyErr != nil {
-						return verifyErr
-					}
-					return errUrTunHelperLocalBuild
-				}
-				if errors.As(displayErr, &exit) && exit.ExitCode() == 1 && strings.TrimSpace(string(output)) == path+": code object is not signed at all" {
-					return errUrTunHelperLocalBuild
-				}
-				return err
+				return verifyUrTunHelper(ctx, "/usr/bin/codesign", argv[1:])
 			}
 			command := exec.CommandContext(ctx, argv[0], argv[1:]...)
 			command.Stdin = bytes.NewReader(input)
