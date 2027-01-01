@@ -97,6 +97,7 @@ func TestServicesAnswerCorsForTheKeyOriginAlone(t *testing.T) {
 	for host, code := range map[string]int{
 		"api.sidecartest.example:58443": 299, "auth.sidecartest.example:58443": 299,
 		"evs.sidecartest.example:58443": 298, "gkm.sidecartest.example:58443": 297,
+		"sockets.sidecartest.example:58443": 404,
 	} {
 		preflight := testPagestackServe(handler, http.MethodOptions, host, "/v1/anything", map[string]string{"Origin": handler.keyOrigin})
 		header := preflight.Header()
