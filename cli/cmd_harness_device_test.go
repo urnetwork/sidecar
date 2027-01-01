@@ -145,6 +145,7 @@ func TestUrHarnessDeviceSaysWhyNoLink(t *testing.T) {
 		sidecar.RemoteHarnessDeniedByFeature:         "has not turned on enclaves",
 		sidecar.RemoteHarnessDeniedByPolicy:          "access rules keep your devices apart",
 		sidecar.RemoteHarnessDeniedByDevice:          "suspended, removed or not let in",
+		sidecar.HarnessLinkConfigBehind:              "the network is taking it in",
 		sidecar.HarnessLinkUnlockUnsupported:         "can't ask for this computer's unlock",
 		sidecar.HarnessLinkUnlockChanged:             "changed while you were asked",
 		sidecar.HarnessLinkUnlockPrefix + "declined": "you did not unlock",

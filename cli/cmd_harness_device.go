@@ -42,6 +42,9 @@ var urHarnessLinkWords = map[sidecar.PersonUnlockReason]string{
 // The words for a reason, "" for a later ur's.
 func urHarnessLinkReason(reason string) string {
 	unlock, ok := strings.CutPrefix(reason, sidecar.HarnessLinkUnlockPrefix)
+	if !ok && reason == sidecar.HarnessLinkConfigBehind {
+		return "the device doesn't know of your access yet, and the network is taking it in: try again in a moment"
+	}
 	if !ok {
 		return urHarnessDeniedWords[reason]
 	}
