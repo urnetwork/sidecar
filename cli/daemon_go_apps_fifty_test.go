@@ -196,6 +196,18 @@ func (self *testGoAppOfFifty) state() string {
 // each time nothing of the ten is left and the others go on as they were. The sixth way, by which the whole app is
 // killed, is api's to clean up (TestGoAppsOfAKilledAppAreReapedWithinThirtySixMinutes in the server's model package).
 func TestDaemonFiftyGoAppsLeaveNothing(t *testing.T) {
+	testDaemonGoAppsLeave(t, testGoAppsOfEachEnd)
+}
+
+// Exercise the same five endings with less competition for the log.
+func TestDaemonGoAppsLeaveInPairs(t *testing.T) {
+	testDaemonGoAppsLeave(t, 2)
+}
+
+// Record the response to each operation and inspect the state of
+// every resource, even while a log append is still outstanding.
+func testDaemonGoAppsLeave(t *testing.T, groupCount int) {
+	t.Helper()
 	file := buildTestGoAppFile(t, testGoAppFiftyProgram)
 	// everything that this process puts among the temporary files from here on
 	temporary := t.TempDir()
@@ -203,6 +215,7 @@ func TestDaemonFiftyGoAppsLeaveNothing(t *testing.T) {
 
 	world, follow, engines := openTestGoAppHostedWorld(t, 60*urTestTimeout)
 	serveTestGoAppSockets(t, follow, engines)
+	leaves := world.api.WatchLeaves()
 	desktop, err := goappengine.New(t.TempDir(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -253,7 +266,7 @@ func TestDaemonFiftyGoAppsLeaveNothing(t *testing.T) {
 	}
 
 	apps, began := []*testGoAppOfFifty{}, time.Now()
-	for i := range len(endings) * testGoAppsOfEachEnd {
+	for i := range len(endings) * groupCount {
 		own := *world
 		app := &testGoAppOfFifty{testGoAppJoinWorld: &own}
 		app.dial()
@@ -264,7 +277,7 @@ func TestDaemonFiftyGoAppsLeaveNothing(t *testing.T) {
 		app.answer("notes", sidecar.GoAppAccessReadWrite)
 		app.awaitLog("watching", 1)
 		apps = append(apps, app)
-		if len(apps)%testGoAppsOfEachEnd == 0 {
+		if len(apps)%groupCount == 0 {
 			t.Logf("%d run after %s", len(apps), time.Since(began).Round(time.Millisecond))
 		}
 	}
@@ -312,31 +325,54 @@ func TestDaemonFiftyGoAppsLeaveNothing(t *testing.T) {
 	}
 
 	// what is there of a Go app that ended, "" for nothing
+	for _, app := range apps {
+		app.checkExpiry(app.signerId)
+	}
 	left := func(app *testGoAppOfFifty) string {
 		t.Helper()
-		_, runs := world.rows()
-		if row := testGoAppRow(runs, app.signerId); row != nil && row.GetRevokedAt() == 0 {
-			return "its sidecar is in the network"
-		}
-		if !app.api.ClientRemoved(app.clientId) {
-			return "api lists its client"
+		pending := []string{}
+		revoke, remove := leaves.Results(app.signerId, app.clientId)
+		if !remove.Accepted || !app.api.ClientRemoved(app.clientId) {
+			pending = append(pending, fmt.Sprintf("client removal %+v", remove))
 		}
 		leases, err := engines.EvsLeases(app.ctx, app.repoId)
 		if err != nil {
-			t.Fatal(err)
-		}
-		for _, lease := range leases {
-			if lease.ClientId == app.clientId {
-				return "its client is subscribed to its storage"
+			pending = append(pending, "storage leases did not read")
+		} else {
+			for _, lease := range leases {
+				if lease.ClientId == app.clientId {
+					pending = append(pending, "storage lease")
+				}
 			}
 		}
 		if count := listeners(app); count != 0 {
-			return fmt.Sprintf("its name has %d listeners", count)
+			pending = append(pending, fmt.Sprintf("%d listeners", count))
 		}
-		return strings.Join(testGoAppGoroutines(t)[app.name], "\n\n")
+		if stacks := testGoAppGoroutines(t)[app.name]; len(stacks) > 0 {
+			pending = append(pending, fmt.Sprintf("%d goroutines", len(stacks)))
+		}
+		_, runs := world.rows()
+		row := testGoAppRow(runs, app.signerId)
+		outcome := "revoked"
+		if row != nil && row.GetRevokedAt() == 0 {
+			// An explicit cancellation with the key erased and the
+			// client gone is bounded by the original admission. Never
+			// excuse a refusal, a missing request or a successful append
+			// whose effect the caught-up log does not show.
+			if revoke.Canceled && !revoke.Accepted && remove.Accepted {
+				app.checkExpiry(app.signerId)
+				outcome = "log canceled, admission expires"
+			} else {
+				pending = append(pending, fmt.Sprintf("live admission, revocation %+v", revoke))
+			}
+		}
+		if len(pending) == 0 {
+			t.Logf("%s %s after %s, client removed after %s, storage, listeners and goroutines clear after %s", app.name, outcome, revoke.Duration, remove.Duration, time.Since(began).Round(time.Millisecond))
+		}
+		return strings.Join(pending, ", ")
 	}
 	for i, ending := range endings {
-		ends, others := apps[i*testGoAppsOfEachEnd:(i+1)*testGoAppsOfEachEnd], apps[(i+1)*testGoAppsOfEachEnd:]
+		ends, others := apps[i*groupCount:(i+1)*groupCount], apps[(i+1)*groupCount:]
 		for _, app := range ends {
 			if ending.prepare != nil {
 				ending.prepare(app)
@@ -362,7 +398,7 @@ func TestDaemonFiftyGoAppsLeaveNothing(t *testing.T) {
 				return what == "", what
 			})
 		}
-		t.Logf("%s: ten were gone after %s", ending.what, time.Since(began).Round(time.Millisecond))
+		t.Logf("%s ended %d runs in %s", ending.what, len(ends), time.Since(began).Round(time.Millisecond))
 		for _, app := range others {
 			if info := app.answered("after "+ending.what, app.name+" after "+ending.what); info.SignerSidecarId != app.signerId || info.ClientId != app.clientId {
 				t.Errorf("%s: %s goes on as another sidecar", ending.what, app.name)

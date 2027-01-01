@@ -670,6 +670,7 @@ func TestDaemonGoAppLeavesApiWhileTheLogIsSlow(t *testing.T) {
 	world.awaitLog("watching", 1)
 	run := world.answered("hello", "WORD hello")
 	networkId := *world.running.NetworkId()
+	leaves := world.api.WatchLeaves()
 	world.api.RouteConfigDelta(networkId, func(ctx context.Context, signedBytes []byte) (*bridge.AuthPin, error) {
 		<-ctx.Done()
 		return nil, ctx.Err()
@@ -685,5 +686,29 @@ func TestDaemonGoAppLeavesApiWhileTheLogIsSlow(t *testing.T) {
 	}
 	if !world.api.ClientRemoved(run.ClientId) {
 		t.Error("api lists the client of a run that ended")
+	}
+	world.await("the canceled log and the separate client removal", func() (bool, string) {
+		revoke, remove := leaves.Results(run.SignerSidecarId, run.ClientId)
+		return revoke.Canceled && !revoke.Accepted && remove.Accepted, fmt.Sprintf("log %+v, client %+v", revoke, remove)
+	})
+	world.checkExpiry(run.SignerSidecarId)
+}
+
+// Check the actual storage access decision at the admission's end,
+// without advancing the other runs or waiting a day for expiration.
+func (self *testGoAppJoinWorld) checkExpiry(signerId sidecar.Id) {
+	self.t.Helper()
+	state := self.running.ConfigFollower().Client().VerifiedState()
+	row := state.SidecarRow(signerId)
+	if row == nil || !row.GetEphemeral() || row.GetNotAfter() == 0 || row.GetNotAfter() > self.net.Clock().Now().Add(24*time.Hour).UnixMilli() {
+		self.t.Fatal("the admission has no bounded lifetime")
+	}
+	acl, err := state.Acl()
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	decision := acl.EvsAccess(sidecar.AclSidecarSubject(signerId), self.repoId, sidecar.AclTokenAudienceEvs, time.UnixMilli(row.GetNotAfter()))
+	if decision.Allowed || decision.Rights != 0 || decision.Reason != sidecar.AclReasonExpired {
+		self.t.Fatalf("at expiry got access %v, reason %v", decision.Rights, decision.Reason)
 	}
 }

@@ -973,6 +973,12 @@ func (self *FakeApi) handleRemoveClient(writer http.ResponseWriter, request *htt
 	if !self.readJson(writer, request, args) {
 		return
 	}
+	accepted := false
+	if args.Signed == nil {
+		if finish := self.leaveAttempt(request.Context(), nil, args.ClientId); finish != nil {
+			defer func() { finish(accepted) }()
+		}
+	}
 	if request.Context().Err() != nil {
 		// its caller had given up, so it never went out: net/http sends none
 		http.Error(writer, "", http.StatusServiceUnavailable)
@@ -1002,6 +1008,7 @@ func (self *FakeApi) handleRemoveClient(writer http.ResponseWriter, request *htt
 		return
 	}
 	self.RemoveClient(args.ClientId)
+	accepted = true
 	fakeApiWriteJson(writer, http.StatusOK, map[string]any{})
 }
 
