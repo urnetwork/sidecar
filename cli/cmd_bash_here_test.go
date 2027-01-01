@@ -315,10 +315,31 @@ func TestUrBashNamesItsFilesToCommands(t *testing.T) {
 			}
 		})
 	}
-	outside := filepath.Join(t.TempDir(), "theirs")
-	if err := os.WriteFile(outside, []byte("x"), 0o600); err != nil {
+	// A host path below /tmp is also a valid script destination. Keep this
+	// rejection case outside the script's two file trees even with TMPDIR=/tmp.
+	var folder string
+	for _, root := range []func() (string, error){os.UserCacheDir, os.UserHomeDir, os.Getwd} {
+		base, err := root()
+		if err != nil || !filepath.IsAbs(base) {
+			continue
+		}
+		name := filepath.ToSlash(filepath.Clean(base)) + "/"
+		if strings.HasPrefix(name, "/tmp/") || strings.HasPrefix(name, "/evs/") {
+			continue
+		}
+		if folder, err = os.MkdirTemp(base, "ur-script-"); err == nil {
+			break
+		}
+	}
+	if folder == "" {
+		t.Fatal("no writable host directory outside the script's files")
+	}
+	t.Cleanup(func() { os.RemoveAll(folder) })
+	outside := filepath.Join(folder, "theirs")
+	if err := os.WriteFile(outside, []byte("host"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	quoted := "'" + strings.ReplaceAll(outside, "'", "'\\''") + "'"
 	for _, word := range []string{"share", "rg", "git", "go", "test-script-words"} {
 		record(word)
 	}
@@ -333,8 +354,8 @@ func TestUrBashNamesItsFilesToCommands(t *testing.T) {
 			printed: "add todo.md /evs/notes/2026/may.md plain --to=/evs/notes ur://other/x\n"},
 		{script: "echo x > /tmp/a; share add /tmp/a", words: []string{"add", "TMP/a"}},
 		{script: "cd /tmp; mkdir d; cd d; echo x > a; share add a", words: []string{"add", "TMP/d/a"}},
-		{script: "share add " + outside, says: "share: " + outside + ": No such file or directory\n"},
-		{script: "share add --file=" + outside, says: "share: --file=" + outside + ": No such file or directory\n"},
+		{script: "share add " + quoted, says: "share: " + outside + ": No such file or directory\n"},
+		{script: "share add --file=" + quoted, says: "share: --file=" + outside + ": No such file or directory\n"},
 		{script: "share add '~/x'", says: "share: ~/x: No such file or directory\n"},
 		{script: "test-script-words /evs/notes/todo.md", says: "test-script-words: /evs/notes/todo.md: this command takes a file of the computer; cp it to /tmp first\n"},
 		{script: "cd /evs/notes/2026; ur rg -n Plum", words: []string{"-n", "Plum", "URL/2026"}},
@@ -359,6 +380,33 @@ func TestUrBashNamesItsFilesToCommands(t *testing.T) {
 		}
 		if got != nil && !slices.Equal(words, one.words) || got == nil && one.words != nil || stderr.String() != one.says || one.printed != "" && stdout.String() != one.printed {
 			t.Errorf("%s\n got %q\nwant %q\nprinted %q\nsaid %q, want %q", one.script, words, one.words, stdout, stderr, one.says)
+		}
+	}
+	// On Unix a host file may have the very same spelling as a script file.
+	if filepath.Separator == '/' {
+		host, err := os.CreateTemp("/tmp", "ur-script-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := host.Name()
+		t.Cleanup(func() { os.Remove(name) })
+		_, err = host.WriteString("host")
+		if closeErr := host.Close(); err != nil || closeErr != nil {
+			t.Fatal(err, closeErr)
+		}
+		_, socketPath := startTestScriptDaemon(t)
+		cli, _, stderr := newTestUrCli(socketPath)
+		cli.settings.ScriptTemporary = t.TempDir()
+		got = nil
+		cli.main(t.Context(), []string{"ur", "bash", "echo script > " + name + "; share add " + name})
+		want := filepath.Join(cli.settings.ScriptTemporary, filepath.Base(name))
+		if !slices.Equal(got, []string{"add", want}) {
+			t.Fatalf("translated arguments %q, stderr %q", got, stderr)
+		}
+		for file, content := range map[string]string{name: "host", want: "script\n"} {
+			if data, err := os.ReadFile(file); err != nil || string(data) != content {
+				t.Errorf("file %s has %q, want %q, error %v", file, data, content, err)
+			}
 		}
 	}
 }
