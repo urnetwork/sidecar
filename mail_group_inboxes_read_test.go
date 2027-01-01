@@ -165,19 +165,18 @@ func TestMailGroupInboxesReadsAgainAfterAPass(t *testing.T) {
 			return nil
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
-			world := newGroupInboxesTestWorld(t)
-			ctx := world.reading(t.Context(), func(read int) error {
-				if read == 1 {
-					return move(world)
-				}
-				return nil
-			})
-			groups, err := world.sidecar.MailGroupInboxes(ctx)
-			if err != nil || world.readCount != 2 || len(groups) != 1 || !groups[world.groupId] {
-				t.Fatalf("the groups after %d reads: %v, %v", world.readCount, groups, err)
+		t.Log(name)
+		world := newGroupInboxesTestWorld(t)
+		ctx := world.reading(t.Context(), func(read int) error {
+			if read == 1 {
+				return move(world)
 			}
+			return nil
 		})
+		groups, err := world.sidecar.MailGroupInboxes(ctx)
+		if err != nil || world.readCount != 2 || len(groups) != 1 || !groups[world.groupId] {
+			t.Fatalf("%s: the groups after %d reads: %v, %v", name, world.readCount, groups, err)
+		}
 	}
 }
 
@@ -268,24 +267,23 @@ func TestMailGroupInboxesRefusesTheUnknownAtOnce(t *testing.T) {
 			want: ErrMailConfigNotSynced,
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
-			world := newGroupInboxesTestWorld(t)
-			if test.set != nil {
-				test.set(world)
+		t.Log(name)
+		world := newGroupInboxesTestWorld(t)
+		if test.set != nil {
+			test.set(world)
+		}
+		ctx := world.reading(t.Context(), func(read int) error {
+			if test.onRead == nil {
+				return nil
 			}
-			ctx := world.reading(t.Context(), func(read int) error {
-				if test.onRead == nil {
-					return nil
-				}
-				return test.onRead(world, read)
-			})
-			if groups, err := world.sidecar.MailGroupInboxes(ctx); !errors.Is(err, test.want) || groups != nil || world.readCount != test.reads {
-				t.Fatalf("after %d reads: %v, %v", world.readCount, groups, err)
-			}
-			if world.ordinary(ctx, world.fileId) {
-				t.Fatal("the guard takes a repo for an ordinary one that nothing could judge")
-			}
+			return test.onRead(world, read)
 		})
+		if groups, err := world.sidecar.MailGroupInboxes(ctx); !errors.Is(err, test.want) || groups != nil || world.readCount != test.reads {
+			t.Fatalf("%s: after %d reads: %v, %v", name, world.readCount, groups, err)
+		}
+		if world.ordinary(ctx, world.fileId) {
+			t.Fatalf("%s: the guard takes a repo for an ordinary one that nothing could judge", name)
+		}
 	}
 
 	world := newGroupInboxesTestWorld(t)
