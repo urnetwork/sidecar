@@ -1338,7 +1338,9 @@ func TestHelloGoesOnWithoutTheCallerThatRanIt(t *testing.T) {
 		})
 		ownerCtx, cancelOwner := context.WithCancel(context.Background())
 		defer cancelOwner()
-		ownerDeadline := a.clock.Now().Add(time.Second)
+		// due before the wait for the contract's ack, which the same Hello sets on this clock first
+		ownerTimeout := a.settings.ContractAckTimeout / 2
+		ownerDeadline := a.clock.Now().Add(ownerTimeout)
 		waitCount, _ := a.clock.waitCount.Get()
 		owners := make(chan error, 1)
 		go func() {
@@ -1356,7 +1358,7 @@ func TestHelloGoesOnWithoutTheCallerThatRanIt(t *testing.T) {
 			wantCode = protocol.ErrorCode_ERR_CANCELLED
 			cancelOwner()
 		} else {
-			a.clock.Advance(time.Second)
+			a.clock.Advance(ownerTimeout)
 		}
 		if code, _ := SubprotocolErrorCode(testAwait(t, owners, "end of the first caller's wait")); code != wantCode {
 			t.Errorf("cancels %t: the first caller got %s", cancels, code)
