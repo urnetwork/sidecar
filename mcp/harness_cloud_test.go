@@ -61,6 +61,8 @@ var testCloudEnvironmentReaders = []string{
 	"cli/keychain_linux.go",
 	// DISPLAY and WAYLAND_DISPLAY alone: whether a prompt of the keychain can be shown
 	"cli/keychain_noted.go",
+	// Apple's codesign, which ur tun install asks about ur's own file in English, with the environment ur has
+	"cli/tun_helper_install_darwin.go",
 	"cli/unit_linux.go",
 	// The Linux file editor uses only XDG_RUNTIME_DIR for its temporary directory.
 	"daemon_file_editor_copy_unix.go",
