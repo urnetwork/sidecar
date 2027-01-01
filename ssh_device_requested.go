@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -155,48 +156,65 @@ func (self *Sidecar) RequestHarnessManagement(ctx context.Context, target Id, ex
 // A device whose management its owner, another member, granted to this one (DESIGN-COMPUTE 7.10), in one verified state.
 type requestedSshDevice struct {
 	local  *sshDeviceIdentity
+	device Id
 	member Id
 	grant  []byte
 	scope  *MemberTeamScope
 }
 
 // The device of id as such a one, with this member's scope by capture. Nil with no error where no such grant stands,
-// and ErrHarnessRpcRefused where one does and its use here is refused. It is resolved by its concrete admission only:
-// another member's devices are not enumerated, nor that member's settings loaded. isSingleSessions takes a device under
-// grants of single sessions alone (requestedDeviceManagementBy).
+// and ErrHarnessRpcRefused, with why, where one does and its use here is refused. It is resolved by its concrete
+// admission only: another member's devices are not enumerated, nor that member's settings loaded. isSingleSessions takes
+// a device under grants of single sessions alone (requestedDeviceManagementBy). The scope is waited for as one for the
+// member's own devices is: right after the grant lands this device's own work holds what the scope reads, and that
+// refuses nobody.
 func (self *Sidecar) requestedSshDevice(ctx context.Context, capture memberTeamScopeCapture, id Id, isSingleSessions bool) (*requestedSshDevice, error) {
 	if _, agent := HarnessCallFromContext(ctx); agent {
-		return nil, ErrHarnessRpcRefused
+		return nil, fmt.Errorf("%w: an agent asks", ErrHarnessRpcRefused)
 	}
-	local, err := self.followedSshIdentity(ctx)
-	if err != nil {
-		return nil, nil
+	settled := func(ctx context.Context, member Id) (*MemberTeamScope, error) {
+		return self.settleMemberTeamScope(ctx, capture, member)
 	}
-	state, at := local.registry.current()
-	if state == nil || !configRowMemberDevice(state.SidecarRow(id)) {
-		return nil, nil
-	}
-	acl, err := state.Acl()
-	if err != nil {
-		return nil, ErrHarnessRpcRefused
-	}
-	from := AclSidecarSubject(local.device)
-	grant := acl.requestedManagement(from, AclSidecarSubject(id), time.UnixMilli(at), nil)
-	if grant == nil {
-		return nil, nil
-	}
-	member := acl.harnessDeviceMember(from, at)
-	if isSingleSessions {
-		if holder := acl.harnessDeviceMember(AclSidecarSubject(id), at); member == (Id{}) || holder == (Id{}) || holder == member ||
-			!bytes.Equal(grant, aclGrantsOfSingleAgents) {
-			return nil, ErrHarnessRpcRefused
+	for {
+		local, err := self.followedSshIdentity(ctx)
+		if err != nil {
+			return nil, nil
+		}
+		state, at := local.registry.current()
+		if state == nil || !configRowMemberDevice(state.SidecarRow(id)) {
+			return nil, nil
+		}
+		acl, err := state.Acl()
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrHarnessRpcRefused, err)
+		}
+		from := AclSidecarSubject(local.device)
+		grant := acl.requestedManagement(from, AclSidecarSubject(id), time.UnixMilli(at), nil)
+		if grant == nil {
+			return nil, nil
+		}
+		member := acl.harnessDeviceMember(from, at)
+		if isSingleSessions {
+			if holder := acl.harnessDeviceMember(AclSidecarSubject(id), at); member == (Id{}) || holder == (Id{}) || holder == member ||
+				!bytes.Equal(grant, aclGrantsOfSingleAgents) {
+				return nil, fmt.Errorf("%w: its grant is not of single sessions of another member's", ErrHarnessRpcRefused)
+			}
+		}
+		scope, err := self.memberScopeWithin(ctx, settled, member)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrHarnessRpcRefused, err)
+		}
+		if scope.owner.identity.SidecarId != local.device {
+			return nil, fmt.Errorf("%w: this device's enrollment changed", ErrHarnessRpcRefused)
+		}
+		if scope.state == state {
+			return &requestedSshDevice{local: local, device: id, member: member, grant: grant, scope: scope}, nil
+		}
+		// a configuration arrived since the grant was read, which is judged again under it
+		if newest, _ := local.registry.current(); newest == state || ctx.Err() != nil {
+			return nil, fmt.Errorf("%w: this member's scope is of another configuration than %d", ErrHarnessRpcRefused, state.n)
 		}
 	}
-	scope, err := capture(ctx, member)
-	if err != nil || scope.state != state || scope.owner.identity.SidecarId != local.device {
-		return nil, ErrHarnessRpcRefused
-	}
-	return &requestedSshDevice{local: local, member: member, grant: grant, scope: scope}, nil
 }
 
 // Opens management of the device of name where such a grant stands, else answers that none was requested. permit is the
@@ -210,7 +228,7 @@ func (self *Sidecar) requestedDeviceManagement(ctx context.Context, permit *harn
 		return nil, false, nil
 	}
 	if !permit.current() {
-		return nil, true, ErrHarnessRpcRefused
+		return nil, true, fmt.Errorf("%w: the person's permission is over", ErrHarnessRpcRefused)
 	}
 	session, requested, err := self.openRequestedSshDevice(ctx, permit.capture, name, false, true)
 	if err != nil || session == nil {
@@ -230,9 +248,7 @@ func (self *Sidecar) requestedDeviceManagementBy(ctx context.Context, way *teamA
 	if way == nil {
 		return self.requestedDeviceManagement(ctx, nil, name)
 	}
-	return self.openRequestedSshDevice(ctx, func(ctx context.Context, member Id) (*MemberTeamScope, error) {
-		return self.settleMemberTeamScope(ctx, way.capture, member)
-	}, name, true, false)
+	return self.openRequestedSshDevice(ctx, way.capture, name, true, false)
 }
 
 // Opens management of the device of name, which requestedSshDevice finds with capture. personOnly is the target's.
@@ -257,14 +273,31 @@ func (self *Sidecar) openRequestedSshDevice(ctx context.Context, capture memberT
 		Name: name, DeviceId: id, writer: id, scope: requested.scope, personOnly: personOnly}
 	session, err := self.openRemoteHarnessTarget(ctx, component.current(), target, Id{})
 	if err != nil {
+		if requested.differs(err) {
+			err = fmt.Errorf("%w: %w", &HarnessLinkRefusal{Reason: HarnessLinkConfigBehind}, err)
+		}
 		return nil, true, err
 	}
 	link, ok := session.codec.link.(*sshDeviceLink)
 	if !ok || !sshAgentManagement(link) || link.grant.target != id || !bytes.Equal(requested.grant, link.grant.requested) {
 		session.Close()
-		return nil, true, ErrHarnessRpcRefused
+		return nil, true, fmt.Errorf("%w: the link is under another grant", ErrHarnessRpcRefused)
 	}
 	return session, true, nil
+}
+
+// Whether err, of a sign-in at the device, says that it takes this one's key for nothing, while the grant stands in the
+// newest configuration here. Both judge it by the same rule, so the two have different configurations.
+func (self *requestedSshDevice) differs(err error) bool {
+	if !strings.Contains(err.Error(), sshUnauthenticatedText) {
+		return false
+	}
+	state, at := self.local.registry.current()
+	if state == nil {
+		return false
+	}
+	acl, aclErr := state.Acl()
+	return aclErr == nil && acl.requestedManagement(AclSidecarSubject(self.local.device), AclSidecarSubject(self.device), time.UnixMilli(at), self.grant) != nil
 }
 
 // Get a live list on this verified management link. For another member's

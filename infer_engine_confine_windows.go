@@ -268,13 +268,18 @@ func inferEngineJob() (windows.Handle, error) {
 	return job, nil
 }
 
-// env as a Unicode environment block, SYSTEMROOT added where it names none, as os/exec adds it, from Windows' own
-// directory rather than this process's environment, and the names sorted as CreateProcess asks.
+// env as a Unicode environment block, with what it names none of from Windows' own directory rather than this process's
+// environment, and the names sorted as CreateProcess asks:
+//
+//	SYSTEMROOT    as os/exec adds it
+//	LOCALAPPDATA  without which CreateProcess starts nothing in an AppContainer (ERROR_ENVVAR_NOT_FOUND). Its value here
+//	              doesn't matter: Windows puts the container's own folder in its place
 func inferEngineEnvironmentBlock(env []string) ([]uint16, error) {
 	entries := slices.Clone(env)
-	if !slices.ContainsFunc(entries, func(entry string) bool { return strings.HasPrefix(strings.ToUpper(entry), "SYSTEMROOT=") }) {
-		if root, err := windows.GetSystemWindowsDirectory(); err == nil {
-			entries = append(entries, "SYSTEMROOT="+root)
+	root, rootErr := windows.GetSystemWindowsDirectory()
+	for _, name := range []string{"SYSTEMROOT=", "LOCALAPPDATA="} {
+		if rootErr == nil && !slices.ContainsFunc(entries, func(entry string) bool { return strings.HasPrefix(strings.ToUpper(entry), name) }) {
+			entries = append(entries, name+root)
 		}
 	}
 	sort.SliceStable(entries, func(i int, j int) bool {

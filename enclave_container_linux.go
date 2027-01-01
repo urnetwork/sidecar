@@ -144,9 +144,9 @@ type enclaveContainerLinuxSystem struct {
 var errEnclaveContainerThread = errors.New("the thread stays in the container's network namespace")
 
 // Makes the processes that end with the daemon (Pdeathsig) on one thread of its own. The kernel ties that end to the
-// thread that made a process, not to the daemon, and Go ends a thread whose goroutine ends while locked to it, as
-// enclavePrivateThread's does: made on any other thread, a running container or command could end with someone else's
-// work. The zero value is ready. Safe for concurrent use, one start at a time.
+// thread that made a process, not to the daemon, and Go ends a thread whose goroutine ends while locked to it
+// (goOnEndingThread), as enclavePrivateThread's does: made on any other thread, a running container or command could end
+// with someone else's work. The zero value is ready. Safe for concurrent use, one start at a time.
 type enclaveContainerStarter struct {
 	stateLock sync.Mutex
 	// nil before the first start, and once its thread was given up
@@ -159,16 +159,16 @@ func (self *enclaveContainerStarter) start(work func() error) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.starts == nil {
-		self.starts = make(chan func() bool)
-		go func(starts <-chan func() bool) {
-			// never unlocked: no other goroutine gets this thread
-			runtime.LockOSThread()
+		starts := make(chan func() bool)
+		self.starts = starts
+		// never unlocked: no other goroutine gets this thread
+		goOnEndingThread(func() {
 			for start := range starts {
 				if !start() {
 					return
 				}
 			}
-		}(self.starts)
+		})
 	}
 	var err error
 	done := make(chan struct{})
@@ -689,14 +689,13 @@ func (self *enclaveContainerLinuxSystem) ConfigureNetwork(ctx context.Context, l
 // thread that cannot return ends with its goroutine and serves nothing else.
 func enclaveContainerInNetns(leaderPid int, work func() error) error {
 	errs := make(chan error, 1)
-	go func() {
-		runtime.LockOSThread()
+	goOnEndingThread(func() {
 		err := enclaveContainerThreadInNetns(leaderPid, work)
 		if !errors.Is(err, errEnclaveContainerThread) {
 			runtime.UnlockOSThread()
 		}
 		errs <- err
-	}()
+	})
 	return <-errs
 }
 

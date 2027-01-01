@@ -48,7 +48,7 @@ func (self *memberSearchSource) mailScan(ctx context.Context, repo Id, ref Id, k
 	if err != nil || main != ref {
 		return nil, err
 	}
-	join, held := self.mailJoin(), self.heldMail(repo)
+	join, held := self.mailJoin(), self.heldMail(ctx, repo)
 	if join == nil || held == nil {
 		return nil, nil
 	}

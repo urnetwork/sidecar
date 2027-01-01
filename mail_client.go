@@ -1440,51 +1440,76 @@ func (self *MailClient) Aliases(ctx context.Context) ([]*MailAddressLookup, erro
 	return config.Addresses()
 }
 
-// The verified group inboxes for the MCP recipient guard. An unreadable record leaves a general repo unclassified.
+// The verified group inboxes, for the MCP recipient guard and for the room that the network's mail indexer needs. An
+// unreadable record leaves a general repo unclassified.
+//
+// Each pass of the mail component binds the client again, and anybody's statement may move the log, while this reads.
+// What was read is then no state's that stands, though nothing of it is unknown: it is read again under the newest one,
+// within ctx and EnableBindTimeout, and answered only where one state stood from its first look to its last. Past that
+// bound the last reading's error, ErrMailConfigNotSynced for none, and at once where the state that stands can't say.
 func (self *Sidecar) MailGroupInboxes(ctx context.Context) (map[Id]bool, error) {
 	mail, err := self.Mail()
 	if err != nil {
 		return nil, err
 	}
+	began := mail.clock.Now()
+	for {
+		groups, moved, err := self.readMailGroupInboxes(ctx, mail)
+		if !moved {
+			return groups, err
+		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
+		if mail.settings.EnableBindTimeout <= mail.clock.Now().Sub(began) {
+			if err == nil {
+				err = ErrMailConfigNotSynced
+			}
+			return nil, err
+		}
+	}
+}
+
+// One reading of MailGroupInboxes, which has no groups where it has an error or moved. moved where the policy, the
+// binding or mailcfg's reader was replaced while it ran, an error then being perhaps only that of a reader which the new
+// binding closed.
+func (self *Sidecar) readMailGroupInboxes(ctx context.Context, mail *MailClient) (groups map[Id]bool, moved bool, returnErr error) {
 	binding, _, state, err := mail.state()
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	follower := self.ConfigFollower()
 	if follower == nil {
-		return nil, ErrMailConfigNotSynced
+		return nil, false, ErrMailConfigNotSynced
 	}
 	engine, _ := follower.StandingPolicy()
 	if engine != binding.Engine {
-		return nil, ErrMailConfigNotSynced
+		return nil, false, ErrMailConfigNotSynced
 	}
 	for _, repo := range state.Rows().GetRepos() {
 		if repo.GetKind() == protocol.RepoKind_REPO_KIND_MAILCFG && mailRepoStands(repo) && !mailRepoNetworkConfig(repo) {
 			// The network mailcfg alone cannot rule out a group in a Team scope's mailcfg.
-			return nil, ErrMailConfigNotSynced
+			return nil, false, ErrMailConfigNotSynced
 		}
 	}
 	config, err := mail.mailConfig()
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	if err := config.Sync(ctx); err != nil {
-		return nil, err
-	}
-	groups, err := config.groupInboxes(state.Rows().GetRepos())
-	if err != nil {
-		return nil, err
+	err = config.Sync(ctx)
+	if err == nil {
+		groups, err = config.groupInboxes(state.Rows().GetRepos())
 	}
 	standing, _ := follower.StandingPolicy()
-	if standing != engine || engine.State() != state {
-		return nil, ErrMailConfigNotSynced
+	moved = standing != engine || engine.State() != state || func() bool {
+		mail.stateLock.Lock()
+		defer mail.stateLock.Unlock()
+		return mail.binding != binding || mail.config != config
+	}()
+	if err != nil || moved {
+		return nil, moved, err
 	}
-	mail.stateLock.Lock()
-	defer mail.stateLock.Unlock()
-	if mail.binding != binding || mail.config != config {
-		return nil, ErrMailConfigNotSynced
-	}
-	return groups, nil
+	return groups, false, nil
 }
 
 // What CreateAlias creates.

@@ -13,7 +13,8 @@ import (
 )
 
 // The ordinary DTO still crosses the stock catalog. This synthetic content responder has no signed local
-// document proof, even when it uses the same identifier shape as FL-4's enrolled index (QD-2160).
+// document proof, even when it uses the same identifier shape as FL-4's enrolled index (QD-2160). What is delivered has
+// its ids as every tool writes them. The withheld document ids have the 32 digits that the index keeps.
 func TestMcpDeliversOrdinarySearchMetadata(t *testing.T) {
 	const version = "2025-11-25"
 	const hitId = "dGVzdC1zdXJ2ZXktaGl0IQ"
@@ -23,14 +24,14 @@ func TestMcpDeliversOrdinarySearchMetadata(t *testing.T) {
 		credential bool
 		unproven   bool
 	}{
-		{name: "ordinary_repeated_bytes", docKey: "01020304010203040102030401020304"},
+		{name: "ordinary_repeated_bytes", docKey: sidecar.ToolIdTextOf("01020304010203040102030401020304")},
 		{name: "ordinary_opaque_id", docKey: "91b4c7a6d850fe320b2e41c05893fa76", unproven: true},
 		{name: "synthetic_credential", docKey: "01020304010203040102030401020304", credential: true},
 		{name: "unproven_with_credential", docKey: "91b4c7a6d850fe320b2e41c05893fa76", credential: true, unproven: true},
 	} {
 		hit := &sidecar.SearchToolHit{
-			HitId: hitId, RepoId: (sidecar.Id{1}).String(), Network: (sidecar.Id{2}).String(),
-			Ref: (sidecar.Id{3}).String(), Doc: sidecar.SearchToolDoc{Type: "entry", Key: row.docKey},
+			HitId: hitId, Repo: "id:" + (sidecar.Id{1}).String(), Network: (sidecar.Id{2}).String(),
+			RefId: (sidecar.Id{3}).String(), Doc: sidecar.SearchToolDoc{Type: "entry", Key: row.docKey},
 			Version: 4, Time: "2026-11-05T07:12:09Z", Kind: "claim", Match: "confirmed", By: "field",
 			Partition: "current", Trust: "own", Source: "content",
 			Fields:  map[string]string{"title": "Sanderling survey", "writer": (sidecar.Id{4}).String()},
@@ -41,12 +42,12 @@ func TestMcpDeliversOrdinarySearchMetadata(t *testing.T) {
 			hit.Snippet = string(testToolCredential)
 		}
 		search := &testMcpSearchDelivery{
-			hit: hit, agent: sidecar.EvsKeyId(sidecar.Id{5}), member: (sidecar.Id{6}).String(),
+			hit: hit, agent: (sidecar.Id{5}).String(), member: (sidecar.Id{6}).String(),
 		}
 		search.answer = func(_ context.Context, _ *sidecar.SearchToolEnv, _ *sidecar.SearchToolArgs) (*sidecar.SearchToolResult, error) {
 			return &sidecar.SearchToolResult{
 				Hits: []*sidecar.SearchToolHit{hit}, Coverage: []*sidecar.SearchToolCoverage{{
-					RepoId: hit.RepoId, RefId: hit.Ref, State: "searched",
+					Repo: hit.Repo, RefId: hit.RefId, State: "searched",
 				}},
 				Counts: sidecar.SearchToolCounts{Confirmed: 1, Repos: 1},
 				Status: sidecar.SearchToolStatus{Complete: true, Trust: "own"},
@@ -88,8 +89,8 @@ func TestMcpDeliversOrdinarySearchMetadata(t *testing.T) {
 			var result sidecar.SearchToolResult
 			if err := json.Unmarshal(data, &result); err != nil || !result.Status.Complete ||
 				len(result.Hits) != 1 || result.Counts.Confirmed != 1 || len(result.Coverage) != 1 ||
-				result.Coverage[0] == nil || result.Coverage[0].RepoId != hit.RepoId ||
-				result.Coverage[0].RefId != hit.Ref || result.Coverage[0].State != "searched" {
+				result.Coverage[0] == nil || result.Coverage[0].Repo != hit.Repo ||
+				result.Coverage[0].RefId != hit.RefId || result.Coverage[0].State != "searched" {
 				return nil
 			}
 			return result.Hits[0]

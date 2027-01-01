@@ -1116,6 +1116,35 @@ func TestCaseCloseRecordTellsAStatedEntryFromOneOnItsOwnTime(t *testing.T) {
 	}
 }
 
+// An entry that may stand anywhere must still be there, as often as the case says, and leaves the others their order.
+func TestCaseCloseRecordHoldsAnEntryAnywhere(t *testing.T) {
+	entry := func(kind string, key string) *CaseRecordEntry {
+		return &CaseRecordEntry{Kind: kind, Key: key, Verify: func(ctx context.Context) error { return nil }}
+	}
+	first, second, own := entry("run", "1"), entry("run", "2"), entry("repo", "by phone")
+	for _, check := range []struct {
+		name    string
+		entries []*CaseRecordEntry
+		wants   []string
+	}{
+		{"where the case says it", []*CaseRecordEntry{first, own, second}, nil},
+		{"before the others", []*CaseRecordEntry{own, first, second}, nil},
+		{"after the others", []*CaseRecordEntry{first, second, own}, nil},
+		{"not there", []*CaseRecordEntry{first, second}, []string{"holds [run 1, run 2], want [run 1, repo by phone, run 2]"}},
+		{"twice", []*CaseRecordEntry{own, first, second, own}, []string{"holds [repo by phone, run 1, run 2, repo by phone], want [run 1, repo by phone, run 2]"}},
+		{"the others out of their order", []*CaseRecordEntry{second, own, first}, []string{"holds [run 2, repo by phone, run 1], want [run 1, repo by phone, run 2]"}},
+	} {
+		recorder := caseCloseOf(t, caseTestSettings(), CaseCheckRecord, func(caseClose *CaseClose) {
+			record := caseClose.Records().Add("vault", func(ctx context.Context) ([]*CaseRecordEntry, error) { return check.entries, nil })
+			record.Holds("run", "1")
+			record.HoldsAnywhere("repo", "by phone")
+			record.Holds("run", "2")
+			caseClose.TurnOn(CaseCheckRecord)
+		})
+		requireCaseErrors(t, check.name, recorder, check.wants...)
+	}
+}
+
 func TestCaseCloseRecordHoldsNothingOnlyWhereTheCaseSaysWhy(t *testing.T) {
 	verified := func(ctx context.Context) error { return nil }
 	run := &CaseRecordEntry{Kind: "run", Key: "1", Verify: verified}

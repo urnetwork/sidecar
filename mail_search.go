@@ -10,8 +10,9 @@
 //	sync      the table is read by Sync, every month the mailbox holds through the same stores the list reads, before
 //	          a search starts and never because a query chose a message, so what a search asks shows evs nothing
 //	          (I-19). A sync inside RefreshInterval of the last reads nothing unless Invalidate said a write landed. The
-//	          interval says when a search that starts has the table read again, and ends none that is under way: its
-//	          cursor lives as long as any other's (QD-1718), and ends once a write lands or a sync reads another table.
+//	          interval says when a search that starts has the table read again, which is judged once, as it starts, and
+//	          ends none that is under way: its cursor lives as long as any other's (QD-1718), and ends once a write
+//	          lands or a sync reads another table.
 //	          A message past MessageMaxCount, oldest months first, and a message of a month a sync could not read,
 //	          joins as unknown and stays, as search_join.go says of a message the device holds no i/ entry for
 //	search    MailClient.Search runs one search on the bound engine (MailBinding.Search, which *Sidecar answers) over
@@ -135,8 +136,10 @@ type MailSearchJoin struct {
 	groupIds []Id
 	synced   bool
 	syncedAt time.Time
-	// a write landed since the last sync
+	// a write landed since the last sync began
 	stale bool
+	// the last sync passed over what only the store's holder, away, can give, so the next one reads again
+	away bool
 	// messages the last sync left out past MessageMaxCount, and the newest month among them, 0 for none
 	leftOut      int
 	leftOutMonth MailYearMonth
@@ -182,9 +185,17 @@ func (self *MailSearchJoin) Invalidate() {
 
 // Whether the table still answers a search that starts now.
 func (self *MailSearchJoin) fresh() bool {
+	return self.start() != nil
+}
+
+// The table for a search that starts now: nil where it is past its age or a write landed since it was read.
+func (self *MailSearchJoin) start() *mailSearchTable {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.synced && !self.stale && self.clock.Now().Sub(self.syncedAt) < self.settings.RefreshInterval
+	if !self.standsWithLock() || self.settings.RefreshInterval <= self.clock.Now().Sub(self.syncedAt) {
+		return nil
+	}
+	return &mailSearchTable{join: self, repoIds: append([]Id{self.reader.args.MailboxId}, self.groupIds...), revision: self.revision}
 }
 
 // Whether the table still answers a search that has started: no write that this device heard of ended it, however old
@@ -192,7 +203,35 @@ func (self *MailSearchJoin) fresh() bool {
 func (self *MailSearchJoin) stands() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.synced && !self.stale
+	return self.standsWithLock()
+}
+
+// stands, for a caller that holds stateLock.
+func (self *MailSearchJoin) standsWithLock() bool {
+	return self.synced && !self.stale && !self.away
+}
+
+// Whether a write landed since the last whole read began, so that another read finds what that one didn't.
+func (self *MailSearchJoin) overtaken() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.synced && self.stale
+}
+
+// What the join answered as a search started: a landed write and a sync that reads another table end it, and the
+// table's age and a sync that reads the same do not (QD-1718).
+type mailSearchTable struct {
+	join *MailSearchJoin
+	// the mailbox, then the group repos its references name
+	repoIds  []Id
+	revision uint64
+}
+
+// Whether the join still answers the same.
+func (self *mailSearchTable) stands() bool {
+	self.join.stateLock.Lock()
+	defer self.join.stateLock.Unlock()
+	return self.join.revision == self.revision && self.join.standsWithLock()
 }
 
 // Reads the table: every month's i/, r/ and f/, whatever any search asks. A failed read keeps the table as it was
@@ -208,7 +247,7 @@ func (self *MailSearchJoin) Sync(ctx context.Context) error {
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.synced = self.synced && !self.stale
+		self.synced = self.standsWithLock()
 		self.stale = false
 	}()
 	self.reader.Invalidate()
@@ -282,7 +321,7 @@ func (self *MailSearchJoin) Sync(ctx context.Context) error {
 	}
 	self.months, self.groupIds, self.leftOut, self.sentTo = months, groupIds, leftOut, sentTo
 	self.leftOutMonth, self.unreadGroupIds, self.scans = leftOutMonth, slices.Compact(unreadGroupIds), nil
-	self.synced, self.syncedAt, self.stale = true, self.clock.Now(), self.stale || away
+	self.synced, self.syncedAt, self.away = true, self.clock.Now(), away
 	return nil
 }
 

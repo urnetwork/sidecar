@@ -50,7 +50,7 @@ func TestIndexerMailboxSearchRemoteView(t *testing.T) {
 		}
 	}
 	repo := mailbox()
-	source.holdMailbox(repo, state, witness)
+	source.holdMailbox(t.Context(), repo, state, witness)
 	if witness == nil || repo.Refs[0].Unbuilt || !repo.Refs[1].Unbuilt || !repo.valid() {
 		t.Fatal("the signed owner seat did not preserve held refs alone")
 	}
@@ -68,14 +68,14 @@ func TestIndexerMailboxSearchRemoteView(t *testing.T) {
 	} {
 		altered := mailbox()
 		change(altered)
-		source.holdMailbox(altered, state, witness)
+		source.holdMailbox(t.Context(), altered, state, witness)
 		if !altered.Refs[0].Unbuilt {
 			t.Fatal("unheld or unrelated mailbox became searchable")
 		}
 	}
 	for _, disallowed := range []memberSearchMailboxSeat{nil, server.mailboxSeat(state, guest, world.net.owner.sidecarId, world.mailbox)} {
 		local := mailbox()
-		source.holdMailbox(local, state, disallowed)
+		source.holdMailbox(t.Context(), local, state, disallowed)
 		if !local.Refs[0].Unbuilt {
 			t.Fatal("local or non-owner query borrowed the seat")
 		}
@@ -148,7 +148,7 @@ func TestIndexerMailboxSearchOutlastsConfigEntriesAboutSomethingElse(t *testing.
 		Readable: true, ReceiptRequired: true, valid: func() bool { return true },
 		Refs: []*SearchScopeRef{{Default: true}},
 	}
-	source.holdMailbox(repo, state, server.mailboxSeat(state, guest, world.net.sponsorDevice.sidecarId, world.mailbox))
+	source.holdMailbox(t.Context(), repo, state, server.mailboxSeat(state, guest, world.net.sponsorDevice.sidecarId, world.mailbox))
 	if repo.Refs[0].Unbuilt || !repo.valid() {
 		t.Fatal("the seated guest serves no search")
 	}

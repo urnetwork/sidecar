@@ -30,6 +30,12 @@ type LocalEvsJobSettings struct {
 	// The wait before a sweep's pass looks at the clock check again while it is unsure: 10 s. A store that has just
 	// opened is sure a second later; after a step the check holds for an hour or more (storage_clock.go).
 	SweepClockWait time.Duration
+	// The wait before a dry run looks at the clock check again that has not measured yet: 500 ms. It measures a second
+	// after the store opens, and a person waits for the answer.
+	PreviewClockWait time.Duration
+	// How long after the store's open a dry run waits so: 5 s. A clock that is still unknown then is one the OS says is
+	// not synchronized, and a dry run fails on it as it does after a step, for its person to try again later.
+	PreviewClockOpenTimeout time.Duration
 	// The number of durable heads one startup copy recovery job checks.
 	EpochRecoveryPageCount int
 }
@@ -37,14 +43,16 @@ type LocalEvsJobSettings struct {
 // Uses the same daily maintenance intervals as the hosted chains.
 func DefaultLocalEvsJobSettings() *LocalEvsJobSettings {
 	return &LocalEvsJobSettings{
-		LeaseSweepInterval:     24 * time.Hour,
-		ReconcileInterval:      24 * time.Hour,
-		ReconcileRetryInterval: 1 * time.Minute,
-		DropScanInterval:       24 * time.Hour,
-		DropHintCount:          10000,
-		DropHintRetry:          10 * time.Second,
-		SweepClockWait:         10 * time.Second,
-		EpochRecoveryPageCount: 128,
+		LeaseSweepInterval:      24 * time.Hour,
+		ReconcileInterval:       24 * time.Hour,
+		ReconcileRetryInterval:  1 * time.Minute,
+		DropScanInterval:        24 * time.Hour,
+		DropHintCount:           10000,
+		DropHintRetry:           10 * time.Second,
+		SweepClockWait:          10 * time.Second,
+		PreviewClockWait:        500 * time.Millisecond,
+		PreviewClockOpenTimeout: 5 * time.Second,
+		EpochRecoveryPageCount:  128,
 	}
 }
 
@@ -56,7 +64,7 @@ type localEvsJob struct {
 
 // Starts the same job chains a hosted taskworker runs, within this store's task queue.
 func (self *LocalEvs) registerJobs(ctx context.Context, host *sidecar.ServiceHost, settings *LocalEvsJobSettings, deps LocalEvsDeps, authState *AclEvsAuthState) error {
-	if settings.LeaseSweepInterval <= 0 || settings.ReconcileInterval <= 0 || settings.ReconcileRetryInterval <= 0 || settings.DropScanInterval <= 0 || settings.DropHintCount <= 0 || settings.DropHintRetry <= 0 || settings.SweepClockWait <= 0 || settings.EpochRecoveryPageCount <= 0 {
+	if settings.LeaseSweepInterval <= 0 || settings.ReconcileInterval <= 0 || settings.ReconcileRetryInterval <= 0 || settings.DropScanInterval <= 0 || settings.DropHintCount <= 0 || settings.DropHintRetry <= 0 || settings.SweepClockWait <= 0 || settings.PreviewClockWait <= 0 || settings.PreviewClockOpenTimeout <= 0 || settings.EpochRecoveryPageCount <= 0 {
 		return errors.New("local evs needs positive maintenance intervals, a drop hint queue, and an epoch recovery page size")
 	}
 	clock := host.ClockOrReal()
@@ -141,7 +149,7 @@ func (self *LocalEvs) registerJobs(ctx context.Context, host *sidecar.ServiceHos
 		}},
 	}
 	if self.settings.InstanceFormat == sidecar.EvsRepoFormat2 {
-		drop, err := self.localDropTask(host, settings.DropScanInterval, deps, segmentBusy)
+		drop, err := self.localDropTask(host, settings, deps, segmentBusy)
 		if err != nil {
 			return err
 		}
@@ -265,7 +273,7 @@ func (self *LocalEvs) recoverEpochCopies(ctx context.Context, host *sidecar.Serv
 }
 
 // Builds one drop worker for this store, including its daily scan and each repo's preview and deletion work.
-func (self *LocalEvs) localDropTask(host *sidecar.ServiceHost, scanInterval time.Duration, deps LocalEvsDeps, segmentBusy func(context.Context, string) bool) (sidecar.TaskFunction, error) {
+func (self *LocalEvs) localDropTask(host *sidecar.ServiceHost, settings *LocalEvsJobSettings, deps LocalEvsDeps, segmentBusy func(context.Context, string) bool) (sidecar.TaskFunction, error) {
 	dropSettings := self.settings.Drop
 	resolver, err := NewDropResolve(host, &DropResolveDeps{Settings: dropSettings, EvsSettings: self.settings, Log: deps.Log})
 	if err != nil {
@@ -284,14 +292,29 @@ func (self *LocalEvs) localDropTask(host *sidecar.ServiceHost, scanInterval time
 		Locks: NewAclDropLocks(self.gate), Format2: self.format2, Holds: self.holds,
 		SegmentClusterBusy: segmentBusy, OwnStore: true, Settings: dropSettings, EvsSettings: self.settings, Log: deps.Log,
 	}
-	previews, err := NewDropPreviews(host, &DropPreviewDeps{Resolver: resolver, Marker: marker, EvsSettings: self.settings, Log: deps.Log})
+	clock := host.ClockOrReal()
+	openedAt := clock.Now()
+	// A store's clock check is unsure as it opens, until its second reading. A dry run asked for by then waits for that
+	// one, and is not run before: a person who asks just after their device started has an answer a moment later. After a
+	// step, which has a size, the check holds for an hour or more, and the dry run fails at once.
+	previewWait := func() time.Time {
+		if host.ClockCheck == nil || host.ClockCheck.Sure() {
+			return time.Time{}
+		}
+		now := clock.Now()
+		if _, known := host.ClockCheck.Offset(); known || settings.PreviewClockOpenTimeout <= now.Sub(openedAt) {
+			return time.Time{}
+		}
+		return now.Add(settings.PreviewClockWait)
+	}
+	previews, err := NewDropPreviews(host, &DropPreviewDeps{Resolver: resolver, Marker: marker, WaitUntil: previewWait, EvsSettings: self.settings, Log: deps.Log})
 	if err != nil {
 		return nil, err
 	}
 	return func(ctx context.Context, args []byte) error {
 		if len(args) == 0 {
 			now := host.ClockOrReal().Now()
-			if err := host.Tasks.Schedule(ctx, localEvsJobStart(EvsDropTaskName, now.Add(scanInterval))); err != nil {
+			if err := host.Tasks.Schedule(ctx, localEvsJobStart(EvsDropTaskName, now.Add(settings.DropScanInterval))); err != nil {
 				return err
 			}
 			return queueLocalDropRepos(ctx, host, now, dropSettings.ListLimit)

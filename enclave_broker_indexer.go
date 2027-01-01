@@ -9,7 +9,8 @@
 //	        server finds for itself that the enclave was approved and that incarnation let in
 //	size    the mailboxes the signed config names: one of each member, whose new mail the indexer receives whether they
 //	        granted it anything or not, and each group's. Mail config that does not read gives no quote, since a count
-//	        that is too low sells a room that cannot hold the mail
+//	        that is too low sells a room that cannot hold the mail. One that moved while it was read is read again
+//	        (Sidecar.MailGroupInboxes)
 //	price   the price list's hour for that room, its average month, and the 30 days it sets aside unless the person
 //	        declines that, which the balance must hold
 //	store   never. A Community network's indexer holds its store, on a volume that outlives the incarnation, and the
