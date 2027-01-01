@@ -246,7 +246,7 @@ func (self *RestorePoints) NoteEvent(ctx context.Context, network McpNetwork, ne
 	}
 	root := point.Root()
 	self.noteActivity(root, activity)
-	scan, err := point.scan(ctx, seq, now)
+	scan, err := point.scan(ctx, seq, now, false)
 	if err != nil {
 		return nil, err
 	}
@@ -290,12 +290,16 @@ func (self *RestorePoints) ToolInFlight(networkId sidecar.Id, runId sidecar.Id) 
 	now := self.clock.Now()
 	point.stateLock.Lock()
 	defer point.stateLock.Unlock()
+	return point.toolInFlightWithLock(now)
+}
+
+func (self *RestorePoint) toolInFlightWithLock(now time.Time) bool {
 	inFlight := false
-	for toolUseId, started := range point.inFlight {
-		if now.Before(started.Add(self.settings.RestoreHoldTimeout)) {
+	for toolUseId, started := range self.inFlight {
+		if now.Before(started.Add(self.points.settings.RestoreHoldTimeout)) {
 			inFlight = true
 		} else {
-			delete(point.inFlight, toolUseId)
+			delete(self.inFlight, toolUseId)
 		}
 	}
 	return inFlight
@@ -307,14 +311,60 @@ func (self *RestorePoints) Scan(ctx context.Context, networkId sidecar.Id, runId
 	if !ok {
 		return nil, ErrRestorePathUnknown
 	}
-	return point.scan(ctx, self.takeSeq(), self.clock.Now())
+	return point.scan(ctx, self.takeSeq(), self.clock.Now(), false)
+}
+
+// The run's point scans now for a file event; nil where a tool call of the run is under way, whose own PostToolUse
+// attributes what it changes.
+func (self *RestorePoints) ScanIdle(ctx context.Context, networkId sidecar.Id, runId sidecar.Id) (*RestoreScan, error) {
+	point, ok := self.Point(networkId, runId)
+	if !ok {
+		return nil, ErrRestorePathUnknown
+	}
+	return point.scan(ctx, self.takeSeq(), self.clock.Now(), true)
+}
+
+// Begins a scan, and answers what ends it; false where isIdle asks for no tool call under way and one is. A call that
+// begins from here on waits for the end (waitScan), so the scan never finds what that call changes. The scan lock is held.
+func (self *RestorePoint) beginScan(now time.Time, isIdle bool) (func(), bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if isIdle && self.toolInFlightWithLock(now) {
+		return nil, false
+	}
+	done := make(chan struct{})
+	self.scanDone = done
+	return func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.scanDone = nil
+		close(done)
+	}, true
+}
+
+// Returns once the scan under way is done, or with ctx's error.
+func (self *RestorePoint) waitScan(ctx context.Context) error {
+	done := func() <-chan struct{} {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.scanDone
+	}()
+	if done == nil {
+		return nil
+	}
+	return waitFollower(ctx, done)
 }
 
 // §16.7's scan: each candidate path's state now against what the ledger last knew, each change attributed over
-// (LastScanSeq, seq], the ledger then written.
-func (self *RestorePoint) scan(ctx context.Context, seq uint64, now time.Time) (*RestoreScan, error) {
+// (LastScanSeq, seq], the ledger then written. Nil where isIdle asks for no tool call under way and one is.
+func (self *RestorePoint) scan(ctx context.Context, seq uint64, now time.Time, isIdle bool) (*RestoreScan, error) {
 	self.scanLock.Lock()
 	defer self.scanLock.Unlock()
+	end, ok := self.beginScan(now, isIdle)
+	if !ok {
+		return nil, nil
+	}
+	defer end()
 	testHookBarrier("restore.scan.before", self.runId.String())
 	defer testHookBarrier("restore.scan.after", self.runId.String())
 	fromSeq, fromMillis, lastHead, foreign, noRepo := func() (uint64, int64, string, bool, bool) {
