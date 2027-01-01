@@ -171,6 +171,7 @@ func harnessReadMemory(read *MemberHarnessConfigRead) (*HarnessMemory, error) {
 	}
 	memory.Vault, memory.Version, memory.OlderBelow, memory.PassedOver = read.VaultId, read.Version, read.OlderBelow, read.PassedOverDevices
 	memory.isNotRead = read.Source == MemberHarnessConfigSourceNotReadToEnd
+	memory.Disabled = memory.Disabled || read.isMemoryOff
 	for _, entry := range memory.Entries {
 		if entry.Id == (Id{}) || entry.Run == (Id{}) || entry.Source == "" || strings.TrimSpace(entry.Text) == "" {
 			return nil, errHarnessMemoryInvalid

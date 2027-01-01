@@ -43,6 +43,18 @@ func TestStagedFirstBrowserServices(t *testing.T) {
 	world.Fakes().Quota.SetLimits(connect.Id(network), &sidecar.QuotaLimits{
 		Tier: tier, Limits: map[string]int64{"evs_read_receipts_per_repo_day": 256},
 	})
+	if tier == "free" {
+		// the network's log is in the browser's own store, and its devices find each other's by the sockets service,
+		// which a restore asks before it ends the lost devices' sign-ins: nobody else serves this network's store
+		api.SetLocalStore(network, true)
+		api.ServeService("sockets", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != "POST" || r.URL.Path != "/socket/listeners" {
+				http.NotFound(w, r)
+				return
+			}
+			stagedBrowserReply(w, &sidecar.SocketListenersResult{Listeners: []*sidecar.SocketListenersEntry{}})
+		}))
+	}
 	push, err := world.HintWriter()
 	if err != nil {
 		t.Fatal(err)
