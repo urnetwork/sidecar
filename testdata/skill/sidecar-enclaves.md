@@ -44,7 +44,7 @@ Remote inventory, management and lifecycle controls depend on what the session e
 Treat a missing or refused control as unavailable. When remote management is available, a tainted run's
 prompt into an enclave that reaches out waits for approval.
 
-In the lifecycle design, an agent's request to create, start or delete a provider-managed enclave requires
-the person's approval. Leave a stop from a tainted run to the person. Stopping ends the running incarnation
-and its scratch disk. The network indexer's lifecycle belongs to authorized people. The person manages a
-customer-cloud enclave's lifecycle in their own cloud account.
+An agent's request to create, start or delete a provider-managed enclave requires the person's approval.
+Leave a stop from a tainted run to the person. Stopping ends the running incarnation and its scratch disk.
+The network indexer's lifecycle belongs to authorized people. The person manages a customer-cloud enclave's
+lifecycle in their own cloud account.
