@@ -20,6 +20,8 @@ type testUrGitDevice struct {
 	ctx     context.Context
 	running *sidecar.Sidecar
 	client  *sidecar.DaemonClient
+	// Where its daemon answers.
+	socketPath string
 }
 
 // Starts device's daemon with the git methods ur daemon registers, and more's. What the device files goes the daemon's
@@ -27,8 +29,9 @@ type testUrGitDevice struct {
 func newTestUrGitDevice(t *testing.T, world *testUrFollowWorld, running *sidecar.Sidecar, more ...func(target urDaemonTarget) []*sidecar.DaemonMethod) *testUrGitDevice {
 	t.Helper()
 	networkId, directory := world.networks[0].NetworkId(), shortTestDirectory(t)
+	socketPath := filepath.Join(directory, "s")
 	daemon, err := sidecar.NewDaemon(context.Background(), &sidecar.DaemonSettings{
-		Instance: "test", StateDirectory: directory, SocketPath: filepath.Join(directory, "s"), Local: sidecar.DefaultSidecarSettings().LocalSettings, Ingest: sidecartest.IngestFrom(os.Getpid()),
+		Instance: "test", StateDirectory: directory, SocketPath: socketPath, Local: sidecar.DefaultSidecarSettings().LocalSettings, Ingest: sidecartest.IngestFrom(os.Getpid()),
 		Version: sidecar.Version, Labels: &testUrGitLabels{networkId: networkId}, LabelRoot: "sidecartest.example",
 	})
 	if err != nil {
@@ -56,12 +59,12 @@ func newTestUrGitDevice(t *testing.T, world *testUrFollowWorld, running *sidecar
 		daemon.Close()
 		<-done
 	})
-	client, err := sidecar.DialDaemon(world.ctx, filepath.Join(directory, "s"), &sidecar.DaemonHello{Mode: sidecar.DaemonModeControl, Version: sidecar.Version})
+	client, err := sidecar.DialDaemon(world.ctx, socketPath, &sidecar.DaemonHello{Mode: sidecar.DaemonModeControl, Version: sidecar.Version})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { client.Close() })
-	return &testUrGitDevice{t: t, ctx: world.ctx, running: running, client: client}
+	return &testUrGitDevice{t: t, ctx: world.ctx, running: running, client: client, socketPath: socketPath}
 }
 
 // Asks for a repository of that name, as ur repo create does.
