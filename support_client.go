@@ -62,9 +62,78 @@ import (
 // What a support surface answers with the release's switch off, or the client gone.
 var ErrSupportUnavailable = errors.New("support is not available in this release: reach support through the app's form")
 
-// The approved message's step from waiting to on its way has no known outcome. It stands in the outbox, whose pass tries
-// the step again under the same approval, so it never goes twice.
-var ErrSupportSendUncertain = errors.New("support: it isn't known yet whether the approved message is on its way: look in the outbox before you send it again")
+// What a support surface answers when another step, a read of the network's log say, held a lock of the support store's
+// scope through every try the settings give (ScopeAttemptCount), or when the enrollment, its store or its config changed
+// during the call: nothing was done, and the next call says what holds. It is an ErrSupportUnavailable in words of its
+// own, since that error's say that no later try helps.
+var ErrSupportBusy error = supportBusyError{}
+
+// ErrSupportBusy's type, which has words of its own and is an ErrSupportUnavailable all the same.
+type supportBusyError struct{}
+
+// The words that the apps and ur show.
+func (self supportBusyError) Error() string {
+	return "this device's settings couldn't be checked just now, so nothing was done: try again"
+}
+
+// The error whose callers this one reaches too.
+func (self supportBusyError) Unwrap() error {
+	return ErrSupportUnavailable
+}
+
+// ErrSupportUnavailable or ErrSupportBusy with why, for this device's log alone: its words stay that error's, which the
+// apps and ur show.
+type supportUnavailableError struct {
+	shown  error
+	reason string
+}
+
+// The words of the error it stands for.
+func (self *supportUnavailableError) Error() string {
+	return self.shown.Error()
+}
+
+// The error it stands for, whose callers this one reaches too.
+func (self *supportUnavailableError) Unwrap() error {
+	return self.shown
+}
+
+// Refuses as ErrSupportUnavailable for reason, a fixed text that names nothing of a message.
+func supportUnavailable(reason string) error {
+	return &supportUnavailableError{shown: ErrSupportUnavailable, reason: reason}
+}
+
+// Refuses as ErrSupportBusy, once the last try met a held lock too.
+func supportBusy() error {
+	return supportMoved("another step held the support store throughout")
+}
+
+// Refuses as ErrSupportBusy for reason, what changed since the call took its scope.
+func supportMoved(reason string) error {
+	return &supportUnavailableError{shown: ErrSupportBusy, reason: reason}
+}
+
+// The error of a step whose message stands in the outbox already, where a pass goes on with it: ErrSupportBusy leaves
+// the message's way unknown, since "try again" would send it twice.
+func supportStoredError(err error) error {
+	if errors.Is(err, ErrSupportBusy) {
+		return ErrSupportSendUncertain
+	}
+	return err
+}
+
+// What a log says of err, one that is ErrSupportUnavailable: its reason, else its own words.
+func supportUnavailableReason(err error) string {
+	var unavailable *supportUnavailableError
+	if errors.As(err, &unavailable) {
+		return unavailable.reason
+	}
+	return err.Error()
+}
+
+// A message's step from waiting to on its way has no known outcome, its approval's use or an ErrSupportBusy. It
+// stands in the outbox, whose pass tries the step again, under the same approval where it has one, so it never goes twice.
+var ErrSupportSendUncertain = errors.New("support: it isn't known yet whether the message is on its way: look in the outbox before you send it again")
 
 // The scan that keeps secrets and what the person hides out of a message cannot run, on a redaction list that does not
 // read, say: nothing was sent, and no confirmation stands in for it.
@@ -539,6 +608,26 @@ func (self *SupportClient) refuse(args *SupportSendArgs, refusal *SupportRefusal
 // One message, through §28.6's checks in order; the file header gives them. A refusal is a *SupportRefusalError, which
 // fails only the call; any other error is the device's, not the message's.
 func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*SupportSendResult, error) {
+	result, err := self.send(ctx, args)
+	if args != nil {
+		self.logAgentFailure(args.Surface, "message", err)
+	}
+	return result, err
+}
+
+// Leaves one line in the device's log where what an agent of another harness sends to support fails, with the reason:
+// that agent reads only that support is unavailable. A refusal is its own to read, and the Harness's tool leaves its own
+// line (harness_support.go).
+func (self *SupportClient) logAgentFailure(surface SupportSurface, what string, err error) {
+	host, ok := self.host.(*Sidecar)
+	if err == nil || !ok || surface == SupportSurfacePerson || surface == SupportSurfaceHarness || SupportRefusalOf(err) != "" {
+		return
+	}
+	host.log.Warningf("[support]an agent's %s did not go: %s", what, supportUnavailableReason(err))
+}
+
+// Send's steps.
+func (self *SupportClient) send(ctx context.Context, args *SupportSendArgs) (*SupportSendResult, error) {
 	if args == nil {
 		return nil, errors.New("support: no message")
 	}
@@ -550,7 +639,7 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 		return nil, errors.New("support: a Harness message names its run")
 	}
 	if !self.settings.ServiceEnabled {
-		return nil, ErrSupportUnavailable
+		return nil, supportUnavailable("the release's switch is off")
 	}
 	self.turnTo()
 	owner, err := self.captureSupportWriteOwner(ctx)
@@ -861,7 +950,7 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 		return nil, self.refusedOr(args, err)
 	}
 	if err := owner.current(ctx); err != nil {
-		return nil, err
+		return nil, supportStoredError(err)
 	}
 	approvalId, err := self.authorize(ctx, item)
 	if supportDeclined(err) {
@@ -870,7 +959,7 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 		return result, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, supportStoredError(err)
 	}
 	if approvalId != nil {
 		result.Outcome = SupportOutcomeApprovalPending

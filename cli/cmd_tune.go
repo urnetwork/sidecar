@@ -209,13 +209,13 @@ func urTunedLine(row *sidecar.HarnessTunedView) string {
 	default:
 		choices := []string{}
 		for _, name := range row.Settings.Fields() {
-			choice := name + "=off"
+			value := "off"
 			if name == "effort" {
-				choice = "effort=" + string(row.Settings.Effort)
+				value = string(row.Settings.Effort)
 			} else if on, _ := (sidecar.HarnessTunedSettings{}).With(name, true); row.Settings.Join(on) == row.Settings {
-				choice = name + "=on"
+				value = "on"
 			}
-			choices = append(choices, choice)
+			choices = append(choices, urHarnessSettingName(name)+": "+value)
 		}
 		line = "yours, tuned " + row.MeasuredOn + ": " + strings.Join(choices, ", ") + ". Go back: ur tune back " + row.Model
 	}
@@ -489,6 +489,9 @@ func runUrTuneSend(ctx context.Context, cli *urCli, params *tuning.Params, out s
 		return errors.New(answer.Detail)
 	}
 	if asJson {
+		if answer.Result != nil {
+			urWriteIds(&answer.Result.ClientRef)
+		}
 		return urTuneJson(cli, answer)
 	}
 	cli.printf("Queued. It goes out as soon as URnetwork's support can be reached. Thank you.\n")

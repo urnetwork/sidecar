@@ -17,7 +17,7 @@ import (
 )
 
 // Human exports must name the boundary which received the copy.
-const FileExportWarning = "Exported files are no longer protected by sidecar."
+const FileExportWarning = "Exported files are no longer protected by URnetwork."
 
 // An authenticated handoff goes only to a host selected by the person.
 type FileExportData struct {

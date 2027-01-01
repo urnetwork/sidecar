@@ -83,7 +83,8 @@ func (self *memberSearchSource) remoteRowsFor(ctx context.Context, state *Config
 	var record func(SearchHit, time.Time) bool
 	mail := scope.GroupInbox || scope.Kind == protocol.RepoKind_REPO_KIND_MAILBOX
 	if mail {
-		valid = self.heldMail(repo)
+		// the search has started, and an indexer may answer it after the table's age
+		valid = self.standingMail(repo)
 	} else if scope.Kind == protocol.RepoKind_REPO_KIND_DIRECTORY {
 		age, valid = self.directoryAge(ctx, repo)
 	} else if memberSearchRecordKind(scope.Kind) {

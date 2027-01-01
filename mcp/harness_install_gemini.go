@@ -79,8 +79,8 @@ func (self *geminiInstallAdapter) words() harnessWords {
 
 // --project is refused until §16.7 names Gemini CLI's project files (QD-1594).
 func (self *geminiInstallAdapter) projectRefusal() error {
-	return fmt.Errorf("%w: Gemini CLI takes a user install only, `ur install gemini` without --project: §16.7 names no "+
-		"project files of Gemini CLI's yet", ErrHarnessProjectUnsupported)
+	return fmt.Errorf("%w: Gemini CLI takes a user install only, `ur install gemini` without --project: "+
+		"ur doesn't write its project files yet", ErrHarnessProjectUnsupported)
 }
 
 // Gemini CLI's ~/.gemini/settings.json: ur's MCP entry and ur's hooks, one file.

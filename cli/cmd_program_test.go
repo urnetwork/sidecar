@@ -573,13 +573,19 @@ func TestUrProgramShowsStatusAndItems(t *testing.T) {
 		t.Fatalf("show --json exit %d, stderr %q", code, stderr.String())
 	}
 	page := struct {
-		Status map[string]json.RawMessage `json:"status"`
-		Work   *sidecar.AgentWorkSnapshot `json:"work"`
+		Status   map[string]json.RawMessage   `json:"status"`
+		Work     *sidecar.AgentWorkSnapshot   `json:"work"`
+		Problems []*sidecar.HarnessThreadView `json:"problems"`
 	}{}
 	if err := json.Unmarshal(stdout.Bytes(), &page); err != nil || string(page.Status["v"]) != "1" ||
 		string(page.Status["run"]) != `"`+runId.String()+`"` || string(page.Status["needs_you"]) != "1" ||
 		page.Work == nil || page.Work.Goal != "Migrate the repos" {
 		t.Fatalf("show --json = %s, %v", stdout.String(), err)
+	}
+	if len(page.Problems) != 1 || !slices.Equal(page.Problems[0].ProblemRunIds, []string{runId.String()}) {
+		t.Fatalf("show --json has the problems %+v", page.Problems)
+	} else if id, err := sidecar.ParseId(page.Problems[0].Id); err != nil || id.String() != page.Problems[0].Id {
+		t.Fatalf("the problem's id reads %q, %v", page.Problems[0].Id, err)
 	}
 
 	stdout.Reset()

@@ -99,12 +99,12 @@ func (self *urCli) startNativeHost(ctx context.Context, log sidecar.Logger) (end
 
 // Writes the manifests for the browsers of this computer. A failure costs the extension alone.
 func (self *urCli) keepNativeHost(ctx context.Context, log sidecar.Logger) {
-	if err := self.writeNativeHost(ctx); err != nil && ctx.Err() == nil {
+	if err := self.writeNativeHost(); err != nil && ctx.Err() == nil {
 		log.Warningf("[ur]URnetwork's extension can't reach this daemon: %s", err)
 	}
 }
 
-func (self *urCli) writeNativeHost(ctx context.Context) error {
+func (self *urCli) writeNativeHost() error {
 	env, err := self.unitEnv()
 	if err != nil {
 		return err
@@ -121,7 +121,7 @@ func (self *urCli) writeNativeHost(ctx context.Context) error {
 		// the registry's keys were set with these files
 		return nil
 	}
-	return installNativeHostPlan(ctx, self.unitRunner(self), plan)
+	return installNativeHostPlan(env, plan)
 }
 
 // Leaves out the manifests of browsers that this person doesn't have: those whose own folder isn't there. The launcher and

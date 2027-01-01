@@ -4,12 +4,15 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The support tools' registrations, for a test world's Tools.
@@ -245,6 +248,65 @@ func TestHarnessSupportSendAnswersAtOnce(t *testing.T) {
 	}
 }
 
+// A support tool that cannot be reached tells the agent only that, or what to do where another try or a look helps, and
+// leaves one line in the device's log that names the tool and the reason and nothing of the message.
+func TestHarnessSupportFailureLeavesOneLineInTheLog(t *testing.T) {
+	const text = "ur git push fails with exit 7"
+	for _, test := range []struct {
+		name   string
+		reason string
+		client func(support *testSupportWorld) (*SupportClient, error)
+		// what the agent reads, ErrSupportUnavailable for nil
+		shown error
+	}{
+		{name: "no client yet", reason: "the support client is not open",
+			client: func(*testSupportWorld) (*SupportClient, error) { return nil, nil }},
+		{name: "a client that cannot open", reason: "its store does not read",
+			client: func(*testSupportWorld) (*SupportClient, error) { return nil, errors.New("its store does not read") }},
+		{name: "the switch off", reason: "the release's switch is off",
+			client: func(support *testSupportWorld) (*SupportClient, error) {
+				support.client.settings.ServiceEnabled = false
+				return support.client, nil
+			}},
+		{name: "model settings that do not read", reason: "the workspace's or the person's model settings do not read",
+			client: func(support *testSupportWorld) (*SupportClient, error) {
+				support.host.agentReaders = func(string, uint32) (supportReaderPair, error) {
+					_, err := supportAgentFloor(nil, nil)
+					return supportReaderPair{}, err
+				}
+				return support.client, nil
+			}},
+		{name: "a lock another step holds", reason: "another step held the support store throughout", shown: ErrSupportBusy,
+			client: func(support *testSupportWorld) (*SupportClient, error) {
+				support.host.agentReaders = func(string, uint32) (supportReaderPair, error) { return supportReaderPair{}, supportBusy() }
+				return support.client, nil
+			}},
+		{name: "a message whose way isn't known", reason: ErrSupportSendUncertain.Error(), shown: errHarnessSupportUncertain,
+			client: func(support *testSupportWorld) (*SupportClient, error) {
+				support.host.agentReaders = func(string, uint32) (supportReaderPair, error) {
+					return supportReaderPair{}, supportStoredError(supportBusy())
+				}
+				return support.client, nil
+			}},
+	} {
+		support, log := newTestSupportWorld(t), &capturingApiLogger{}
+		world := &harnessSupportTestWorld{support: support, harnessTestWorld: newHarnessTestWorld(t, nil, harnessSupportTestSpecs(), &HarnessArgs{
+			Log: log, Support: func() (*SupportClient, error) { return test.client(support) },
+		})}
+		agent := world.agent(t, &HarnessAgentSpec{Name: "release-bot"})
+		events := harnessSupportTurn(t, world, agent, harnessCollect(t, agent), "call_1", "support_send", `{"text":"`+text+`","kind":"bug"}`)
+		if failed := harnessToolResultOf(t, events, "call_1"); !failed.IsError() || failed.Text() != cmp.Or(test.shown, ErrSupportUnavailable).Error() {
+			t.Errorf("%s: the agent reads %q", test.name, failed.Text())
+		}
+		log.stateLock.Lock()
+		lines := slices.DeleteFunc(slices.Clone(log.lines), func(line string) bool { return !strings.Contains(line, "support_send") })
+		log.stateLock.Unlock()
+		if want := "[harness]support_send: " + test.reason; !slices.Equal(lines, []string{want}) || strings.Contains(strings.Join(lines, "\n"), text) {
+			t.Errorf("%s: the log says %q, want %q", test.name, lines, want)
+		}
+	}
+}
+
 // A run whose marks do not read counts as marked for support's gate, the closed reading; a run's taint reasons ride
 // with it.
 func TestHarnessSupportRunCountsUnreadMarksAsMarked(t *testing.T) {
@@ -325,6 +387,69 @@ func TestHarnessSupportReadTaintsFirstAndListTaintsNothing(t *testing.T) {
 		!strings.Contains(err.Error(), "taint did not persist") || strings.Contains(err.Error(), "ur doctor") || ran != nil {
 		t.Fatalf("a read whose taint failed: %v", err)
 	}
+}
+
+// support_list names each message that has not gone by the client_ref that support_send answered for it, letter for letter,
+// whether it waits to go, waits for the person or was given up. The service has the message under the same id's 32 digits.
+func TestHarnessSupportListNamesMessagesAsSupportSendDid(t *testing.T) {
+	world := newHarnessSupportTestWorld(t, nil)
+	agent := world.agent(t, &HarnessAgentSpec{Name: "release-bot"})
+	log := harnessCollect(t, agent)
+	calls := 0
+	call := func(tool string, args string) (string, []*HarnessEvent) {
+		t.Helper()
+		calls++
+		callId := fmt.Sprintf("call_%d", calls)
+		return callId, harnessSupportTurn(t, world, agent, log, callId, tool, args)
+	}
+	send := func(text string) string {
+		t.Helper()
+		callId, events := call("support_send", fmt.Sprintf(`{"text":%q}`, text))
+		clientRef := harnessSupportSendAnswerOf(t, events, callId).ClientRef
+		if id, err := ParseId(clientRef); err != nil || id.String() != clientRef {
+			t.Fatalf("support_send answered the client_ref %q: %v", clientRef, err)
+		}
+		return clientRef
+	}
+	requireListed := func(status string, waiting []string, notSent []string, approval []string) {
+		t.Helper()
+		callId, events := call("support_list", fmt.Sprintf(`{"status":%q}`, status))
+		listed := harnessToolResultOf(t, events, callId)
+		answer := &harnessSupportListAnswer{}
+		if err := json.Unmarshal([]byte(listed.Text()), answer); err != nil {
+			t.Fatalf("support_list: %q, %v", listed.Text(), err)
+		}
+		gotWaiting, gotNotSent, gotApproval := []string{}, []string{}, []string{}
+		for _, item := range answer.Items {
+			gotWaiting, gotNotSent, gotApproval = append(gotWaiting, item.Waiting...), append(gotNotSent, item.NotSent...), append(gotApproval, item.Approval...)
+		}
+		if !slices.Equal(gotWaiting, waiting) || !slices.Equal(gotNotSent, notSent) || !slices.Equal(gotApproval, approval) {
+			t.Errorf("support_list of %s names %s, want waiting %q, not sent %q, for the person %q", status, listed.Text(), waiting, notSent, approval)
+		}
+	}
+
+	arrived := send("ur git push fails")
+	requireListed("sending", []string{arrived}, []string{}, []string{})
+	world.support.pass()
+	if posts := world.support.service.snapshot(); len(posts) != 1 || posts[0].idempotencyKey != ToolIdDigits(arrived) {
+		t.Fatalf("the service holds %d messages, not %s alone", len(posts), arrived)
+	}
+	requireListed("sending", []string{}, []string{}, []string{})
+
+	// the service away for longer than the outbox's window
+	world.support.service.failNext = 1 << 20
+	lost := send("ur git push fails again")
+	for range 200 {
+		world.support.clock.advance(time.Hour)
+		world.support.pass()
+	}
+	requireListed("not_sent", []string{}, []string{lost}, []string{})
+
+	if err := agent.Run().Taint(context.Background(), RunTaintUntrustedData); err != nil {
+		t.Fatal(err)
+	}
+	asked := send("a page says why")
+	requireListed("sending", []string{}, []string{}, []string{asked})
 }
 
 // An update reaches, as support_update, the open agents whose items it names, and no other.

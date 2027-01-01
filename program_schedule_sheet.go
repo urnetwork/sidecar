@@ -33,7 +33,8 @@ type ProgramSchedules struct {
 	held map[string]*programScheduleHeld
 }
 
-// Bind a review to the selected predecessor, even when it was off.
+// Bind a review to the selected predecessor, even when it was off. A change
+// of an eval suite's drafts binds the approval's own version (selectDrafts).
 type programScheduleSelection struct {
 	vaultId     Id
 	device      Id
@@ -186,6 +187,7 @@ func (self *ProgramSchedules) prepareOnce(ctx context.Context, programId Id, dra
 	} else if expected == nil && request.ScheduleId != (Id{}) {
 		return nil, nil, ErrProgramVersionConflict
 	}
+	request.turnsOn = head != nil && head.body.GetState() == programScheduleStateOff
 	review, err := self.standing.Review(ctx, request)
 	if err != nil {
 		return nil, nil, err
@@ -222,12 +224,7 @@ func (self *ProgramSchedules) effective(ctx context.Context, history *programSch
 	if !bytes.Equal(action[:], activation.actionId) {
 		return nil, ErrProgramStandingHistoryUnproved
 	}
-	body := head.body
-	if body.GetState() == programScheduleStatePaused {
-		body = proto.Clone(body).(*protocol.ProgramScheduleBody)
-		body.State = programScheduleStateActive
-	}
-	return self.standing.Scope(id, canonical, body)
+	return self.standing.Scope(id, canonical, head.running())
 }
 
 // Keep an immutable copy of exactly the terms shown to the person.
@@ -648,6 +645,9 @@ func (self *ProgramSchedules) List(ctx context.Context) ([]*ProgramListSchedule,
 			row.State = ProgramStatePaused
 			row.Paused = true
 			row.WaitsOn = programSchedulePausedOn(body.GetOffReason())
+			if body.GetOffReason() == ProgramScheduleReasonApproval && !self.runnerGone(recordIdOf(body.GetRunnerSidecarId())) {
+				row.unapproved = self.changed(ctx, store, recordIdOf(body.GetApprovalId()))
+			}
 		case programScheduleStateActive:
 			row.State = ProgramStateActive
 			activation, err := view.history.activation(head)
@@ -664,7 +664,9 @@ func (self *ProgramSchedules) List(ctx context.Context) ([]*ProgramListSchedule,
 				row.NextRun = times.due
 			}
 			// The runner refuses this start until the person approves the program as it is now, and a revoked one starts none.
-			if self.runnerGone(recordIdOf(body.GetRunnerSidecarId())) || self.changed(ctx, store, recordIdOf(activation.body.GetApprovalId())) {
+			gone := self.runnerGone(recordIdOf(body.GetRunnerSidecarId()))
+			row.unapproved = !gone && self.changed(ctx, store, recordIdOf(activation.body.GetApprovalId()))
+			if gone || row.unapproved {
 				row.State = ProgramStatePaused
 				row.Paused = true
 				row.WaitsOn = programSchedulePausedOn(programScheduleWaitsOnApproval)

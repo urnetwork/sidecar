@@ -454,6 +454,39 @@ func newTestSupportWorld(t *testing.T) *testSupportWorld {
 	return world
 }
 
+// What an agent of another harness sends to support and that fails leaves one line with the reason in the device's log. A
+// person reads their own failure, the Harness's tool leaves its own line, and a refusal is the agent's to read.
+func TestSupportAgentFailureLeavesOneLineInTheLog(t *testing.T) {
+	for _, test := range []struct {
+		surface SupportSurface
+		logged  bool
+	}{
+		{surface: SupportSurfacePerson},
+		{surface: SupportSurfaceHarness},
+		{surface: SupportSurfaceMcp, logged: true},
+		{surface: SupportSurfaceCliHarness, logged: true},
+		{surface: SupportSurfaceContainer, logged: true},
+	} {
+		log := &capturingApiLogger{}
+		client := &SupportClient{host: &Sidecar{log: log}, settings: DefaultSupportSettings()}
+		client.settings.ServiceEnabled = false
+		sender := &SupportSender{AgentName: "release-bot"}
+		_, sendErr := client.Send(t.Context(), &SupportSendArgs{Surface: test.surface, Sender: sender, Run: &SupportRun{}, Text: "a synthetic report"})
+		_, reportErr := client.Report(t.Context(), &SupportReportArgs{Surface: test.surface, Sender: sender})
+		if !errors.Is(sendErr, ErrSupportUnavailable) || !errors.Is(reportErr, ErrSupportUnavailable) || sendErr.Error() != ErrSupportUnavailable.Error() {
+			t.Errorf("%s: with the switch off, %v and %v", test.surface, sendErr, reportErr)
+		}
+		client.logAgentFailure(test.surface, "message", supportRefused(SupportRefusalRateLimited))
+		want := []string{}
+		if test.logged {
+			want = []string{"[support]an agent's message did not go: the release's switch is off", "[support]an agent's report did not go: the release's switch is off"}
+		}
+		if !slices.Equal(log.lines, want) {
+			t.Errorf("%s: the log says %q, want %q", test.surface, log.lines, want)
+		}
+	}
+}
+
 // A Harness run's message.
 func (self *testSupportWorld) harnessArgs(text string, run *SupportRun) *SupportSendArgs {
 	return &SupportSendArgs{

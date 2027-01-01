@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -257,6 +258,25 @@ func TestHarnessWithheldCardPrintsNothing(t *testing.T) {
 		renderer.Render(t.Context(), test.event)
 		if test.want == "" && out.Len() != 0 || !strings.Contains(out.String(), test.want) {
 			t.Errorf("the card %v printed %q, wanted %q", test.event.FieldNames(), out.String(), test.want)
+		}
+	}
+}
+
+// A wait's lines say what it waits on and until when. The register's row, cause, hold and default, which the design words
+// with its own section numbers and codes, are never printed.
+func TestHarnessWaitPrintsNoWordOfTheRegister(t *testing.T) {
+	started := time.Date(2026, 12, 31, 9, 0, 0, 0, time.Local)
+	record := HarnessWaitRecord{Id: 1, Phase: HarnessWaitPhaseStart, Row: "K-1", Cause: HarnessWaitApproval, On: "your approval to push",
+		Holds: HarnessWaitHoldsCall, Default: "`timeout`, charged if the payment settled (§21.8)", Started: started}
+	soon, late, ended := record, record, record
+	soon.Deadline, late.Deadline = started.Add(90*time.Minute), started.Add(48*time.Hour)
+	ended.Phase, ended.Ended, ended.DurationMs = HarnessWaitPhaseEnd, HarnessWaitDeadline, (2 * time.Minute).Milliseconds()
+	for want, record := range map[string]HarnessWaitRecord{
+		"Waiting on your approval to push": record, "Waiting on your approval to push until 10:30 am": soon,
+		"Waiting on your approval to push until Jan 2, 9:00 am": late, "Waited 2m0s on your approval to push, and its time ran out": ended,
+	} {
+		if lines, err := renderHarnessWait(NewHarnessWaitEvent(&record)); err != nil || !slices.Equal(lines, []string{want}) {
+			t.Errorf("it reads %q, %v, and not %q", lines, err, want)
 		}
 	}
 }

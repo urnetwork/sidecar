@@ -201,9 +201,10 @@ func TestMailSearchJoinAnswersFromFlagsAndScores(t *testing.T) {
 	if !join.names(testMailMailboxId) || !join.names(testMailGroupId) || join.names(NewId()) {
 		t.Fatal("the last whole table must name the mailbox and its groups")
 	}
+	pinned = join.pinRepo(testMailMailboxId)
 	clock.now = clock.now.Add(DefaultMailSearchSettings().RefreshInterval)
-	if join.pinRepo(testMailMailboxId) != nil || !join.names(testMailMailboxId) {
-		t.Fatal("age ends the local view and must not end what a remote search is served under")
+	if join.fresh() || !pinned() || !join.names(testMailMailboxId) {
+		t.Fatal("age lets no new search start, and must end neither one under way nor what a remote search is served under")
 	}
 	join.Invalidate()
 	if !join.names(testMailGroupId) {
@@ -223,6 +224,35 @@ func TestMailSearchJoinAnswersFromFlagsAndScores(t *testing.T) {
 	}
 	if _, held, _ := bounded.MailFlags(ctx, testMailMailboxId, month, testMailId(2)); !held {
 		t.Error("a message inside the bound was not answered")
+	}
+
+	// a read of the same table ends no search, not while it reads either, and one that fails ends none
+	flagged := &mailSearchTestFailingStore{mailStore: mailbox}
+	again := testMailSearchJoin(t, testMailMailboxId, flagged, map[Id]mailStore{testMailGroupId: group}, nil, clock)
+	if err := again.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	pinned = again.pinRepo(testMailMailboxId)
+	stood := 0
+	flagged.listed = func() {
+		if !pinned() {
+			t.Error("a table ended while it was only read again")
+		}
+		stood += 1
+	}
+	clock.now = clock.now.Add(DefaultMailSearchSettings().RefreshInterval)
+	if err := again.Sync(ctx); err != nil || stood == 0 || !again.fresh() || !pinned() {
+		t.Fatalf("a read of the same table, %d lists: %v", stood, err)
+	}
+	clock.now = clock.now.Add(DefaultMailSearchSettings().RefreshInterval)
+	flagged.err = errors.New("the mailbox cannot be read")
+	if err := again.Sync(ctx); !errors.Is(err, flagged.err) || again.fresh() || !pinned() {
+		t.Fatalf("a read that failed: %v", err)
+	}
+	flagged.err, flagged.listed = nil, nil
+	testMailFlag(t, mailbox, 1, &MailFlagChange{Month: month, MessageId: testMailId(5), Kind: protocol.MailFlagKind_MAIL_FLAG_LABEL, Label: "home", Set: true})
+	if err := again.Sync(ctx); err != nil || pinned() {
+		t.Fatalf("a read of another label left the earlier table standing: %v", err)
 	}
 
 	// a sync that cannot read keeps the table it had and says so
@@ -247,13 +277,17 @@ func TestMailSearchJoinAnswersFromFlagsAndScores(t *testing.T) {
 	}
 }
 
-// A mailStore whose reads fail once err is set.
+// A mailStore whose reads fail once err is set, and that says when it is listed.
 type mailSearchTestFailingStore struct {
 	mailStore
-	err error
+	err    error
+	listed func()
 }
 
 func (self *mailSearchTestFailingStore) List(ctx context.Context, directory string) ([]string, error) {
+	if self.listed != nil {
+		self.listed()
+	}
 	if self.err != nil {
 		return nil, self.err
 	}

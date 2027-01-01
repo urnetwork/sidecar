@@ -451,6 +451,9 @@ func (self *Sidecar) answerStorageBring(ctx context.Context, engine *StorageMigr
 					// no merge was offered, since this device may not sign the network's settings
 					reason = StorageStaysRules
 				}
+				if clash.Reason == SidecarMigrationClashGit {
+					reason = StorageStaysGit
+				}
 				if err := stay(clash.RepoId, reason); err != nil {
 					return migration, StorageBringWaitsRetry, err
 				}

@@ -85,6 +85,10 @@ func (self *Sidecar) BeginLogout(ctx context.Context, args *SidecarLogoutArgs) (
 	if self.instance == nil || self.sidecarApi == nil {
 		return Id{}, ErrSidecarClosed
 	}
+	// a device that still reads as Locked signs nothing, its sign-out included
+	if err := self.awaitUnlockReconciled(ctx); err != nil {
+		return Id{}, err
+	}
 	self.enrollLock.Lock()
 	defer self.enrollLock.Unlock()
 	networkId := self.enrolledNetworkId()

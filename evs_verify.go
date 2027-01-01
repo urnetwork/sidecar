@@ -1176,6 +1176,9 @@ func (self *EvsVerifier) walkInput(ctx context.Context, repoId Id, refId Id, fro
 	expected := fromVersion + 1
 	// Every moved statement is held to the chain that reaches the EvsMoved's C_v.
 	boundary := self.client.MovedBoundary(repoId, refId)
+	// Whether the store may still be asked for one (storage_migrate_boundary.go's asked row). The config repo, whose
+	// follower withholds ahead and whose placed statements are its log's own, is never merged.
+	mayAsk := boundary == nil && !self.withholdAhead && input.placed == nil
 	for _, read := range statements {
 		if read.GetVersion() < expected {
 			// one the caller already held, as a page overlapping the window gives
@@ -1185,6 +1188,16 @@ func (self *EvsVerifier) walkInput(ctx context.Context, repoId Id, refId Id, fro
 			return nil, fmt.Errorf("%w: a statement at version %d where %d was due", ErrEvsChainBroken, read.GetVersion(), expected)
 		}
 		statement, err := self.verifyWalked(ctx, read.GetStatement(), repoId, refId, expected, boundary)
+		if mayAsk && evsMayBeMoved(err) {
+			mayAsk = false
+			var askErr error
+			if boundary, askErr = self.askMovedWalked(ctx, repoId, refId, walked, input.asks); askErr != nil {
+				return nil, askErr
+			}
+			if boundary != nil {
+				statement, err = self.verifyWalked(ctx, read.GetStatement(), repoId, refId, expected, boundary)
+			}
+		}
 		if err != nil {
 			// a format-2 construct, no config, and a pin this device's state is still behind once the wait ends prove
 			// nothing against the signer: only a failed signature, shape or rule alarms, a signer no retained row admits
@@ -1222,17 +1235,27 @@ func (self *EvsVerifier) walkInput(ctx context.Context, repoId Id, refId Id, fro
 	}
 	if boundary != nil && len(walked) != 0 && throughVersion < boundary.Version {
 		// Fold the remainder of the log to connect this partial walk to the signed boundary.
-		if input.asks {
-			if holds, err := self.movedChainHolds(ctx, boundary, throughVersion, chain); err != nil {
-				return nil, err
-			} else if !holds {
-				return nil, fmt.Errorf("%w: another history than the moved one", ErrEvsChainBroken)
-			}
-		} else if err := self.vouchMovedChain(ctx, boundary, throughVersion, chain); err != nil {
+		if err := self.connectMoved(ctx, boundary, throughVersion, chain, input.asks); err != nil {
 			return nil, err
 		}
 	}
-	if err := evsCheckWalkRulesMoved(walked, fromVersion, fromChain, boundary, input.before); err != nil {
+	err := evsCheckWalkRulesMoved(walked, fromVersion, fromChain, boundary, input.before)
+	if err != nil && mayAsk {
+		// a moved history pinned before what this log retains was taken unjudged, and its pins fall at the first push here
+		moved, askErr := self.askMovedWalked(ctx, repoId, refId, walked, input.asks)
+		if askErr != nil {
+			return nil, askErr
+		}
+		if moved != nil {
+			if throughVersion < moved.Version {
+				if err := self.connectMoved(ctx, moved, throughVersion, chain, input.asks); err != nil {
+					return nil, err
+				}
+			}
+			err = evsCheckWalkRulesMoved(walked, fromVersion, fromChain, moved, input.before)
+		}
+	}
+	if err != nil {
 		if !input.asks {
 			self.client.alarm(repoId, refId, SidecarEvsAlarmVersionRule, "", nil)
 		}

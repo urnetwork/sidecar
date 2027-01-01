@@ -288,7 +288,7 @@ func TestUrHarnessConsolePickerFoot(t *testing.T) {
 
 // A type with no remote model to pick says why above the device's own.
 func TestUrHarnessConsolePickerSaysWhyNoRemoteModel(t *testing.T) {
-	const why = "below the network's assurance floor AP"
+	const why = "your network allows only models in a TEE"
 	view := &urHarnessConsolePicker{view: &sidecar.InferPicker{Task: sidecar.PickerFiles, Title: "Recommended for Files and data", RemoteUnavailable: why,
 		Rows: []*sidecar.InferPickerRow{{Id: "device", Name: "device", Group: "On this device", Price: "Local · free", Local: true, Free: true}}}}
 	rows := view.layout(urHarnessConsoleSize{columns: 160, rows: 12}).rows

@@ -21,6 +21,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/urnetwork/sidecar/tunhelper"
@@ -60,6 +61,8 @@ type testSystem struct {
 	namesErr   error
 	openErr    error
 	unreadable error
+	recordErr  error
+	claimed    bool
 }
 
 type testAdapter struct {
@@ -74,6 +77,24 @@ type testAdapter struct {
 
 func testLuid(number int) uint64 {
 	return testTunnelLuid + uint64(number)
+}
+
+// Both service instances share this system.
+func (self *testSystem) claimDefault() (func(), error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.claimed {
+		return nil, errThere
+	}
+	self.claimed = true
+	return func() { self.stateLock.Lock(); defer self.stateLock.Unlock(); self.claimed = false }, nil
+}
+
+// The fake can disable the adapter independently of the network.
+func (self *testAdapter) ipv6() (bool, error) {
+	self.system.stateLock.Lock()
+	defer self.system.stateLock.Unlock()
+	return !self.system.noIpv6s[self.luid()], nil
 }
 
 func (self *testSystem) open(number int) (adapter, error) {
@@ -100,6 +121,9 @@ func (self *testAdapter) luid() uint64 { return testLuid(self.number) }
 func (self *testAdapter) receive(frame []byte) ([]byte, error) {
 	select {
 	case packet := <-self.sent:
+		if packet == nil {
+			return nil, io.ErrUnexpectedEOF
+		}
 		frame, _ = tunhelper.AppendPacket(frame, packet)
 		return frame, nil
 	case <-self.closed:
@@ -204,6 +228,9 @@ func (self *testSystem) names(number int, zones []string, resolver netip.Addr) e
 }
 
 func (self *testSystem) remember(number int, routes []route) error {
+	if self.recordErr != nil {
+		return self.recordErr
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if len(routes) == 0 {
@@ -214,10 +241,11 @@ func (self *testSystem) remember(number int, routes []route) error {
 	return nil
 }
 
-func (self *testSystem) remembered(number int) []route {
+// Read one adapter slot's recovery record under the same lock as writes.
+func (self *testSystem) remembered(number int) ([]route, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.routes[number]
+	return self.routes[number], nil
 }
 
 // The changes since the last take, but the ones a start asks for.
@@ -490,6 +518,21 @@ func TestHelloAloneHasADeadline(t *testing.T) {
 	if <-conn.given {
 		t.Fatal("a tunnel that is quiet would end")
 	}
+}
+
+// An explicit empty object withdraws the configuration. A null frame ends the call without a reply.
+func TestNullEndsTheTunnelWithoutAcknowledgment(t *testing.T) {
+	system := newTestSystem()
+	before := slices.Clone(system.held)
+	caller := callTestHelper(t, newHelper(system))
+	caller.open()
+	caller.set(testSet())
+	caller.set(&tunhelper.Set{})
+	caller.send(nil)
+	if done, ok := <-caller.dones; ok || caller.wait() == nil {
+		t.Fatalf("null accepted with reply %+v", done)
+	}
+	requireNothingLeft(t, system, before)
 }
 
 func TestOutOfBoundsEndsTheTunnel(t *testing.T) {
@@ -1049,5 +1092,231 @@ func TestImportsAreTheListed(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// Refuse only packet frames, leaving the control side open until the service tears it down.
+type brokenPacketPipe struct{ net.Conn }
+
+// A packet write can fail while control reads are idle.
+func (self brokenPacketPipe) Write(data []byte) (int, error) {
+	if len(data) > 0 && data[0]&0x80 != 0 {
+		return 0, io.ErrClosedPipe
+	}
+	return self.Conn.Write(data)
+}
+
+// The caller stays connected after forwarding fails. No new control request should be necessary.
+func TestForwardingFailureEndsCall(t *testing.T) {
+	for _, packet := range [][]byte{nil, {1, 2, 3}} {
+		synctest.Test(t, func(t *testing.T) {
+			system := newTestSystem()
+			before := slices.Clone(system.held)
+			helper := newHelper(system)
+			local, remote := net.Pipe()
+			defer local.Close()
+			ended := make(chan error, 1)
+			go func() { ended <- helper.serve(brokenPacketPipe{Conn: remote}) }()
+			caller := &testCaller{t: t, conn: local}
+			caller.send(&tunhelper.Hello{Protocol: tunhelper.Protocol, Open: true})
+			if err := tunhelper.Read(local, &tunhelper.Welcome{}); err != nil {
+				t.Fatal(err)
+			}
+			caller.send(testDefaultSet("198.51.100.53"))
+			var done tunhelper.Done
+			if err := tunhelper.Read(local, &done); err != nil || done.DefaultTraffic != tunhelper.DefaultOn {
+				t.Fatalf("%+v %v", done, err)
+			}
+			system.adapters[0].sent <- packet
+			synctest.Wait()
+			select {
+			case <-ended:
+			default:
+				t.Fatal("control loop survived forwarding failure")
+			}
+			if _, err := local.Read(make([]byte, 1)); err == nil {
+				t.Fatal("peer still connected")
+			}
+			requireNothingLeft(t, system, before)
+		})
+	}
+}
+
+// Converting pointers into saved integers before a variadic native call loses stack relocation.
+func TestRegistryPointersStayInCall(t *testing.T) {
+	source, err := os.ReadFile("system_windows.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, body, found := strings.Cut(string(source), "func openVolatileKey(")
+	body, _, _ = strings.Cut(body, "\n}")
+	if !found || strings.Contains(body, "[]uintptr") || strings.Count(body, "uintptr(unsafe.Pointer(&key))") != 2 || strings.Count(body, "uintptr(unsafe.Pointer(name))") != 2 {
+		t.Fatal("registry pointer arguments must be passed directly in both calls")
+	}
+}
+
+// Pause one caller after reading the old table. Its rival must not start a second claim.
+type pausedSnapshot struct {
+	*testSystem
+	copied chan struct{}
+	resume chan struct{}
+}
+
+// Only the first request pauses, before it can publish any routes.
+func (self *pausedSnapshot) table() ([]heldRoute, error) {
+	rows, err := self.testSystem.table()
+	select {
+	case <-self.copied:
+	default:
+		close(self.copied)
+		<-self.resume
+	}
+	return rows, err
+}
+
+// Independent services share a host-wide claim, even with both snapshots initially empty.
+func TestConcurrentDefaultClaims(t *testing.T) {
+	s := newTestSystem()
+	paused := &pausedSnapshot{testSystem: s, copied: make(chan struct{}), resume: make(chan struct{})}
+	a, err := newHelper(paused).openTunnel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bHelper := newHelper(s)
+	bHelper.open[0] = true
+	b, err := bHelper.openTunnel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := make(chan *tunhelper.Done, 1)
+	go func() { result <- a.set(testDefaultSet()) }()
+	<-paused.copied
+	second := b.set(testDefaultSet())
+	close(paused.resume)
+	first := <-result
+	if first.DefaultTraffic != tunhelper.DefaultOn || second.DefaultTraffic != tunhelper.DefaultHalfInUse {
+		t.Errorf("first %+v second %+v", first, second)
+	}
+	b.close()
+	if !s.has("0.0.0.0/1", a.luid) {
+		t.Error("loser removed winner")
+	}
+	a.close()
+}
+
+// Refusal on a capable host matters before its first upstream route and during repairs.
+func TestRequiredHalvesBeforeAndAfterActivation(t *testing.T) {
+	for _, repair := range []bool{false, true} {
+		s := newTestSystem()
+		link, err := newHelper(s).openTunnel()
+		if err != nil {
+			t.Fatal(err)
+		}
+		lost := halves6[0]
+		if repair {
+			if link.set(testDefaultSet()).DefaultTraffic != tunhelper.DefaultOn {
+				t.Fatal("setup")
+			}
+			lost = halves4[1]
+			s.held = slices.DeleteFunc(s.held, func(r heldRoute) bool { return r.To == lost })
+		}
+		s.refuse = func(r route, on bool) bool { return on && r.To == lost }
+		got := link.set(testDefaultSet())
+		s.held = append(s.held, testHeld("::/0", "2001:db8::1", testWifiLuid))
+		if got.DefaultTraffic != tunhelper.DefaultRefused || s.has(lost.String(), link.luid) || s.has("0.0.0.0/1", link.luid) != repair {
+			t.Errorf("repair %v, got %+v", repair, got)
+		}
+		s.refuse = nil
+		if link.set(testDefaultSet()).DefaultTraffic != tunhelper.DefaultOn || !s.has(lost.String(), link.luid) {
+			t.Error("retry failed")
+		}
+		link.close()
+	}
+}
+
+// Deletion fails on close and the first recovery. A later start must still find the route.
+func TestRecoveryRetainsFailedBypass(t *testing.T) {
+	s := newTestSystem()
+	h := newHelper(s)
+	link, err := h.openTunnel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	link.set(testDefaultSet("198.51.100.53"))
+	s.refuse = func(r route, on bool) bool { return !on && r.Luid == testWifiLuid }
+	link.close()
+	h.clearLeft()
+	if !s.has("198.51.100.53/32", testWifiLuid) {
+		t.Fatal("fixture")
+	}
+	s.refuse = nil
+	h.clearLeft()
+	if s.has("198.51.100.53/32", testWifiLuid) || len(s.routes) != 0 {
+		t.Fatal("recovery forgot the route")
+	}
+}
+
+// Inspecting the host and configuring its newly arriving row fail independently.
+func TestIpv6SetupRequiresPositiveEvidence(t *testing.T) {
+	attempts := 0
+	setup := func() error {
+		attempts++
+		if attempts == 1 {
+			return testNotFound
+		}
+		return nil
+	}
+	for _, step := range []struct {
+		disabled   bool
+		inspectErr error
+		wantErr    error
+		ready      bool
+		calls      int
+	}{
+		{inspectErr: testAccessDenied, wantErr: testAccessDenied},
+		{disabled: true},
+		{wantErr: testNotFound, calls: 1},
+		{ready: true, calls: 2},
+	} {
+		ready, err := prepareIpv6(func() (bool, error) { return step.disabled, step.inspectErr }, setup)
+		if ready != step.ready || !errors.Is(err, step.wantErr) || attempts != step.calls {
+			t.Fatalf("%+v returned %v %v after %d calls", step, ready, err, attempts)
+		}
+	}
+}
+
+// A registry error cannot leave an unrecorded physical bypass.
+func TestNoBypassWithoutRecoveryWrite(t *testing.T) {
+	s := newTestSystem()
+	link, err := newHelper(s).openTunnel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer link.close()
+	s.recordErr = testAccessDenied
+	got := link.set(testDefaultSet("198.51.100.53"))
+	if got.FailedCount == 0 || s.has("198.51.100.53/32", testWifiLuid) {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// The same destination and next hop under a different protocol no longer belong to the tunnel.
+func TestClosePreservesReplacementBypass(t *testing.T) {
+	s := newTestSystem()
+	h := newHelper(s)
+	link, err := h.openTunnel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	link.set(testDefaultSet("198.51.100.53"))
+	for i := range s.held {
+		if s.held[i].To.IsSingleIP() && s.held[i].Luid == testWifiLuid {
+			s.held[i].foreign = true
+		}
+	}
+	link.close()
+	h.clearLeft()
+	if !s.has("198.51.100.53/32", testWifiLuid) {
+		t.Fatal("deleted replacement")
 	}
 }

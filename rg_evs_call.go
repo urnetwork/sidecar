@@ -297,7 +297,11 @@ func (self *harnessRgOutput) refNotices(plan rgWalkPlan) {
 		}
 	}
 	if withheld > 0 {
-		self.diagnostic(false, fmt.Sprintf("[sidecar] %d files from untrusted writers matched and are withheld; --ur-untrusted=include shows them, after tainting this run.\n", withheld))
+		matched := fmt.Sprintf("%d files from untrusted writers matched and are withheld; --ur-untrusted=include shows them", withheld)
+		if withheld == 1 {
+			matched = "1 file from an untrusted writer matched and is withheld; --ur-untrusted=include shows it"
+		}
+		self.diagnostic(false, "[sidecar] ", matched, ", after tainting this run.\n")
 	}
 }
 

@@ -72,10 +72,10 @@ func runUrCalendarReconcile(ctx context.Context, cli *urCli, options docopt.Opts
 		return errUrCalendarReconcileArgs
 	}
 	question := fmt.Sprintf("Event %d of approval %s: record it as written, as you saw it in your calendar?", number,
-		sidecar.HarnessSanitizeLine(approvalId))
+		sidecar.ToolIdTextOf(approvalId))
 	if send {
 		question = fmt.Sprintf("Event %d of approval %s: send it once more, as it was approved? Its attendees may be mailed again if it was in fact written.",
-			number, sidecar.HarnessSanitizeLine(approvalId))
+			number, sidecar.ToolIdTextOf(approvalId))
 	}
 	yes, err := confirmOnTty(cli, question)
 	if err != nil {

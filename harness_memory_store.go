@@ -129,6 +129,35 @@ func harnessMemoryPlace(store *MemberHarnessConfig) (*memberHarnessConfigPlace, 
 	return place, nil
 }
 
+// Runs act, one read or write of the memory's file, at storage's place, and again at the place the network's config gives
+// now where that moved on under it: a run's own repos and their keys move it in the very seconds in which its prompt
+// reads the memory and a short run writes it. A write that landed unheard does no harm the second time: a run's finds its
+// notes by their ids (append), and a person's names the version it was made on (edit).
+func (self *Sidecar) atHarnessMemory(ctx context.Context, storage *harnessMemoryStore, act func() (*MemberHarnessConfigRead, error)) (*MemberHarnessConfigRead, error) {
+	for attempt := 1; ; attempt += 1 {
+		read, err := act()
+		// an attempt's own context ends with what it was bound to
+		moved := errors.Is(err, ErrHarnessConfigUnavailable) || errors.Is(err, context.Canceled)
+		if !moved || !storage.store.startsOver(ctx, storage.place, attempt) {
+			return read, err
+		}
+		place, placeErr := harnessMemoryPlace(storage.store)
+		if placeErr != nil {
+			return nil, placeErr
+		}
+		if place.vaultId != storage.place.vaultId {
+			return nil, err
+		}
+		if storage.saving != nil {
+			// what moved the config on may have taken the right to a person's save
+			if err := checkHarnessConfigWriter(place.authority, place.sidecarId); err != nil {
+				return nil, err
+			}
+		}
+		storage.place = place
+	}
+}
+
 // Read a snapshot. The file's vault and version come only from verified storage.
 func harnessReadMemory(read *MemberHarnessConfigRead) (*HarnessMemory, error) {
 	memory := &HarnessMemory{Entries: []HarnessMemoryEntry{}}
@@ -205,7 +234,9 @@ func (self *Sidecar) keptHarnessMemory(ctx context.Context, optional bool) (*Har
 	if err != nil {
 		return nil, err
 	}
-	read, err := self.readHarnessMemberFile(ctx, storage.store, storage.place, harnessMemoryPath, optional)
+	read, err := self.atHarnessMemory(ctx, storage, func() (*MemberHarnessConfigRead, error) {
+		return self.readHarnessMemberFile(ctx, storage.store, storage.place, harnessMemoryPath, optional)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -214,7 +245,9 @@ func (self *Sidecar) keptHarnessMemory(ctx context.Context, optional bool) (*Har
 
 // The memory's file as the vault holds it now, for a run's own write (readOn).
 func (self *Sidecar) readHarnessMemory(ctx context.Context, storage *harnessMemoryStore) (*MemberHarnessConfigRead, error) {
-	return self.readHarnessMemberFileBelow(ctx, storage.store, storage.place, harnessMemoryPath, 0)
+	return self.atHarnessMemory(ctx, storage, func() (*MemberHarnessConfigRead, error) {
+		return self.readHarnessMemberFileBelow(ctx, storage.store, storage.place, harnessMemoryPath, 0)
+	})
 }
 
 // The newest notes that count below a version HarnessMemory named (OlderBelow), for the person to read: nothing else
@@ -228,7 +261,9 @@ func (self *Sidecar) HarnessMemoryBelow(ctx context.Context, below uint64) (*Har
 	if below == 0 {
 		return nil, errHarnessMemoryInvalid
 	}
-	read, err := self.readHarnessMemberFileBelow(ctx, storage.store, storage.place, harnessMemoryPath, below)
+	read, err := self.atHarnessMemory(ctx, storage, func() (*MemberHarnessConfigRead, error) {
+		return self.readHarnessMemberFileBelow(ctx, storage.store, storage.place, harnessMemoryPath, below)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -383,7 +418,8 @@ func (self *harnessMemoryStore) savingOf(edit *HarnessMemoryEdit) (*harnessSavin
 	if err != nil {
 		return nil, err
 	}
-	saving := &harnessSaving{save: HarnessSaveMemoryOn, content: content}
+	// one save, however often its write starts over (atHarnessMemory), so the person answers for it once
+	saving := &harnessSaving{save: HarnessSaveMemoryOn, content: content, answer: &harnessSaveAnswer{}}
 	if edit != nil && edit.Text != nil {
 		saving.save = HarnessSaveMemoryText
 	}
@@ -449,9 +485,10 @@ func (self *harnessMemoryStore) edit(ctx context.Context, edit *HarnessMemoryEdi
 	})
 }
 
-// Redacts entries in place for the receipt. A checked run can append only to the vault it read. Disabling memory on
-// another device or changing networks while a prompt runs cancels admission. A run's own write, so over versions that
-// weren't read it reads on for settings.MemoryReadTime, and answers errHarnessMemoryNotRead where that isn't enough.
+// Redacts entries in place for the receipt. A checked run can append only to the vault its prompt opened with. Disabling
+// memory on another device or changing networks while a prompt runs cancels admission. A run's own write, so over
+// versions that weren't read it reads on for settings.MemoryReadTime, and answers errHarnessMemoryNotRead where that
+// isn't enough.
 func (self *harnessMemoryStore) append(ctx context.Context, vault Id, entries []HarnessMemoryEntry, settings *HarnessSettings) error {
 	if vault == (Id{}) || self.place.vaultId != vault || len(entries) == 0 || settings.MemoryRecordCount <= 0 {
 		return errHarnessMemoryInvalid

@@ -13,7 +13,7 @@ Write paths, ids, dates, times, numbers and names the way the caller writes them
 | The input has | The output has |
 |---|---|
 | `ur://boat/log.md` | `ur://boat/log.md`, not `/evs/boat/log.md` |
-| `log.md`, relative to where the caller stands | `log.md` |
+| `log.md`, relative to where the caller stands | `log.md`, as long as the caller still stands there |
 | `01a2c0c8`, the start of an id | `01a2c0c8` |
 | `03.12.2026` | `04.12.2026` for the next day |
 | `1.234,50` in a column | `987,00` for a new value in it |
@@ -48,7 +48,7 @@ A person sees the whole screen and knows what they typed. A model reads only the
 |---|---|---|
 | Output of a known command | as everywhere | the same |
 | Edit summary (rule 4) | after every command that can change something | none |
-| Suggestions (rule 7) | yes | only from our own `ur` commands, on stderr |
+| Suggestions (rule 7) | yes | only from our own `ur` commands, on stderr, and none where stderr goes into the same file as the output |
 | A change that is surely a mistake (rule 8) | held, with the reason | done as typed |
 
 **Who is in agent mode:**
@@ -67,7 +67,7 @@ A person sees the whole screen and knows what they typed. A model reads only the
 Accept what the caller means, however it is written: `/evs/boat/log.md`, `evs/boat/log.md` and `ur://boat/log.md` are one file. A number written as text is a number. One thing is fine where a list is wanted.
 
 - If an option has an obvious meaning, support it. `--out`, `--output` and `-o` all write a file.
-- If you read something another way than it was written, say so in one line.
+- If you read something another way than it was written and the answer doesn't show it, say so in one line.
 - If a form could mean two things, do nothing and name both.
 - Be strict where money, sharing, deleting, a secret or a permission depends on it.
 
@@ -127,7 +127,7 @@ A suggestion is a whole command that the model can run next. A model does run it
 
 **What it looks like:**
 
-- It has the style of the call (rule 1), with real paths and values and nothing to fill in.
+- It has the style of the call (rule 1), with real paths and values and nothing to fill in. A line that says how something is done, such as `For another name: --as <name>`, is no suggestion and may have a blank.
 - It runs as it stands, and passes our own checks before we show it.
 - Its names fit what they hold. Don't suggest writing the numbers of 2026 to `trips-2025.csv`.
 - It stands behind the facts that it follows from, so that the model can judge it.
@@ -166,6 +166,8 @@ The command stops at that point and goes on when the person answers. The model d
 | none within 24 hours | 124 | nothing is done, and the request is closed |
 
 Say in one line at the start what is being asked, and that there is no need to ask again. The same command sent again waits for the same answer.
+
+One thing doesn't wait: a push to an outside host such as GitHub. It is kept until the person answers, and the agent goes on with its work.
 
 ## 11. Known commands behave as they are known
 

@@ -412,7 +412,7 @@ func TestMcpFloorHoldsASessionsOpenThreads(t *testing.T) {
 	harness := env.claude.Process().Identity
 	check := func(when string, given bool, reads int, taints int) {
 		t.Helper()
-		reply := env.server.contextAtHook(t.Context(), hello, network, env.networkId, caller, event)
+		reply := env.server.contextAtHook(t.Context(), hello, network, env.networkId, caller, event, env.server.settings.Ingest.HookContextByteCount)
 		if given != (reply != nil) || given && reply.Text != threads {
 			t.Fatalf("%s: the session starts with %+v", when, reply)
 		}

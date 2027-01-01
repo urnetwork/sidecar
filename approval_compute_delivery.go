@@ -67,12 +67,11 @@ func (self *DeliveryReviewApproval) deviceAction() (*protocol.DeviceActionFields
 	if err != nil {
 		return nil, ErrCanonicalActionInvalid
 	}
-	lines := []string{
-		"Run " + self.RunId.String(),
-		"Action: " + self.Preview,
-		"Result: " + self.Result,
-		"The reviewer's reading of the result: " + self.Review.Model + " · " + self.Review.Verdict.Severity,
-	}
+	action := deliveryReviewPreviewLines(self.Preview)
+	// set in, so that no line of a mail's text passes for the result or the reviewer's reading below it
+	lines := append([]string{"Run " + self.RunId.String(), "Action: " + action[0]}, deliveryReviewSetIn(action[1:])...)
+	lines = append(lines, "Result: "+self.Result,
+		"The reviewer's reading of the result: "+self.Review.Model+" · "+self.Review.Verdict.Severity)
 	for _, reason := range self.Review.Verdict.Reasons {
 		lines = append(lines, reason.Criterion+" — "+reason.Finding+" ("+reason.Evidence+")")
 	}

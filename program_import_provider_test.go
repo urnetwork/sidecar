@@ -143,6 +143,14 @@ func TestProgramImportProviderGateway(t *testing.T) {
 		if _, err := programImportGatewayModel(settings, listing, "build", ""); err == nil {
 			t.Fatal(reason)
 		}
+		// named, the model is what is refused: no file of the pack changed
+		if _, err := programImportGatewayModel(settings, listing, "build", row.Name); settings.Allow != nil && len(settings.Allow) == 0 {
+			if !errors.Is(err, ErrProgramImportUnavailable) {
+				t.Fatalf("%s: %v", reason, err)
+			}
+		} else if settings.Picks == nil && err != ErrProgramImportModel {
+			t.Fatalf("%s, named: %v", reason, err)
+		}
 	}
 	settings.Allow = []string{"other", "gat*ay"}
 	if got, err := programImportGatewayModel(settings, listing, "build", ""); err != nil || got != row.Name {

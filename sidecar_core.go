@@ -213,12 +213,14 @@ func (self *Sidecar) run() {
 			return
 		}
 		self.reconciledInstanceState.Set("")
-		self.reconcile(instanceState)
-		self.passes.Set(sidecarPass{wakeCount: wakeCount, instanceState: instanceState})
+		bindingWaits := self.reconcile(instanceState)
+		self.passes.Set(sidecarPass{wakeCount: wakeCount, instanceState: instanceState, bindingWaits: bindingWaits})
 		if instanceState == SidecarInstanceOpen {
 			self.resumeHarnessStores()
 		}
-		self.reconciledInstanceState.Set(instanceState)
+		if !bindingWaits {
+			self.reconciledInstanceState.Set(instanceState)
+		}
 		select {
 		case <-self.ctx.Done():
 			return
@@ -237,6 +239,8 @@ func (self *Sidecar) run() {
 type sidecarPass struct {
 	wakeCount     uint64
 	instanceState SidecarInstanceState
+	// It could not judge a pending binding (reconcileOpen), so the loop has not settled: another pass follows by itself.
+	bindingWaits bool
 }
 
 // Waits until the run loop has acted on everything it was told and on the instance as it is now. A Sidecar starts
@@ -301,20 +305,24 @@ func (self *Sidecar) alarmHostCredentialStores() {
 	}
 }
 
-// Moves the lifecycle to match the instance's state and the network's keychain. Runs on the run loop only.
-func (self *Sidecar) reconcile(instanceState SidecarInstanceState) {
+// Moves the lifecycle to match the instance's state and the network's keychain. bindingWaits is reconcileOpen's. Runs on
+// the run loop only.
+func (self *Sidecar) reconcile(instanceState SidecarInstanceState) (bindingWaits bool) {
 	previousState := func() SidecarInstanceState {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		previous := self.instanceState
 		self.instanceState = instanceState
+		if instanceState != SidecarInstanceOpen {
+			self.keychainFailed = false
+		}
 		return previous
 	}()
 	switch instanceState {
 	case SidecarInstanceOpen:
 		// a store component serves before the first generation, so an island serves its Sidecar offline
 		self.reconcileStoreOpen()
-		self.reconcileOpen()
+		bindingWaits = self.reconcileOpen()
 	case SidecarInstanceLost:
 		// D-CORE-15: only the pass, a recovery code or the person's confirmation goes on from here
 		self.stopGeneration()
@@ -333,6 +341,7 @@ func (self *Sidecar) reconcile(instanceState SidecarInstanceState) {
 	if instanceState != SidecarInstanceOpen {
 		self.reconcileStoreLocked()
 	}
+	return bindingWaits
 }
 
 // A leg whose components may serve from the instance's store with no generation (SidecarStoreComponent).
@@ -525,6 +534,16 @@ func (self *Sidecar) Unlock(passphrase []byte) error {
 	return err
 }
 
+// Unlock, for an app, whose person sees the state next: answers as Use does, once the Sidecar has left Locked or its run
+// loop has left it there. Between the keychain's opening and that, Status still says Locked beside an identity that is
+// read already, which an app shows as keys that can't be opened.
+func (self *Sidecar) UnlockAndWait(ctx context.Context, passphrase []byte) error {
+	if err := self.Unlock(passphrase); err != nil {
+		return err
+	}
+	return self.awaitUnlocked(ctx)
+}
+
 // For what a person or a local request asks: counts as a use of the keychain, and opens one that the idle time closed, by
 // the key store alone (§5.9's auto-lock). Answers once the Sidecar has left Locked or its run loop has left it there, or
 // as ctx ends, with the instance's error while it stays shut, and with ErrSidecarStoreFailed where this network's own
@@ -564,6 +583,7 @@ func (self *Sidecar) awaitUnlocked(ctx context.Context) error {
 			}
 			return fmt.Errorf("%w: this network's keychain does not open", ErrSidecarStoreFailed)
 		}
+		testHookBarrier("sidecar.await_unlocked.wait", "")
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -658,6 +678,12 @@ func (self *Sidecar) idleLockedWithLock() bool {
 	return self.idleLocked && self.lifecycle.state == SidecarStateLocked && !self.instance.personLocked.Load()
 }
 
+// See SidecarStatus.Opening.
+func (self *Sidecar) openingWithLock() bool {
+	return self.lifecycle.state == SidecarStateLocked && self.instance != nil && self.done != nil &&
+		self.instance.state.Value() == SidecarInstanceOpen && !self.keychainFailed
+}
+
 // The state, its reason, the bound client generation, and §6.4's witnessed_at and open UNVERIFIED pins, for `ur
 // status` and §18.5's GetState.
 //
@@ -675,6 +701,7 @@ func (self *Sidecar) Status() SidecarStatus {
 			State:      self.lifecycle.state,
 			Reason:     self.lifecycle.reason,
 			IdleLocked: self.idleLockedWithLock(),
+			Opening:    self.openingWithLock(),
 			Generation: self.lifecycle.generation,
 		}
 		switch status.State {

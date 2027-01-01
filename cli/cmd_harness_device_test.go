@@ -127,6 +127,18 @@ func TestUrHarnessDeviceFlag(t *testing.T) {
 	}
 }
 
+// The device is the one that was asked for by its name or by its whole id, with its dashes or without (owner decision 1740).
+func TestUrHarnessSelectedDevice(t *testing.T) {
+	target := sidecar.HarnessDeviceTarget{Network: sidecar.NewId(), Member: sidecar.NewId(), Caller: sidecar.NewId(), Device: sidecar.NewId(), Name: "desk"}
+	id := target.Device.String()
+	for selector, want := range map[string]bool{"desk": true, id: true, sidecar.ToolIdDigits(id): true, strings.ToUpper(id): true,
+		"": false, "Desk": false, id[:8]: false, sidecar.NewId().String(): false} {
+		if urHarnessSelectedDevice(target, selector) != want {
+			t.Errorf("%q names the device: %t", selector, !want)
+		}
+	}
+}
+
 // A person who said yes hears why ur opened no link, in words.
 func TestUrHarnessDeviceSaysWhyNoLink(t *testing.T) {
 	for reason, words := range map[string]string{

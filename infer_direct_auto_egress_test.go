@@ -93,7 +93,7 @@ func TestDirectAutoEgressPreferenceExhaustionAndRecovery(t *testing.T) {
 	infer("initial auto window")
 	infer("reuse the sole eligible exit after exhausting the preference")
 	offer()
-	refuse("no automatic exits offered", "egress_unavailable: auto is unavailable", 2)
+	refuse("no automatic exits offered", "URnetwork's automatic exit isn't available now", 2)
 	offer(exitB)
 	infer("automatic exit returns after the outage")
 	// A fresh window opens on A. Its unsafe answer cannot cause a retry on B

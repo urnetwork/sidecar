@@ -22,6 +22,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	routing "golang.org/x/net/route"
 	"golang.org/x/sys/unix"
@@ -185,7 +186,7 @@ func newTestHelper(t *testing.T, kernel *testKernel) *helper {
 // ur's end of a helper's connection, and what serve ended with.
 type testCaller struct {
 	t     *testing.T
-	conn  *net.UnixConn
+	conn  *testSocket
 	ended chan error
 }
 
@@ -209,12 +210,15 @@ func callTestHelper(t *testing.T, helper *helper) *testCaller {
 	if err != nil {
 		t.Fatal(err)
 	}
-	caller := &testCaller{t: t, conn: conn, ended: make(chan error, 1)}
+	client, server := testSockets(conn, accepted)
+	caller := &testCaller{t: t, conn: client, ended: make(chan error, 1)}
+	stopped := make(chan struct{})
 	go func() {
+		defer close(stopped)
 		defer accepted.Close()
-		caller.ended <- helper.serve(accepted)
+		caller.ended <- helper.serve(server)
 	}()
-	t.Cleanup(func() { conn.Close() })
+	t.Cleanup(func() { client.Close(); <-stopped })
 	return caller
 }
 
@@ -922,8 +926,8 @@ func TestDefaultTrafficIsAllOrNothing(t *testing.T) {
 			more: []heldRoute{ipv6}, refuse: refuse("8000::/1"), defaultTraffic: tunhelper.DefaultRefused,
 			why: "IPv6's default route, 1: operation not permitted",
 		},
-		"no IPv6 to lose": {
-			refuse: refuse("40::/10", "8000::/1"), defaultTraffic: tunhelper.DefaultOn,
+		"IPv6 may arrive": {
+			refuse: refuse("40::/10", "8000::/1"), defaultTraffic: tunhelper.DefaultRefused,
 			why: "IPv6's default route, 2: operation not permitted",
 		},
 	} {
@@ -1025,10 +1029,10 @@ func TestPlantedFileTakesNoRouteOff(t *testing.T) {
 	if _, err := os.Stat(planted); err != nil {
 		t.Fatal("another account's file went")
 	}
-	// the very same file as root's own is what a dead run left
+	// Even a root-owned record must name a host bypass, never the host default.
 	helper.root -= 1
 	helper.clearLeft()
-	if !slices.Equal(kernel.asked, []string{"-0.0.0.0/0"}) {
+	if len(kernel.asked) != 0 {
 		t.Fatalf("asked %q", kernel.asked)
 	}
 }
@@ -1220,5 +1224,235 @@ func TestImportsAreTheListed(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// Use the same owner and directory for the live request, close and recovery.
+func openReviewTunnel(t *testing.T) (*tunnel, *testKernel, *tunhelper.Set) {
+	t.Helper()
+	k := newTestKernel()
+	h := newTestHelper(t, k)
+	link, device, err := h.open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { device.Close(); k.packets.Close() })
+	want := testSet()
+	want.DefaultTraffic = true
+	want.Keep = []netip.Addr{netip.MustParseAddr("198.51.100.53")}
+	return link, k, want
+}
+
+// Losing a part invalidates the mode even if the old route collided on repair.
+func TestFailedDefaultRepair(t *testing.T) {
+	for _, replace := range []bool{false, true} {
+		link, k, want := openReviewTunnel(t)
+		if link.set(want).DefaultTraffic != tunhelper.DefaultOn {
+			t.Fatal("setup")
+		}
+		lost := parts4[len(parts4)-1]
+		if replace {
+			lost = parts4[0]
+		}
+		k.held = slices.DeleteFunc(k.held, func(h heldRoute) bool { return h.To == lost })
+		if replace {
+			k.held = append(k.held, testHeld(lost.String(), "", 4, 0))
+		} else {
+			k.refuse = func(r route, on bool) bool { return on && r.To == lost }
+		}
+		if got := link.set(want); got.DefaultTraffic != tunhelper.DefaultRefused || got.FailedCount == 0 {
+			t.Errorf("%s, got %+v", lost, got)
+		}
+		if index, _ := k.way(lost.Addr(), 0); index != 4 {
+			t.Errorf("replacement via %d", index)
+		}
+		if index, _ := k.way(netip.MustParseAddr("2001:db8::7"), 0); index != link.index {
+			t.Error("lost remaining coverage")
+		}
+		k.unreadable = unix.EIO
+		if link.set(want).DefaultTraffic == tunhelper.DefaultOn {
+			t.Error("reported on after failed repair")
+		}
+		k.unreadable, k.refuse = nil, nil
+		k.held = slices.DeleteFunc(k.held, func(r heldRoute) bool { return r.To == lost })
+		if link.set(want).DefaultTraffic != tunhelper.DefaultOn {
+			t.Error("retry failed")
+		}
+		link.close()
+	}
+}
+
+// A legal explicit route can also be the first part of a default.
+func TestExplicitPartDoesNotConfirmDefault(t *testing.T) {
+	link, k, want := openReviewTunnel(t)
+	defer link.close()
+	want.DefaultTraffic = false
+	want.Routes = []netip.Prefix{parts4[0]}
+	if got := link.set(want); got.FailedCount != 0 {
+		t.Fatalf("%+v", got)
+	}
+	k.unreadable = unix.EIO
+	if link.set(want).DefaultTraffic == tunhelper.DefaultOn {
+		t.Fatal("one route claimed the default")
+	}
+}
+
+// A host without an upstream route may become dual stack before the next request.
+func TestIpv6CaptureBeforeNetworkArrives(t *testing.T) {
+	link, k, want := openReviewTunnel(t)
+	defer link.close()
+	k.refuse = func(r route, on bool) bool { return on && r.To == netip.MustParsePrefix("2000::/3") }
+	got := link.set(want)
+	k.held = append(k.held, testHeld("::/0", "2001:db8::1", 4, 0))
+	if index, _ := k.way(netip.MustParseAddr("2001:db8::7"), 0); index != 4 || got.DefaultTraffic != tunhelper.DefaultRefused {
+		t.Fatalf("via %d, got %+v", index, got)
+	}
+}
+
+// A transient refusal at both close and first recovery must leave enough for a second recovery.
+func TestExternalRouteCleanupRetries(t *testing.T) {
+	link, k, want := openReviewTunnel(t)
+	if link.set(want).DefaultTraffic != tunhelper.DefaultOn {
+		t.Fatal("setup")
+	}
+	k.refuse = func(r route, on bool) bool { return !on && r.Index == 4 }
+	link.close()
+	link.helper.clearLeft()
+	if !k.has("198.51.100.53/32") {
+		t.Fatal("missing fixture")
+	}
+	k.refuse = nil
+	link.helper.clearLeft()
+	if k.has("198.51.100.53/32") {
+		t.Fatal("lost record")
+	}
+}
+
+// Check the native request, including its union size. Refusals must reach the reconciliation loop.
+func TestLiveIpv6Withdrawal(t *testing.T) {
+	for _, address := range []netip.Addr{netip.MustParseAddr("2001:db8::7"), netip.MustParseAddr("2001:db8::8")} {
+		err := removeIpv6("utun9", address, func(family int, command uint, r *in6Ifreq) error {
+			if family != unix.AF_INET6 || command != 0x81206919 || unsafe.Sizeof(*r) != 288 || unix.ByteSliceToString(r.Name[:]) != "utun9" || r.Addr.Addr != address.As16() || r.Addr.Family != unix.AF_INET6 || r.Addr.Len != unix.SizeofSockaddrInet6 {
+				t.Fatalf("request %x %+v", command, r)
+			}
+			return unix.EPERM
+		})
+		if !errors.Is(err, unix.EPERM) {
+			t.Fatal(err)
+		}
+		if err := (&darwinKernel{}).address("", address, false); err == nil {
+			t.Fatal("missing interface accepted")
+		}
+	}
+}
+
+// The journal must be writable before a bypass is installed.
+func TestNoBypassWithoutRecoveryFile(t *testing.T) {
+	link, k, want := openReviewTunnel(t)
+	dir := link.helper.runDirectory
+	link.helper.runDirectory = filepath.Join(dir, "missing")
+	got := link.set(want)
+	link.helper.runDirectory = dir
+	defer link.close()
+	if got.FailedCount == 0 || k.has("198.51.100.53/32") {
+		t.Fatalf("unrecorded bypass %+v", got)
+	}
+}
+
+// Stage both owners before the first publication and force the loser to clean up last.
+func TestConcurrentResolverClaims(t *testing.T) {
+	first := newTestHelper(t, newTestKernel())
+	second := newTestHelper(t, newTestKernel())
+	second.uid = first.uid + 1
+	second.namesDirectory = first.namesDirectory
+	directory, err := first.lockNames()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer directory.Close()
+	if other, err := os.OpenFile(second.namesDirectory, unix.O_RDONLY|unix.O_EXLOCK|unix.O_NONBLOCK, 0); err == nil {
+		other.Close()
+		t.Fatal("both owners acquired the directory")
+	}
+	zone := "test.example"
+	path := filepath.Join(first.namesDirectory, zone)
+	staged := func(h *helper) string {
+		name := filepath.Join(h.namesDirectory, "."+h.owner())
+		if err := writeNew(name, []byte(namePrefix+h.owner()+nameSuffix+"\n")); err != nil {
+			t.Fatal(err)
+		}
+		return name
+	}
+	a, b := staged(first), staged(second)
+	if err := publishName(a, path, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := publishName(b, path, false); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("second claim %v", err)
+	}
+	os.Remove(a)
+	os.Remove(b)
+	directory.Close()
+	loser := &tunnel{helper: second}
+	if loser.setNames([]string{zone}, netip.MustParseAddr("192.0.2.53")) {
+		t.Fatal("second owner took the zone")
+	}
+	loser.setNames(nil, netip.Addr{})
+	if nameOwner(path) != first.owner() {
+		t.Fatal("winner lost the zone")
+	}
+}
+
+// A different program installed the same host route without our static flag.
+func TestClosePreservesReplacementBypass(t *testing.T) {
+	link, k, want := openReviewTunnel(t)
+	link.set(want)
+	for i := range k.held {
+		if k.held[i].To.IsSingleIP() && k.held[i].Index == 4 {
+			k.held[i].flags &^= unix.RTF_STATIC
+		}
+	}
+	link.close()
+	link.helper.clearLeft()
+	if !k.has("198.51.100.53/32") {
+		t.Fatal("deleted replacement")
+	}
+}
+
+// A replacement first adds the new address. A refused withdrawal stays pending for the next snapshot.
+type recordingAddresses struct {
+	*testKernel
+	removed []netip.Addr
+}
+
+// Use the native request builder for both withdrawals without modifying the host.
+func (self *recordingAddresses) address(name string, addr netip.Addr, on bool) error {
+	if !on && addr.Is6() {
+		return removeIpv6(name, addr, func(_ int, _ uint, request *in6Ifreq) error {
+			self.removed = append(self.removed, netip.AddrFrom16(request.Addr.Addr))
+			if len(self.removed) == 1 {
+				return unix.EPERM
+			}
+			return self.testKernel.address(name, addr, false)
+		})
+	}
+	return self.testKernel.address(name, addr, on)
+}
+
+// A live interface loses both old and replacement addresses before its descriptor closes.
+func TestIpv6ReplacementRetriesWithdrawal(t *testing.T) {
+	link, k, _ := openReviewTunnel(t)
+	defer link.close()
+	recording := &recordingAddresses{testKernel: k}
+	link.helper.kernel = recording
+	a, b := netip.MustParseAddr("2001:db8::1"), netip.MustParseAddr("2001:db8::2")
+	link.set(&tunhelper.Set{Addresses: []netip.Addr{a}})
+	if link.set(&tunhelper.Set{Addresses: []netip.Addr{b}}).FailedCount != 1 {
+		t.Fatal("withdrawal was not retried")
+	}
+	link.set(&tunhelper.Set{Addresses: []netip.Addr{b}})
+	link.set(&tunhelper.Set{})
+	if len(k.addresses) != 0 || !slices.Equal(recording.removed, []netip.Addr{a, a, b}) {
+		t.Fatalf("held %v, removed %v", k.addresses, recording.removed)
 	}
 }

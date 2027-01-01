@@ -112,7 +112,10 @@ type HookEvent struct {
 	Kind         HookEventKind
 	SessionId    string
 	Start        HookStart
-	Cwd          string
+	// A SessionStart whose session goes on with all that an earlier one was told, as its harness reports it: a resume or
+	// a fork. A compact leaves a summary of it.
+	ContextKept bool
+	Cwd         string
 	// The transcript the harness keeps, empty when it keeps none.
 	TranscriptPath string
 	PermissionMode string
@@ -552,7 +555,7 @@ func (self *McpServer) handleHook(ctx context.Context, hello *sidecar.DaemonHell
 	}
 	if takesTask {
 		if HookTakesContext(event) {
-			params.reply = self.withStandingText(event, self.contextAtHook(ctx, hello, network, networkId, caller, event))
+			params.reply = self.startAtHook(ctx, hello, network, networkId, caller, event)
 		} else {
 			params.reply = self.taskAtHook(ctx, hello, networkId, caller, event, params.Payload)
 		}

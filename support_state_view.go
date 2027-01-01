@@ -78,7 +78,7 @@ func (self *SupportClient) recordSupportReach(generation uint64, host string, re
 }
 
 // The readiness of the person's conversation, including the last contact with its configured endpoint. A view whose
-// sources or observations change during the read answers unavailable.
+// sources or observations change during the read answers ErrSupportBusy, and a closed client ErrSupportUnavailable.
 func (self *SupportClient) State() (*SupportStateView, error) {
 	if self.ctx.Err() != nil {
 		return nil, ErrSupportUnavailable
@@ -100,8 +100,11 @@ func (self *SupportClient) State() (*SupportStateView, error) {
 	}
 	self.sourcesLock.Lock()
 	defer self.sourcesLock.Unlock()
-	if self.ctx.Err() != nil || sources.generation != self.sources.generation || observationRevision != self.stateObservationRevision {
+	if self.ctx.Err() != nil {
 		return nil, ErrSupportUnavailable
+	}
+	if sources.generation != self.sources.generation || observationRevision != self.stateObservationRevision {
+		return nil, supportMoved("what the state is read from changed meanwhile")
 	}
 	if err != nil {
 		return nil, err

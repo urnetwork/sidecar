@@ -173,7 +173,7 @@ func urWaitingDevices(ctx context.Context, cli *urCli, network string) ([]*sidec
 		if ctx.Err() != nil {
 			return nil, err
 		}
-		fmt.Fprintf(cli.stderr, "Devices that wait to be let in can't be listed now: %v\n", err)
+		fmt.Fprintf(cli.stderr, "Devices that wait to be let in can't be listed now: %s\n", urErrorText(err))
 		return nil, nil
 	}
 	return waiting.Devices, nil
@@ -439,7 +439,12 @@ func urDeviceRevokeItemLine(item *sidecar.DaemonDeviceRevokeItem) string {
 	if effect == "" {
 		effect = item.Effect
 	}
-	line := fmt.Sprintf("  %s  %s %s", effect, item.Kind, item.Id)
+	// a key's id is its authenticator's own, which --keep-key takes as it stands here
+	id := item.Id
+	if item.Effect != sidecar.DeviceRevokeEffectKey && item.Kind != sidecar.DeviceRevokeKindKey {
+		id = sidecar.ToolIdTextOf(id)
+	}
+	line := fmt.Sprintf("  %s  %s %s", effect, item.Kind, id)
 	if item.Name != "" {
 		line += " (" + item.Name + ")"
 	}

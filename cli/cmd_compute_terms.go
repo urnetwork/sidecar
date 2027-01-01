@@ -84,21 +84,14 @@ func urComputeTermsRefusalFix(code string) string {
 	return urComputeRefusalFix(code)
 }
 
-// err as the terms commands print it: a refusal's code with the terms' own fix. A refusal that comes with more beside it
+// err as the terms commands print it: a refusal with the terms' own fix. A refusal that comes with more beside it
 // stays as it is.
 func urComputeTermsError(err error) error {
 	refusal, ok := err.(*urComputeRefusalError)
 	if !ok {
 		return err
 	}
-	text := "refused: " + refusal.code
-	if fix := urComputeTermsRefusalFix(refusal.code); fix != "" {
-		text += ": " + fix
-	}
-	if 0 < refusal.retryAfterMs {
-		text += fmt.Sprintf(" (ask again in %d ms)", refusal.retryAfterMs)
-	}
-	return errors.New(text)
+	return errors.New(refusal.text(urComputeTermsRefusalFix(refusal.code)))
 }
 
 // No terminal of this person's accepts the terms.

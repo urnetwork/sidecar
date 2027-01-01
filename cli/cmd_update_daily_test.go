@@ -442,7 +442,7 @@ func TestUpdateDailyOffStopsTheChecks(t *testing.T) {
 	}
 
 	dana.harness = true
-	if code, _, stderr := dana.update(nil, "--daily", "off"); code != urExitFailed || !strings.Contains(stderr, "never under a harness process") {
+	if code, _, stderr := dana.update(nil, "--daily", "off"); code != urExitFailed || !strings.Contains(stderr, "only a person can install an update") {
 		t.Fatalf("an agent's --daily off: %d %q", code, stderr)
 	}
 	dana.harness = false

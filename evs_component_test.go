@@ -17,6 +17,14 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// The component of a client that has evsTestClock, for a Sidecar that runs: without the loop that looks at the folder rules every
+// minute. A minute is over at once here, so that loop would never stand still, and pass waitLimit where a test takes long.
+func newEvsTestComponent(client *EvsClient) *EvsComponent {
+	component := NewEvsComponent(client)
+	client.prefixJudge().settings.RepairPassInterval = 0
+	return component
+}
+
 // A hint reaches the client in the generation's queue, in order, and nothing does without a generation. The mapper's
 // tick the hint asks for runs on the mapper's loop, whose read evs answers 404 here.
 func TestEvsComponentRoutesHintsThroughItsQueue(t *testing.T) {

@@ -8,6 +8,7 @@ package sidecar_test
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -57,6 +58,10 @@ func TestComputeRecordSaveLands(t *testing.T) {
 		plan.Head.File(sidecar.ConfigHeadComputePath) != nil {
 		t.Fatalf("the first document's plan:\n%s", plan.Head.File(sidecar.ConfigHeadPolicyPath))
 	}
+	// the same rules in another place are no change, and a later save says which ones it changes
+	if len(plan.Preview.ComputeChanges) != 0 {
+		t.Errorf("the record taken in as it was changes %q", plan.Preview.ComputeChanges)
+	}
 	if _, err := sidecar.AclSave(world.ctx, world.ownerWriter, plan); err != nil {
 		t.Fatal(err)
 	}
@@ -67,6 +72,10 @@ func TestComputeRecordSaveLands(t *testing.T) {
 	documentedState := world.caughtUp(world.client)
 	if acl, err := documentedState.Acl(); err != nil || !acl.HasDocument() || acl.ComputeRows().GetAssuranceFloor() != protocol.ComputeAssurance_COMPUTE_ASSURANCE_A1 {
 		t.Errorf("the document's rows: %v", err)
+	}
+	changed := world.plan(strings.Replace(testAclSavePolicyB, "{", `{ "compute": {"assurance_floor": "A1", "search": {"enabled": false}},`, 1)).Preview.Answer()
+	if !slices.Equal(changed.ComputeChanges, []string{"search", "fetch"}) || len(changed.RulesAdded) != 0 || len(changed.RulesRemoved) != 0 {
+		t.Errorf("a save of other model rules is shown as %+v", changed)
 	}
 	// and a network with a document keeps its block there, never in a record
 	if _, err := sidecar.PlanAclComputeRecordSave(documented, documentedState, source); !errors.Is(err, sidecar.ErrAclComputeRecordBesideDocument) {

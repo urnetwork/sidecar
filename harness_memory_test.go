@@ -7,13 +7,17 @@ package sidecar
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // Map the separate memory file into a fresh single-file test backend.
@@ -340,6 +344,134 @@ func TestHarnessMemoryOfAnAnsweredRunWaitsForNoStore(t *testing.T) {
 	memory, err := storage.read(raw)
 	if err != nil || len(memory.Entries) != 1 || memory.Entries[0].Run != agent.run.Id() {
 		t.Fatalf("the store that answered later holds %+v, %v", memory, err)
+	}
+}
+
+// The memory as core's member has it in their vault, read past what the device keeps of it.
+func testHarnessMemoryStored(t *testing.T, core *Sidecar) *HarnessMemory {
+	t.Helper()
+	storage, err := core.memoryStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := storage.store.readFileAt(t.Context(), storage.place, harnessMemoryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	memory, err := storage.read(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return memory
+}
+
+// Ends the prompt task of agent with its check passed, as far as the memory goes.
+func finishTestHarnessMemory(t *testing.T, agent *harnessAgent, task string) {
+	t.Helper()
+	agent.memory.task = harnessPersonMessage{id: "0a1b2c3d", text: task}
+	agent.amplifier.checks = harnessOutcome{status: "passed", detail: "confirmed report.md"}
+	agent.finishMemory(t.Context())
+	agent.summaries.Wait()
+}
+
+// BOT-12. Every statement any of the network's devices posts moves its config on, and a run's own repos and their keys
+// post theirs as its first prompt opens and while a short run ends. The config moves once under one act on the memory,
+// which starts over: a run's work is remembered, a prompt opens with what is, and the person's edit is made.
+func TestHarnessMemoryWhileTheNetworksConfigMovesOn(t *testing.T) {
+	const earlier, task = "Write the weekly report for week 48", "Write the weekly report for week 49"
+	entry := HarnessMemoryEntry{Id: NewId(), Run: NewId(), Source: "0a1b2c3d", Kind: harnessMemorySuccess, Text: earlier, Why: "confirmed report.md", How: "Verified 1 workspace files."}
+	seeded, err := json.Marshal(map[string]any{"version": 1, "memory": &HarnessMemory{Entries: []HarnessMemoryEntry{entry}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, act := range map[string]func(t *testing.T, core *Sidecar, agent *harnessAgent, stands *HarnessMemory){
+		"the read a prompt opens with": func(t *testing.T, core *Sidecar, agent *harnessAgent, stands *HarnessMemory) {
+			messages := []*HarnessPiMessage{}
+			if err := agent.recallMemory(t.Context(), &HarnessOrigin{Kind: HarnessOriginPerson}, task, &messages); err != nil {
+				t.Fatal(err)
+			}
+			if len(messages) != 1 || !strings.Contains(messages[0].Text(), earlier) || agent.memory.vault == (Id{}) {
+				t.Errorf("the prompt opened with %d messages of memory, for the vault %s", len(messages), agent.memory.vault)
+			}
+		},
+		"a run's write": func(t *testing.T, core *Sidecar, agent *harnessAgent, stands *HarnessMemory) {
+			agent.memory.vault = stands.Vault
+			finishTestHarnessMemory(t, agent, task)
+			if notStored := agent.notesNotStored(); notStored != nil {
+				t.Errorf("the run says %+v isn't stored", notStored)
+			}
+			if memory := testHarnessMemoryStored(t, core); len(memory.Entries) != 2 || memory.Entries[0].Run != agent.run.Id() || memory.Entries[0].Text != task {
+				t.Errorf("the run left %+v", memory.Entries)
+			}
+		},
+		"the person's edit": func(t *testing.T, core *Sidecar, agent *harnessAgent, stands *HarnessMemory) {
+			edited, err := core.EditHarnessMemory(t.Context(), testMemberConfigConfirmed, &HarnessMemoryEdit{Vault: stands.Vault, Version: stands.Version, Entry: entry.Id})
+			if err != nil || len(edited.Entries) != 0 {
+				t.Errorf("erasing the one entry left %+v: %v", edited, err)
+			}
+		},
+	} {
+		t.Log(name)
+		member, server := newTestSafetyApprovalWriter(t, `{"version":1}`)
+		server.know(harnessMemoryPath)
+		member.vault.push(&evsTestChange{path: harnessMemoryPath, content: seeded})
+		world := newHarnessTestWorld(t, nil, nil, nil)
+		agent := world.agent(t, nil).(*harnessAgent)
+		world.harness.network = &harnessSidecarNetwork{sidecar: member.core}
+		stands := testHarnessMemoryStored(t, member.core)
+		// under the act's own first read
+		var moved atomic.Bool
+		member.vault.beforeRead = func(*protocol.EvsReadRequest) {
+			if moved.CompareAndSwap(false, true) {
+				member.config.admitMemberDevice("a new device")
+			}
+		}
+		act(t, member.core, agent, stands)
+		if !moved.Load() {
+			t.Error("the config never moved on")
+		}
+	}
+}
+
+// A prompt goes on without the memory that a slow store has not given (D-PAR-10), and what its run learns is remembered
+// all the same. Whether the person turned their memory off is asked by the write then, and nothing is kept where they did.
+func TestHarnessMemoryOfARunItsStoreAnsweredTooLate(t *testing.T) {
+	for _, disabled := range []bool{false, true} {
+		member, server := newTestSafetyApprovalWriter(t, `{"version":1}`)
+		server.know(harnessMemoryPath)
+		member.vault.push(&evsTestChange{path: harnessMemoryPath, content: fmt.Appendf(nil, `{"version":1,"memory":{"disabled":%t,"entries":[]}}`, disabled)})
+		store, err := member.core.MemberHarnessConfig()
+		if err != nil {
+			t.Fatal(err)
+		}
+		func() {
+			store.stateLock.Lock()
+			defer store.stateLock.Unlock()
+			store.slow = true
+		}()
+		opened := make(chan struct{})
+		member.vault.beforeRead = func(*protocol.EvsReadRequest) { <-opened }
+		world := newHarnessTestWorld(t, nil, nil, nil)
+		agent := world.agent(t, nil).(*harnessAgent)
+		world.harness.network = &harnessSidecarNetwork{sidecar: member.core}
+		const task = "Write the weekly report for week 48"
+		messages := []*HarnessPiMessage{}
+		err = agent.recallMemory(t.Context(), &HarnessOrigin{Kind: HarnessOriginPerson}, task, &messages)
+		close(opened)
+		if err != nil || len(messages) != 0 {
+			t.Fatalf("the prompt opened with %d messages of memory: %v", len(messages), err)
+		}
+		finishTestHarnessMemory(t, agent, task)
+		if notStored := agent.notesNotStored(); notStored != nil {
+			t.Errorf("memory off %t: the run says %+v isn't stored", disabled, notStored)
+		}
+		memory, want := testHarnessMemoryStored(t, member.core), 1
+		if disabled {
+			want = 0
+		}
+		if len(memory.Entries) != want || memory.Disabled != disabled {
+			t.Errorf("memory off %t: the run left %+v", disabled, memory)
+		}
 	}
 }
 

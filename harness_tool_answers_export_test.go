@@ -32,7 +32,8 @@ var testHarnessAnsweringTests = []func(t *testing.T){
 	TestHarnessUrCommandThroughRun, TestHarnessContextEditThroughTheWeakLoop, TestHarnessToolsLoadThroughTheWeakLoop,
 	// the person, their mail and calendar, and what is open
 	TestHarnessParallelQuestionAfterTurn, TestHarnessMailSummaryCitedAndNot, TestHarnessMailSendRelease, TestHarnessCalendarProposalCardsRequireTheirOwnHostAndResult, TestCalendarProposalIcs,
-	TestHarnessSupportReadTaintsFirstAndListTaintsNothing, TestThreadEndCheckFollowUpNeedsNoPlan, TestThreadsListShowsDroppedAndFlagsUntrustedTitles,
+	TestHarnessSupportReadTaintsFirstAndListTaintsNothing, TestHarnessSupportListNamesMessagesAsSupportSendDid,
+	TestThreadEndCheckFollowUpNeedsNoPlan, TestThreadsListShowsDroppedAndFlagsUntrustedTitles,
 	TestHarnessProblemReportsReachProgramAndEnd,
 	// services, the web, models and money
 	TestListenersHarnessTool, TestModelsListReportsHarnessStrength, TestHarnessGoAppBuildsAndRuns,

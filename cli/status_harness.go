@@ -98,7 +98,7 @@ func urStatusSkillsLacked(status mcp.HarnessSkillStatus, release []*sidecar.Side
 func printUrStatusHarnessWarnings(cli *urCli, stateDirectory string) {
 	seals, unreadable, err := mcp.ReadHarnessSeals(stateDirectory, cli.ingest.HarnessConfigByteCount)
 	if err != nil {
-		cli.printf("harnesses:  not read: %s\n", err)
+		cli.printf("harnesses:  not read: %s\n", urErrorText(err))
 		return
 	}
 	for _, seal := range seals {

@@ -17,19 +17,55 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// The signed member and verified log observation for one call on an open support store. An enrollment's writer
+// The signed member and verified log observation for one call on an open support store. It stands while the config goes on
+// with entries that change nothing the log says of this device (supportAdmission). An enrollment's writer
 // (QD-1803) has no member: its store scope alone where no verified config judged the device, and that config too where
 // one did but has not admitted the device yet.
 type supportReadingScope struct {
-	store          supportStoreScope
-	member         Id
+	store supportStoreScope
+	supportAdmission
+	client  *ConfigClient
+	log     *ConfigLog
+	state   *ConfigState
+	binding string
+}
+
+// What a verified config state says of the device a support store belongs to.
+type supportAdmission struct {
+	// whether the state admits the device; one it does not name yet writes as its enrollment
+	admitted bool
+	// the member the device acts for by its own consent, zero for none
+	member Id
+	// when the admission ends, 0 for never
 	notAfterMillis int64
-	client         *ConfigClient
-	log            *ConfigLog
-	state          *ConfigState
-	binding        string
-	// whether the verified admission carries tags, so that the writer is no member's own device
+	// whether the admission carries tags, so that the writer is no member's own device
 	tagged bool
+}
+
+// Reads identity's device in state, at nowMillis. A verified refusal, a device revoked, parked, past its admission's end
+// or under another identity key, is ErrSupportUnavailable.
+func supportAdmissionOf(state *ConfigState, identity *SidecarIdentity, nowMillis int64) (supportAdmission, error) {
+	sidecar := state.Sidecar(identity.SidecarId)
+	if sidecar == nil || sidecar.Row == nil {
+		return supportAdmission{}, nil
+	}
+	if sidecar.Row.GetRevokedAt() != 0 || state.Parked(identity.SidecarId) ||
+		!bytes.Equal(state.IdentityKey(identity.SidecarId), identity.IdentityPublicKey) {
+		return supportAdmission{}, supportUnavailable("the network no longer admits this device")
+	}
+	notAfter := sidecar.Row.GetNotAfter()
+	if notAfter != 0 && notAfter <= nowMillis {
+		return supportAdmission{}, supportUnavailable("this device's admission has ended")
+	}
+	enclave := sidecar.hasCapability(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE)
+	admission := supportAdmission{admitted: true, notAfterMillis: notAfter, tagged: 0 < len(sidecar.TagIds) && !enclave}
+	if sidecar.MemberId != (Id{}) && !sidecar.Ephemeral && len(sidecar.TagIds) == 0 && notAfter == 0 && !enclave {
+		acl, err := state.Acl()
+		if err == nil && acl.ConsentedFor(identity.SidecarId, sidecar.MemberId) {
+			admission.member = sidecar.MemberId
+		}
+	}
+	return admission, nil
 }
 
 // One issued binding per support client. A fresh store opening, enrollment or installed authority retires it.
@@ -95,42 +131,34 @@ func (self *Sidecar) captureSupportScope(ctx context.Context, networkId Id, pers
 	if unverified {
 		return self.supportEnrollmentScope(ctx, reading, personOnly)
 	}
-	identity := scope.identity
-
-	admission := reading.state.Sidecar(identity.SidecarId)
-	if admission == nil || admission.Row == nil {
+	admission, err := supportAdmissionOf(reading.state, scope.identity, self.settings.ClockOrReal().Now().UnixMilli())
+	if err != nil {
+		return nil, err
+	}
+	reading.supportAdmission = admission
+	if !admission.admitted {
 		// verified, and not admitted yet: the enrollment writes, its config held, so an admission since retires it
 		return self.supportEnrollmentScope(ctx, reading, personOnly)
-	}
-	if admission.Row.GetRevokedAt() != 0 || reading.state.Parked(identity.SidecarId) ||
-		!bytes.Equal(reading.state.IdentityKey(identity.SidecarId), identity.IdentityPublicKey) {
-		return nil, ErrSupportUnavailable
-	}
-	notAfter := admission.Row.GetNotAfter()
-	if notAfter != 0 && notAfter <= self.settings.ClockOrReal().Now().UnixMilli() {
-		return nil, ErrSupportUnavailable
-	}
-	reading.notAfterMillis = notAfter
-	reading.tagged = 0 < len(admission.TagIds) && !admission.hasCapability(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE)
-	if admission.MemberId != (Id{}) && !admission.Ephemeral && len(admission.TagIds) == 0 && notAfter == 0 &&
-		!admission.hasCapability(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE) {
-		acl, err := reading.state.Acl()
-		if err == nil && acl.ConsentedFor(identity.SidecarId, admission.MemberId) {
-			reading.member = admission.MemberId
-		}
 	}
 	if personOnly && reading.member == (Id{}) {
 		return nil, ErrSupportUnavailable
 	}
-	if err := self.useSupportReadingIfCurrentOrBusy(ctx, reading, nil); err != nil {
-		// A scope was captured. A caller may start again, using its original binding where it has one: a lock another
-		// step held stays errSupportScopeBusy, which a caller tries again before it uses the scope.
-		if errors.Is(err, errSupportScopeBusy) {
-			return nil, errSupportScopeBusy
-		}
-		return nil, ErrSupportUnavailable
+	return self.confirmSupportScope(ctx, reading)
+}
+
+// Checks a scope just captured once more, before anything uses it. A caller may start again, using its original binding
+// where it has one: a lock another step held stays errSupportScopeBusy, which a caller tries again.
+func (self *Sidecar) confirmSupportScope(ctx context.Context, reading *supportReadingScope) (*supportReadingScope, error) {
+	err := self.useSupportReadingIfCurrentOrBusy(ctx, reading, nil)
+	switch {
+	case err == nil:
+		return reading, nil
+	case errors.Is(err, errSupportScopeBusy):
+		return nil, errSupportScopeBusy
+	case errors.Is(err, ErrSupportUnavailable):
+		return nil, err
 	}
-	return reading, nil
+	return nil, ErrSupportUnavailable
 }
 
 // The enrollment's writer of a capture no verified admission judged (QD-1803): its open store and signed identity
@@ -141,13 +169,7 @@ func (self *Sidecar) supportEnrollmentScope(ctx context.Context, reading *suppor
 	if personOnly {
 		return nil, ErrSupportUnavailable
 	}
-	if err := self.useSupportReadingIfCurrentOrBusy(ctx, reading, nil); err != nil {
-		if errors.Is(err, errSupportScopeBusy) {
-			return nil, errSupportScopeBusy
-		}
-		return nil, ErrSupportUnavailable
-	}
-	return reading, nil
+	return self.confirmSupportScope(ctx, reading)
 }
 
 // Decodes the identity record a scope captured, outside the scope's locks, and holds it to the scope's enrollment and
@@ -181,8 +203,8 @@ func supportReadingConfigCurrentWithLock(client *ConfigClient, log *ConfigLog) b
 // Orders publication or a prepared store rename against local enrollment and signed authority changes. The callback
 // may only publish a finished result or rename a staged file. It must not open a keychain or acquire any scope lock.
 // A lock another step holds is tried again on the support client's clock, ScopeAttemptCount times in all, as a
-// capture's is, since a status read or a keychain write holds one a moment at any time; then it refuses
-// ErrSupportUnavailable. A scope that moved since its capture refuses at once, and the callback runs once at most.
+// capture's is, since a status read or a keychain write holds one a moment at any time; then it refuses ErrSupportBusy.
+// A scope that moved since its capture refuses ErrSupportBusy at once, and the callback runs once at most.
 func (self *Sidecar) useSupportReadingIfCurrent(ctx context.Context, reading *supportReadingScope, publishWithLocks func() error) error {
 	attemptCount, retryInterval, clock := 1, time.Duration(0), self.settings.ClockOrReal()
 	if client, err := self.Support(); err == nil {
@@ -201,8 +223,11 @@ func (self *Sidecar) useSupportReadingIfCurrent(ctx context.Context, reading *su
 		if !errors.Is(err, errSupportScopeBusy) {
 			return err
 		}
-		if published || errors.Is(err, errSupportScopeMoved) || attemptCount <= attempt {
-			return ErrSupportUnavailable
+		if published || errors.Is(err, errSupportScopeMoved) {
+			return supportMoved("the enrollment, its store or its config client changed meanwhile")
+		}
+		if attemptCount <= attempt {
+			return supportBusy()
 		}
 		select {
 		case <-ctx.Done():
@@ -231,7 +256,7 @@ func (self *Sidecar) useSupportReadingIfCurrentOrBusy(ctx context.Context, readi
 		}
 		authority, _ := self.authorities.authority.(*ConfigAuthority)
 		if authority == nil || authority.client != reading.client {
-			return ErrSupportUnavailable
+			return supportMoved("the device follows its config anew")
 		}
 		if !reading.client.followLock.TryLock() {
 			return errSupportScopeBusy
@@ -241,8 +266,21 @@ func (self *Sidecar) useSupportReadingIfCurrentOrBusy(ctx context.Context, readi
 			return errSupportScopeBusy
 		}
 		defer reading.log.stateLock.Unlock()
-		if !supportReadingConfigCurrentWithLock(reading.client, reading.log) || reading.log.State() != reading.state {
-			return ErrSupportUnavailable
+		state := reading.log.State()
+		if !supportReadingConfigCurrentWithLock(reading.client, reading.log) || state == nil {
+			return supportMoved("the device's config is not current")
+		}
+		// every config entry makes a new state, one about another device too: the scope stands while the new one says the
+		// same of this device
+		if state != reading.state {
+			admission, err := supportAdmissionOf(state, reading.store.identity, self.settings.ClockOrReal().Now().UnixMilli())
+			if err != nil {
+				// it was admitted as the call began: the next call is refused for good
+				return supportMoved(supportUnavailableReason(err))
+			}
+			if admission != reading.supportAdmission {
+				return supportMoved("the config says something else of this device since")
+			}
 		}
 		if err := ctx.Err(); err != nil {
 			return err
@@ -276,7 +314,7 @@ func (self *Sidecar) supportReading(ctx context.Context, networkId Id, expected 
 		reading, err := self.captureSupportScope(ctx, networkId, true)
 		if err == nil {
 			if !sameSupportScopeIdentity(startingIdentity, reading.store.identity) || reading.store.instanceChanged != instanceChanged {
-				return nil, nil, ErrSupportUnavailable
+				return nil, nil, supportMoved("the enrollment or its store changed meanwhile")
 			}
 			err = self.useSupportReadingIfCurrent(ctx, reading, func() error {
 				client.readingLock.Lock()
@@ -297,7 +335,7 @@ func (self *Sidecar) supportReading(ctx context.Context, networkId Id, expected 
 			return nil, nil, err
 		}
 		if attemptCount <= attempt {
-			return nil, nil, ErrSupportUnavailable
+			return nil, nil, supportBusy()
 		}
 		select {
 		case <-ctx.Done():
@@ -314,8 +352,10 @@ func (self *Sidecar) SupportReadingScopeForNetwork(ctx context.Context, networkI
 	if err != nil {
 		return "", err
 	}
-	if reading.store.identity.SidecarId != sidecarId || reading.store.identity.Generation != generation ||
-		(memberId != (Id{}) && reading.member != memberId) {
+	if reading.store.identity.SidecarId != sidecarId || reading.store.identity.Generation != generation {
+		return "", supportMoved("the enrollment is not the one the caller read")
+	}
+	if memberId != (Id{}) && reading.member != memberId {
 		return "", ErrSupportUnavailable
 	}
 	return reading.binding, nil

@@ -850,7 +850,7 @@ func runUrMountShare(ctx context.Context, cli *urCli, dir string, options docopt
 	if found.AgentsChoice {
 		mounted = "which an agent mounted"
 	}
-	confirmed, err := confirmOnTty(cli, fmt.Sprintf("Let %s %s repo %s, %s for %s, its history included?", memberId, right, found.RepoId, mounted, dir))
+	confirmed, err := confirmOnTty(cli, fmt.Sprintf("Let %s %s repo %s, %s for %s, its history included?", sidecar.ToolIdTextOf(memberId), right, found.RepoId, mounted, dir))
 	if err != nil {
 		return err
 	}
@@ -862,7 +862,7 @@ func runUrMountShare(ctx context.Context, cli *urCli, dir string, options docopt
 	if err := cli.callDaemon(ctx, urMethodMountShare, params, true, reply); err != nil {
 		return err
 	}
-	cli.printf("%s may %s repo %s\n", memberId, right, reply.RepoId)
+	cli.printf("%s may %s repo %s\n", sidecar.ToolIdTextOf(memberId), right, reply.RepoId)
 	printUrMountServed(cli, dir, reply.RepoId, reply.Http, reply.Ssh, reply.Unserved)
 	return nil
 }

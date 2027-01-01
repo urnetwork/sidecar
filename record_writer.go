@@ -779,6 +779,9 @@ type recordWriter struct {
 	// whether logId is this device's member's vault under auth and may still be put away unfinished
 	// (record_vault_unfinished.go); nil takes every vault as finished
 	vaultUnfinished func(auth RecordAuthView, logId Id) bool
+	// closed as that vault is next known to be finished, nil where nothing is waited for (record_vault_unfinished.go);
+	// nil waits for none
+	vaultFinishing func(auth RecordAuthView) <-chan struct{}
 	// what is owed for a draft the drain sealed at ref, which its caller could not know (record_approval_log.go); nil
 	// owes nothing
 	drained func(draft *recordSpoolDraft, ref *RecordEntryRef)
@@ -949,11 +952,32 @@ func (self *recordWriter) setDrained(drained func(draft *recordSpoolDraft, ref *
 	self.drained = drained
 }
 
-// Asks unfinished of a vault before anything is sealed for it (record_vault_unfinished.go).
-func (self *recordWriter) setVaultUnfinished(unfinished func(auth RecordAuthView, logId Id) bool) {
+// Asks unfinished of a vault before anything is sealed for it, and finishing for who waits for it
+// (record_vault_unfinished.go).
+func (self *recordWriter) setVaultUnfinished(unfinished func(auth RecordAuthView, logId Id) bool, finishing func(auth RecordAuthView) <-chan struct{}) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.vaultUnfinished = unfinished
+	self.vaultUnfinished, self.vaultFinishing = unfinished, finishing
+}
+
+// Closed as the author's vault is next known to be finished, nil where nothing is waited for.
+func (self *recordWriter) vaultFinish() <-chan struct{} {
+	finishing := func() func(auth RecordAuthView) <-chan struct{} {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.vaultFinishing
+	}()
+	if finishing == nil {
+		return nil
+	}
+	return finishing(self.auth())
+}
+
+// What makes the author's vault here (SetVaultFiler), nil for none.
+func (self *recordWriter) filesVault() func(ctx context.Context) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.vaultFiler
 }
 
 // Has the push loop drain the spool now, whatever the last drain waits for: what stopped it is over.
@@ -1636,7 +1660,7 @@ func (self *recordWriter) spoolDraft(draft *recordSpoolDraft, gapCode string) ([
 }
 
 // Installs what makes this device's member's vault (RecordVault.Ensure), which the push loop calls while an approval
-// request or a run's entry waits for one. Nil makes none.
+// request or a run's entry waits for one, and a session that starts with none (Sidecar.makeSessionVault). Nil makes none.
 func (self *SidecarRecord) SetVaultFiler(file func(ctx context.Context) error) {
 	self.writer.stateLock.Lock()
 	defer self.writer.stateLock.Unlock()

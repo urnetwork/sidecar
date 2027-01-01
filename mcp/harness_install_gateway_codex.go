@@ -178,7 +178,7 @@ func codexGatewayProfile(home string, template *harnessTemplate) ([]byte, error)
 	if template.gateway == nil {
 		return nil, harnessConfigError("no gateway to render")
 	}
-	text := "# ur's gateway profile (DESIGN-COMPUTE §8.8), written by ur install codex --gateway: run codex --profile " +
+	text := "# ur's gateway profile, written by ur install codex --gateway: run codex --profile " +
 		CodexGatewayProfileName + "\n"
 	text += codexGatewayRootText(home, template) + "\n" + codexGatewayProviderBlock(template)
 	return []byte(text), nil

@@ -324,6 +324,12 @@ func runUrSearchQuery(ctx context.Context, cli *urCli, options docopt.Opts) erro
 				return urSearchError(err)
 			}
 		}
+		for _, group := range result.Groups {
+			group.WriteToolIds()
+		}
+		for _, hit := range result.Hits {
+			hit.WriteToolIds()
+		}
 		if err := urSearchWrite(cli.stdout, format, result); err != nil {
 			return urSearchError(err)
 		}

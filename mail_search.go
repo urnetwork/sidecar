@@ -9,9 +9,11 @@
 //	          a message, its labels beside it where it has any
 //	sync      the table is read by Sync, every month the mailbox holds through the same stores the list reads, before
 //	          a search starts and never because a query chose a message, so what a search asks shows evs nothing
-//	          (I-19). A sync inside RefreshInterval of the last reads nothing unless Invalidate said a write landed. A
-//	          message past MessageMaxCount, oldest months first, and a message of a month a sync could not read, joins
-//	          as unknown and stays, as search_join.go says of a message the device holds no i/ entry for
+//	          (I-19). A sync inside RefreshInterval of the last reads nothing unless Invalidate said a write landed. The
+//	          interval says when a search that starts has the table read again, and ends none that is under way: its
+//	          cursor lives as long as any other's (QD-1718), and ends once a write lands or a sync reads another table.
+//	          A message past MessageMaxCount, oldest months first, and a message of a month a sync could not read,
+//	          joins as unknown and stays, as search_join.go says of a message the device holds no i/ entry for
 //	search    MailClient.Search runs one search on the bound engine (MailBinding.Search, which *Sidecar answers) over
 //	          the mailbox and those group repos, leaving out spam and trash unless asked, and gives only mail's hits.
 //	          A phone's hit is confirmed by the engine against i/'s subject, address and snippet through
@@ -43,8 +45,9 @@ var (
 
 // The join's tunables.
 type MailSearchSettings struct {
-	// How long a synced table answers before the next search reads the mailbox's i/ and f/ again: 30 s. A write this
-	// device hears of (Invalidate) is read at the next search whatever the time.
+	// How long a synced table answers before the next search reads the mailbox's i/ and f/ again: 30 s. A search that
+	// has started keeps its table past it. A write this device hears of (Invalidate) is read at the next search
+	// whatever the time.
 	RefreshInterval time.Duration
 	// The most messages the table holds, newest months first: 1,000,000, about 19 MiB. A message past it joins as
 	// unknown.
@@ -99,6 +102,11 @@ type mailSearchJoinMonth struct {
 	files map[Id]*mailFileRow
 }
 
+// Whether other holds the same messages of the same repos, with the same flags and labels.
+func (self *mailSearchJoinMonth) answersAs(other *mailSearchJoinMonth) bool {
+	return slices.Equal(self.rows, other.rows) && slices.Equal(self.sources, other.sources) && maps.EqualFunc(self.labels, other.labels, slices.Equal)
+}
+
 // What a join is built on.
 type MailSearchJoinArgs struct {
 	// The stores the member's message list reads: the join reads the same i/, r/ and f/ through a view of its own, so
@@ -138,7 +146,7 @@ type MailSearchJoin struct {
 	scans map[Id]*mailSearchScan
 	// whom the person wrote to, as mailSentToKey keeps an address
 	sentTo map[uint64]bool
-	// Changes with the local flag table so cursors cannot retain an earlier view.
+	// Changes with what the table answers, so cursors cannot retain an earlier view.
 	revision uint64
 }
 
@@ -172,33 +180,41 @@ func (self *MailSearchJoin) Invalidate() {
 	self.revision++
 }
 
-// Whether the table still answers for now.
+// Whether the table still answers a search that starts now.
 func (self *MailSearchJoin) fresh() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.synced && !self.stale && self.clock.Now().Sub(self.syncedAt) < self.settings.RefreshInterval
 }
 
+// Whether the table still answers a search that has started: no write that this device heard of ended it, however old
+// it is.
+func (self *MailSearchJoin) stands() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.synced && !self.stale
+}
+
 // Reads the table: every month's i/, r/ and f/, whatever any search asks. A failed read keeps the table as it was
-// and is the caller's error, so a search starts on a join that is whole or not at all.
+// and is the caller's error, so a search starts on a join that is whole or not at all. A read that finds the same
+// ends no search that has started.
 func (self *MailSearchJoin) Sync(ctx context.Context) error {
 	self.syncLock.Lock()
 	defer self.syncLock.Unlock()
 	if self.fresh() {
 		return self.readErased(ctx, self.Repos())
 	}
-	// a write that lands while this reads is the next sync's
+	// a write that lands while this reads is the next sync's; a table that is no more than old stands meanwhile
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		self.synced = self.synced && !self.stale
 		self.stale = false
-		self.synced = false
 	}()
 	self.reader.Invalidate()
 	defer self.reader.Invalidate()
 	monthNames, err := self.reader.listMonths(ctx)
 	if err != nil {
-		self.Invalidate()
 		return err
 	}
 	months := map[MailYearMonth]*mailSearchJoinMonth{}
@@ -211,7 +227,6 @@ func (self *MailSearchJoin) Sync(ctx context.Context) error {
 	for _, month := range monthNames {
 		built, err := self.reader.buildMonth(ctx, month)
 		if err != nil {
-			self.Invalidate()
 			return err
 		}
 		maps.Copy(sentTo, built.sentTo)
@@ -258,15 +273,16 @@ func (self *MailSearchJoin) Sync(ctx context.Context) error {
 	slices.SortFunc(groupIds, mailIdCompare)
 	slices.SortFunc(unreadGroupIds, mailIdCompare)
 	if err := self.readErased(ctx, append([]Id{self.source.MailboxId}, groupIds...)); err != nil {
-		self.Invalidate()
 		return err
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if !maps.EqualFunc(self.months, months, (*mailSearchJoinMonth).answersAs) {
+		self.revision++
+	}
 	self.months, self.groupIds, self.leftOut, self.sentTo = months, groupIds, leftOut, sentTo
 	self.leftOutMonth, self.unreadGroupIds, self.scans = leftOutMonth, slices.Compact(unreadGroupIds), nil
 	self.synced, self.syncedAt, self.stale = true, self.clock.Now(), self.stale || away
-	self.revision++
 	return nil
 }
 

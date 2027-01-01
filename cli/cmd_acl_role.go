@@ -279,7 +279,7 @@ func (self *urCli) printAclRoles(access *sidecar.TeamAccess) {
 			if len(role.People) == 1 {
 				people = "1 person"
 			}
-			line := fmt.Sprintf("%s  %s, %s", urAclRoleText(role), people, urAclCountText(len(role.DeviceIds), "device"))
+			line := fmt.Sprintf("%s  %s, %s", urAclRoleText(role), people, urCountText(len(role.DeviceIds), "device"))
 			if role.Range != "" {
 				line += ", addresses " + role.Range
 			}

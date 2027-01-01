@@ -320,10 +320,10 @@ func TestTaggedSidecarNamesNetworkDisclosures(t *testing.T) {
 	}
 }
 
-// Cursor's gateway is refused, naming its cloud, before anything is made or written; and --default needs --gateway.
+// Cursor's gateway is refused, naming the servers that its models are called from, before anything is made or written; and --default needs --gateway.
 func TestCursorGatewayRefusedByUr(t *testing.T) {
 	world := newTestUrGatewayWorld(t)
-	if code := world.run("install", "grok", "--gateway"); code == urExitOk || !strings.Contains(world.stderr.String(), "cloud") {
+	if code := world.run("install", "grok", "--gateway"); code == urExitOk || !strings.Contains(world.stderr.String(), "its own servers") {
 		t.Errorf("grok: exit %d, %s", code, world.stderr.String())
 	}
 	if code := world.run("install", "codex", "--default"); code == urExitOk || !strings.Contains(world.stderr.String(), "--gateway") {

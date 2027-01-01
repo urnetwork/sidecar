@@ -46,6 +46,9 @@ type Example struct {
 	Needs []string `json:"needs"`
 	// What it may cost, where it costs anything.
 	Costs string `json:"costs,omitempty"`
+	// What of URnetwork's or of another company's it takes, by the names in waits.json. While one of them isn't open, its
+	// sentence stands at the top of the page and beside the example in the table.
+	Waits []string `json:"waits,omitempty"`
 	// What went wrong, where the case breaks something: "Your laptop dies in the middle of a push". Such an example says what
 	// a person sees and does then, and has no script.
 	Broke string         `json:"broke,omitempty"`
@@ -62,8 +65,15 @@ type Example struct {
 type ExampleStep struct {
 	Do string `json:"do"`
 	// The commands, as the record has them once its ids and names are steady words (Words). Their output comes from the
-	// record. One that ends in " …" is the beginning of a command, whose rest comes from the record too.
+	// record. A … stands for one or more words that come from the record too: at the end for the rest of the command, if it
+	// has any, and before it for what stands there.
 	Types []string `json:"types,omitempty"`
+	// For each of Types, a part of what it prints, which tells the run of it that is meant from others of the same command:
+	// a case often tries first what is refused. An empty one, or none, takes the first run.
+	Prints []string `json:"prints,omitempty"`
+	// For each of Types, the screen that has what it printed, as "device: what", where the case ran it on a machine of its
+	// own and its record has the command only as the screen's name. An empty one, or none, is a command that was typed.
+	Outputs []string `json:"outputs,omitempty"`
 	// Leaves out what the commands print, where it is long and the step's See says what counts.
 	Quiet bool   `json:"quiet,omitempty"`
 	See   string `json:"see,omitempty"`
@@ -147,6 +157,10 @@ func (self *Example) check() error {
 		require(!strings.HasPrefix(step.Do, DraftMark), "step %d: still the draft's text", index+1)
 		require(!strings.HasPrefix(strings.TrimSpace(step.Do), "$"), "step %d: a command belongs into types", index+1)
 		require(!slices.Contains(step.Types, ""), "step %d: an empty command", index+1)
+		require(len(step.Prints) <= len(step.Types) && len(step.Outputs) <= len(step.Types), "step %d: prints and outputs: more than it types", index+1)
+		for order, output := range step.Outputs {
+			require(output == "" || order < len(step.Types) && outputIsOf(output, step.Types[order]), "step %d: outputs: %q isn't named for its command", index+1, output)
+		}
 		for _, show := range step.Shows {
 			require(show.On != "" || !strings.Contains(show.Device, "'s"), "step %d: on: say whose device %q is to the reader", index+1, show.Device)
 		}

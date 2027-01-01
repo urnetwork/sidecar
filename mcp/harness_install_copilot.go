@@ -78,8 +78,8 @@ func (self *copilotInstallAdapter) words() harnessWords {
 
 // --project is refused until §16.7 names Copilot CLI's project files (QD-1594).
 func (self *copilotInstallAdapter) projectRefusal() error {
-	return fmt.Errorf("%w: Copilot CLI takes a user install only, `ur install copilot` without --project: §16.7 names no "+
-		"project files of Copilot CLI's yet", ErrHarnessProjectUnsupported)
+	return fmt.Errorf("%w: Copilot CLI takes a user install only, `ur install copilot` without --project: "+
+		"ur doesn't write its project files yet", ErrHarnessProjectUnsupported)
 }
 
 // Copilot CLI requires a tools declaration. The daemon's mcp_mail switch governs mail access (QD-1658).

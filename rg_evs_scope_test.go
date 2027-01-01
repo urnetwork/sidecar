@@ -408,7 +408,7 @@ func TestRgEvsReadsAFileOnceAHead(t *testing.T) {
 		t.Helper()
 		result, count := search(what)
 		// the foreign file matches too, and is withheld whether its text is held or not
-		if !strings.HasPrefix(result.Text, want) || strings.Contains(result.Text, "foreign.txt") || !strings.Contains(result.Text, "1 files from untrusted writers matched and are withheld") {
+		if !strings.HasPrefix(result.Text, want) || strings.Contains(result.Text, "foreign.txt") || !strings.Contains(result.Text, "1 file from an untrusted writer matched and is withheld") {
 			t.Fatalf("%s printed %q, wanted %q and one file withheld", what, result.Text, want)
 		}
 		if marks != 1 {

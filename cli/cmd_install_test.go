@@ -1347,7 +1347,7 @@ func TestInstallHarnessWritesTheFailClosedFormATeamRequires(t *testing.T) {
 		t.Fatal("a Team's record_required wrote the fail-open form")
 	}
 	log := tty.written.String()
-	if !strings.Contains(log, "network "+team.String()+" requires fail-closed hooks (record_required)") || strings.Index(log, "requires fail-closed") > strings.Index(log, "write these changes") {
+	if !strings.Contains(log, "network "+team.String()+" requires recording, so a harness stops") || strings.Index(log, "requires recording") > strings.Index(log, "write these changes") {
 		t.Errorf("the install's lines:\n%s", log)
 	}
 
@@ -1361,7 +1361,7 @@ func TestInstallHarnessWritesTheFailClosedFormATeamRequires(t *testing.T) {
 	if testInstallHarnessFailClosed(t, home, state) {
 		t.Fatal("no network requiring wrote the fail-closed form")
 	}
-	if !strings.Contains(tty.written.String(), "network "+team.String()+": record_required is not known here") {
+	if !strings.Contains(tty.written.String(), "network "+team.String()+": this device can't read yet whether it requires recording") {
 		t.Errorf("the install's lines:\n%s", tty.written.String())
 	}
 }
@@ -1377,7 +1377,7 @@ func TestInstallHarnessWithNoDaemonKeepsTheLocalFlag(t *testing.T) {
 	if testInstallHarnessFailClosed(t, home, state) {
 		t.Fatal("no daemon and no flag wrote the fail-closed form")
 	}
-	if !strings.Contains(tty.written.String(), "so no Team's record_required was read") {
+	if !strings.Contains(tty.written.String(), "ur couldn't read whether your Team requires recording") {
 		t.Errorf("the install's lines:\n%s", tty.written.String())
 	}
 	home, state = t.TempDir(), t.TempDir()

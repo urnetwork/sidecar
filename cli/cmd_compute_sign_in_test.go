@@ -105,7 +105,7 @@ func TestUrComputeViewsAskNoSignInOffCommunity(t *testing.T) {
 			stand.replies[sidecar.DaemonMethodComputeTiers] = []any{&sidecar.ComputeTiers{NetworkId: &networkId, NetworkPlan: "community", OwnerSignIn: c.ownerSignIn}}
 			stand.replies[method] = []any{&sidecar.DaemonComputeRefusalReply{Refusal: &sidecar.DaemonComputeRefusal{Code: c.code}}}
 			cli, output := testUrComputeCli(t, stand)
-			if code := cli.main(t.Context(), append([]string{"ur", "compute"}, args...)); code == urExitOk || !strings.Contains(output.stderr.String(), "refused: "+c.code) {
+			if code := cli.main(t.Context(), append([]string{"ur", "compute"}, args...)); code == urExitOk || !strings.Contains(output.stderr.String(), (&urComputeRefusalError{code: c.code}).Error()) {
 				t.Errorf("%s, ur compute %s: exit %d, %q", c.name, args[0], code, output.stderr.String())
 			}
 		}
@@ -117,7 +117,7 @@ func TestUrComputeViewsAskNoSignInOffCommunity(t *testing.T) {
 	stand.replies[sidecar.DaemonMethodComputeSpend] = []any{&sidecar.DaemonComputeRefusalReply{Refusal: &sidecar.DaemonComputeRefusal{Code: "consented_device_required"}}}
 	cli, output := testUrComputeCli(t, stand)
 	if code := cli.main(t.Context(), []string{"ur", "compute", "spend"}); code == urExitOk ||
-		!strings.Contains(output.stderr.String(), "refused: consented_device_required") || !strings.Contains(output.stderr.String(), "plan cannot be read now") {
+		!strings.Contains(output.stderr.String(), (&urComputeRefusalError{code: "consented_device_required"}).Error()) || !strings.Contains(output.stderr.String(), "plan cannot be read now") {
 		t.Errorf("an unread plan: exit %d, %q", code, output.stderr.String())
 	}
 	if len(*runs) != 0 {
@@ -268,7 +268,7 @@ func TestUrComputeActsRefuse(t *testing.T) {
 	}
 	closed := newTestUrComputeOwnerStand(networkId)
 	closed.replies[sidecar.DaemonMethodComputeBalance][0].(*sidecar.ComputeBalance).SalesOpen = false
-	refuse("closed sales", acts[0], closed, nil, "refused: sales_closed")
+	refuse("closed sales", acts[0], closed, nil, "refused: Credit isn't on sale right now.")
 	if len(*runs) != 0 {
 		t.Fatalf("asked for %d sign-ins", len(*runs))
 	}

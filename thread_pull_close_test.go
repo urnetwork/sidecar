@@ -6,6 +6,8 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -72,6 +74,34 @@ func TestThreadPullCloseDenied(t *testing.T) {
 // Recheck the connection when authority is withdrawn after approval.
 func TestThreadPullCloseRevoked(t *testing.T) {
 	checkThreadPullClose(t, "revoked")
+}
+
+// A pull request that its host has closed already is not said to stay open.
+func TestThreadDropOfAClosedPullRequestDoesNotSayItStaysOpen(t *testing.T) {
+	for _, closed := range []bool{false, true} {
+		h, store, _ := threadDropFixture(t, t.TempDir())
+		thread := &Thread{Kind: ThreadKindWork, What: ThreadWhatPullRequest, Title: "Check PR", WaitsOn: ThreadWaitsOnPerson,
+			Source: ThreadSource{Kind: ThreadSourceFolder, Folder: "work"}, Where: ThreadWhere{Repository: "work", Branch: "topic", PullRequest: "#12"}}
+		v := threadActionFixture(t, store, thread)
+		if closed {
+			gone, err := store.Change(t.Context(), v.Thread.Id, RecordSourceObserved, func(held *Thread) error {
+				held.State, held.Close = ThreadStateGoneUnmerged, &ThreadClose{By: ThreadCloserSomeoneElse, Who: "marc", AtMillis: store.Now().UnixMilli(), Text: threadPullClosedText}
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			v = gone
+		}
+		p, err := h.PreviewThread(t.Context(), &ThreadChoice{Verb: ThreadDrop, Id: threadReviewId(v.Thread.Id)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		said := slices.ContainsFunc(p.Notes, func(note ThreadNote) bool { return note.Id == ThreadNotePullOpen })
+		if said == closed || strings.Contains(strings.Join(p.Lines, "\n"), "stay open") == closed {
+			t.Errorf("closed %t: the sheet reads %q with the facts %+v", closed, p.Lines, p.Notes)
+		}
+	}
 }
 
 // Count approval requests and remote writes for one connection state.

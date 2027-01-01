@@ -71,7 +71,7 @@ func (self *approvalBodyLines) support(name string, text string) {
 // checked, and until when it can be sent.
 func (self *DeliveryReviewApproval) pageLines() []*ApprovalLine {
 	said := &approvalBodyLines{}
-	said.text(ApprovalLineContent, "review.preview", self.Preview).Outside = true
+	said.text(ApprovalLineContent, "review.preview", strings.Join(deliveryReviewPreviewLines(self.Preview), "\n")).Outside = true
 	said.text(ApprovalLineResult, "review.result", self.Result).Outside = true
 	verdict := &self.Review.Verdict
 	// the parse took no other severity of a review that failed

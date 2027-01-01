@@ -427,7 +427,7 @@ It goes through the docs corpus's publication allowlist and crib (mmm/ur.io/docs
 
 each starts an HTTP and a SOCKS5 proxy on localhost, signed in with an agent key, at the key's locations and under its caps. The pip SDK, `urnetwork-sdk`, is published beside them. All three are signed and released through factury, as the other packages are. They listen on localhost only unless a flag and a password say otherwise. In the container, `--network host` lets the host's agent reach them on localhost.
 
-**Two ways to install `ur`** (R-AG-27; CO-166, "there should be a docker option and an install option"). Every page that shows `ur`'s install, for people and in agent mode, the docs page above and the CLI page among them, gives both:
+**Two ways to install `ur`** (R-AG-27; CO-166, "there should be a docker option and an install option"). Every page that shows `ur`'s install, for people and in agent mode, the docs page above and the CLI page among them, gives both *(since 2026-12-29 the CLI page, as the owner approved it that day, shows the install script alone: its Docker line is in the docs' guides, once a release is out)*:
 - **In Docker, sandboxed:** `docker run --rm -i -v ur:/var/lib/ur bringyour/ur mcp`, any `ur` command after the image's name. The image, `bringyour/ur` in CO-157's Docker Hub namespace, packages the release's own linux binaries, runs as an unprivileged user, and keeps its state, its key file among it, in the named volume; a container has no session keyring, so whoever can read the volume can read the key, which the docs say. `ur tun` also needs `--cap-add NET_ADMIN --device /dev/net/tun`; the MCP server, sign-up and purchases need neither. A harness runs it as its stdio server with the same `docker run` line in its config.
 - **Installed:** `curl -fsSL https://ur.io/app/install.sh | sh`, which refuses to install unless the release's signed `SHA256SUMS` verifies.
 
@@ -1336,7 +1336,7 @@ Since the merge:
 
 6. **The footer bullet.** After "Docs stays under Explore." add: "Beside the language selector, 'View for: Humans · Agents', as real links: the page, and its agent version (UI-93)."
 
-7. **The CLI page bullet.** At its end add: "A section for a feature that isn't live yet is shown labeled '(beta)' until it launches (UI-96). Its install shows two ways, sandboxed in Docker (`docker run --rm -i -v ur:/var/lib/ur bringyour/ur mcp`) and the install script, as every page that shows `ur`'s install does (CO-166; DESIGN-COMPUTE §51.13)."
+7. **The CLI page bullet.** At its end add: "A section for a feature that isn't live yet is shown labeled '(beta)' until it launches (UI-96). Its install shows two ways, sandboxed in Docker (`docker run --rm -i -v ur:/var/lib/ur bringyour/ur mcp`) and the install script, as every page that shows `ur`'s install does (CO-166; DESIGN-COMPUTE §51.13)." *(Until 2026-12-29: the page approved that day has the install script alone.)*
 
 8. **A new bullet after "Header.": the home page's band.** "**Home band.** Beside the networks, the count of MCP enclaves ever created, from the stats feed, shown once the MCP enclave's gate opens and never as a placeholder (UI-95; DESIGN-COMPUTE §51.27)."
 

@@ -558,6 +558,15 @@ func runUrProgramShow(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		return err
 	}
 	if urOptionBool(options, "--json") {
+		for _, problem := range page.Problems {
+			if problem == nil {
+				continue
+			}
+			urWriteIds(&problem.Id)
+			for i := range problem.ProblemRunIds {
+				urWriteIds(&problem.ProblemRunIds[i])
+			}
+		}
 		return printUrProgramJson(cli, page)
 	}
 	if page.Program == nil {

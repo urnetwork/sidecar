@@ -230,7 +230,7 @@ func (self *urDoctor) report(ctx context.Context, checks []urDoctorCheck, dry, y
 				}
 				if err := item.apply(ctx); err != nil {
 					failed = true
-					cli.printf("  ✗ %s. Fix failed. %s\n", sidecar.RedactCredentials(sidecar.HarnessSanitizeLine(item.message)), sidecar.RedactCredentials(sidecar.HarnessSanitizeLine(err.Error())))
+					cli.printf("  ✗ %s. Fix failed. %s\n", sidecar.RedactCredentials(sidecar.HarnessSanitizeLine(item.message)), sidecar.RedactCredentials(sidecar.HarnessSanitizeLine(urErrorText(err))))
 				} else {
 					cli.printf("  ✓ Fixed %s\n", sidecar.RedactCredentials(sidecar.HarnessSanitizeLine(item.message)))
 				}

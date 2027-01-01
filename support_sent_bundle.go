@@ -31,7 +31,7 @@ import (
 var errSupportScopeBusy = fmt.Errorf("%w: its store is changing", ErrSupportUnavailable)
 
 // What a recheck answers when the scope it was given is no longer the one its locks find: errSupportScopeBusy to a
-// capture, which looks again, and a refusal to an operation that already uses the scope.
+// capture, which looks again, and ErrSupportBusy to an operation that already uses the scope.
 var errSupportScopeMoved = fmt.Errorf("%w: it moved", errSupportScopeBusy)
 
 // The enrolled network, open keychain and authorization observations one support read or write is bound to.
@@ -81,8 +81,11 @@ func (self *Sidecar) SupportSentBundleForNetwork(ctx context.Context, networkId 
 		document, err = SupportLogBundleOpen(compressed, client.settings.BundleDocumentMaxByteCount)
 		return err
 	})
+	if errors.Is(err, errSupportScopeMoved) {
+		return nil, supportMoved("the enrollment or its store changed meanwhile")
+	}
 	if errors.Is(err, errSupportScopeBusy) {
-		return nil, ErrSupportUnavailable
+		return nil, supportBusy()
 	}
 	if err != nil {
 		return nil, err
@@ -114,9 +117,11 @@ func (self *Sidecar) supportInScopeOnce(ctx context.Context, networkId Id, use f
 		return ErrSupportUnavailable
 	}
 	record.keys.erase()
-	if !sameSupportScopeIdentity(record.identity, scope.identity) ||
-		!sameSupportScopeIdentity(startingIdentity, scope.identity) || scope.instanceChanged != instanceChanged {
+	if !sameSupportScopeIdentity(record.identity, scope.identity) {
 		return ErrSupportUnavailable
+	}
+	if !sameSupportScopeIdentity(startingIdentity, scope.identity) || scope.instanceChanged != instanceChanged {
+		return errSupportScopeMoved
 	}
 	useErr := use(scope)
 	if _, _, err := self.awaitSupportStoreScope(ctx, networkId, &scope); err != nil {
@@ -156,11 +161,17 @@ func (self *Sidecar) supportStoreScope(networkId Id, prior *supportStoreScope) (
 	return self.supportStoreScopeWith(networkId, prior, nil)
 }
 
-// Runs inspectWithLocks under the enrolled store's locks. A nil inspector keeps the retained bundle read's scope.
+// Runs inspectWithLocks under the enrolled store's locks. A nil inspector keeps the retained bundle read's scope. What a
+// recheck no longer finds, a store closed or an enrollment revoked since among it, has moved; a capture that does not
+// find it is refused, and both are where this Sidecar has ended.
 func (self *Sidecar) supportStoreScopeWith(networkId Id, prior *supportStoreScope, inspectWithLocks func(supportStoreScope) error) (supportStoreScope, []byte, error) {
 	instance := self.instance
 	if instance == nil || instance.ctx == nil || self.ctx == nil || networkId == (Id{}) {
 		return supportStoreScope{}, nil, ErrSupportUnavailable
+	}
+	absent := ErrSupportUnavailable
+	if prior != nil && self.ctx.Err() == nil && instance.ctx.Err() == nil {
+		absent = errSupportScopeMoved
 	}
 	unlock, held := self.tryEnrollCheck()
 	if held != nil {
@@ -174,7 +185,7 @@ func (self *Sidecar) supportStoreScopeWith(networkId Id, prior *supportStoreScop
 	defer instance.operationLock.Unlock()
 	state, changed := instance.State()
 	if state != SidecarInstanceOpen {
-		return supportStoreScope{}, nil, ErrSupportUnavailable
+		return supportStoreScope{}, nil, absent
 	}
 	if !instance.stateLock.TryLock() {
 		return supportStoreScope{}, nil, errSupportScopeBusy
@@ -182,7 +193,7 @@ func (self *Sidecar) supportStoreScopeWith(networkId Id, prior *supportStoreScop
 	opened, document := instance.networkIdKeychains[networkId], instance.document
 	instance.stateLock.Unlock()
 	if opened == nil || document == nil {
-		return supportStoreScope{}, nil, ErrSupportUnavailable
+		return supportStoreScope{}, nil, absent
 	}
 	if !opened.persistLock.TryLock() {
 		return supportStoreScope{}, nil, errSupportScopeBusy
@@ -194,16 +205,19 @@ func (self *Sidecar) supportStoreScopeWith(networkId Id, prior *supportStoreScop
 	defer opened.stateLock.Unlock()
 	encoded, ok := opened.records[sidecarCoreSecretsNamespace+"/"+sidecarIdentityRecordName]
 	if opened.closed || !ok {
-		return supportStoreScope{}, nil, ErrSupportUnavailable
+		return supportStoreScope{}, nil, absent
 	}
 	if !self.stateLock.TryLock() {
 		return supportStoreScope{}, nil, errSupportScopeBusy
 	}
 	defer self.stateLock.Unlock()
 	identity := self.identity
-	if self.closed || self.lifecycle.state == SidecarStateRevoked || self.networkId == nil || *self.networkId != networkId ||
-		identity == nil || identity.NetworkId != networkId || identity.Generation <= self.endedGeneration {
+	if self.closed {
 		return supportStoreScope{}, nil, ErrSupportUnavailable
+	}
+	if self.lifecycle.state == SidecarStateRevoked || self.networkId == nil || *self.networkId != networkId ||
+		identity == nil || identity.NetworkId != networkId || identity.Generation <= self.endedGeneration {
+		return supportStoreScope{}, nil, absent
 	}
 	var binding SidecarNetworkRecord
 	for _, record := range document.NetworkRecords {
@@ -214,7 +228,7 @@ func (self *Sidecar) supportStoreScopeWith(networkId Id, prior *supportStoreScop
 	}
 	if binding.NetworkId != networkId || binding.ReplaceRequired || binding.SidecarId != identity.SidecarId ||
 		binding.ClientId != identity.ClientId || (binding.Generation != 0 && binding.Generation != identity.Generation) {
-		return supportStoreScope{}, nil, ErrSupportUnavailable
+		return supportStoreScope{}, nil, absent
 	}
 	if !self.authorities.stateLock.TryLock() {
 		return supportStoreScope{}, nil, errSupportScopeBusy

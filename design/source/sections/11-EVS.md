@@ -2082,9 +2082,10 @@ fresh       a git session, over git-remote-ur or a mount's own http or ssh front
 first key   a device given a repo a moment ago holds no key of it until another device delivers one, seconds after
             the log says so (§10): ur mount add and a git session wait for it, FirstKeyTimeout (20 s) at most, and
             past that say what they wait for; the mount replays by itself once the key comes. A chat a person starts
-            waits the same way for the first key of their vault, whose instructions it reads. So does what a person
-            opens, saves, erases or drops of a repo in an app: the call is made again once the key comes, and past
-            the bound the app is told what is waited for. A task a person sends to a harness session waits so for the
+            waits the same way for the first key of their vault, whose instructions it reads, and, where a device of
+            theirs is still making that vault, as ur.io is right after it let them in, until evs has it as active. So
+            does what a person opens, saves, erases or drops of a repo in an app: the call is made again once the key
+            comes, and past the bound the app is told what is waited for. A task a person sends to a harness session waits so for the
             key of the repo it is written to; an agent's own harness_run fails at once. The person's lists over many
             repos (runs, threads, the agents' graph) go on without a repo whose first key is awaited, and show it at
             the next read. With the store away no key can come, and the app is told of the store at once
@@ -2888,7 +2889,9 @@ git        the source's git-lfs objects, one the destination holds already touch
            that needs it, one that prune took written again, and all of them looked at again where a same-id repo's
            replay brings a git ref; then its branches and tags imported
            beside the destination's (ur evs import, oids kept), a same-named branch with a different history coming
-           over as <branch>-<device>, refnames taking no spaces; ur/index never moves
+           over as <branch>-<device>, refnames taking no spaces; ur/index never moves. No device runs this merge
+           in the first release (owner decision 1744): the code is there and nothing wires it, so a git repo's
+           clash offers no merge and says why
 mail       a mailbox or group inbox: every message and saved entry from both, once, each source message deposited
            into the destination's repo and ingested there (§15.7), one already present by message id skipped; the
            merging device deposits on its own ordinary ref. MailDeposit.merged carries the source
@@ -4199,7 +4202,9 @@ boundary  a merged repo's history keeps its statements, chains and signatures, t
           each ref's EvsMoved, so readers see none of it before (QD-1555); at the cut-over the driver signs per ref
           an EvsMoved (11.6) naming the moved head, as a repo admin in the destination, which keeps it at
           reseed/<repo>/<ref> and
-          serves it with the head as it serves an EvsReseed; readers take the history at or below it as the driver
+          serves it with the head as it serves an EvsReseed; a reader that walks the log with no head read since its
+          start, as HeadCheck's catch-up does, asks for it before it refuses a statement as of another log, and
+          alarms nothing while the store gives no answer; readers take the history at or below it as the driver
           verified it in the source, checking its chain and the refs-table rules no right excuses but judging no pin,
           as for a statement pinned before their retained window (11.9's judged row), the group's forms and
           generations likewise (§10.9), so whatever a reader judges at a push's own pin (a version's repo lock, a
@@ -4445,9 +4450,9 @@ clash     the two logs each name their own of what a network or a member holds o
           its activation first, for its keys may be there and only its device's last call not, asks for it once
           more before the stores switch, and its device finishes the creation in the store it then uses
 names     a repo meets another of its kind by the display names the two logs' configs give them (11.12), where merge
-          is offered for a general repo whose refs all hold files: a git ref's merge runs through a device's own
-          mounts of the store it uses, so such a repo is kept beside the other or stays. Once every clash is
-          answered and before anything moves, one base of the destination's config names each repo that moves, as its
+          is offered for a general repo whose refs all hold files: no device merges a git ref yet (11.12's git
+          row; owner decision 1744), so such a repo is kept beside the other or stays, and its clash says why. Once
+          every clash is answered and before anything moves, one base of the destination's config names each repo that moves, as its
           source did or as keep both does, after the source device's name in the destination's config, else in the
           source's own, or the first eight digits of an unnamed one's id. Only a device that may sign the destination's settings names one: any
           other is offered no keep both, and its repos arrive without their names, which stay with the source
@@ -5090,8 +5095,9 @@ give up   until the switch, `ur storage import --give-up` (storage.import) delet
 
 - *An export of this storage:* missing and differing files come into a repository of their own, named by the export's date.
 - *An export of another storage:* its 12 words, the wait of 72 hours and the device's own admission there, as the block below says, and then only the chosen repositories move in.
-- *A takeout:* files, bundles, mail and logins, all marked as from outside. The sessions' record, secrets, addresses, settings and a takeout's group mail stay out and are listed.
-- A repository that somebody new could read stays out, with that reason. The checked copy is deleted from the device once everything chosen came in, or when the person lets go of it. The person's own folder is never changed.
+- *A takeout:* files, mail and logins, all marked as from outside. The sessions' record, secrets, addresses, settings and a takeout's group mail stay out and are listed.
+- *A git repository's history* comes back on no device in the first release (owner decision 1744). Its line can't be ticked and says so at once: that it stays where it is, or of a takeout's bundle that it stays in the takeout, for `git clone`. The code that brings a bundle in is there and nothing wires it.
+- A repository that somebody new could read stays out. Nobody is asked: its line can't be ticked and says that it stays out so that nobody new can read it. The checked copy is deleted from the device once everything chosen came in, or when the person lets go of it. The person's own folder is never changed.
 
 **An export of another storage** (D-EVS-79, D-EVS-81). A device whose clients use the network's store, its own or another device's, has a log and repos its other devices share, so an old store does not take that one's place: `ur storage import <dir>`, or the page “Bring files back”, restores it beside, the 12 words open it, and what the person chooses of it moves into the store in use:
 
@@ -6523,7 +6529,7 @@ never     a query, which documents match it, or which trigrams documents share: 
 
 **D-EVS-77 (proposed).** Repos change stores only through the wizard's migration engine: a whole move carries a store and its log into a destination with no log, a merge carries repos into one with its own; each repo is copied in version order by re-seed mode with the quota gate kept, placed `arriving`, cut over by `moving`, verified object by object by SHA-256 before its source goes `moved` and is freed, and resumed from create-once writes and the store's migrate/ record; ids and keys are kept, keys re-delivered and, after a merge, rotated before the first write; sidecars admitted only in the source are listed for re-admission (11.12, 11.13.1). *Why:* the owner's words and answer 6; re-seed mode already checks a history it did not see written, and a free only after verification means no move loses an object.
 
-**D-EVS-78 (proposed).** A clash is asked one at a time: a singleton (config, mailcfg, listeners, the mail repos, a member's vault and agents repos) offers merge or skip, another record repo or a secret keep both or skip, and a repo the destination holds by id moves only its newer versions where its history extends the destination's, else offers merge, delivering its later pushes as a write queue, or skip; merge by kind keeps both versions of a file both changed, suffixes a git branch of another history, unites mail once, keeps the destination's mailcfg record, joins vault and agents entries in time order, unites listeners and passes config through a writer's review (11.12). *Why:* answer 6 and DESIGN-UI.md's clash screen (ST8), which settles the merges the answer left open; each merge writes through the kind's own path, so readers judge merged entries as any other, and keep both needs a second id.
+**D-EVS-78 (proposed).** A clash is asked one at a time: a singleton (config, mailcfg, listeners, the mail repos, a member's vault and agents repos) offers merge or skip, another record repo or a secret keep both or skip, and a repo the destination holds by id moves only its newer versions where its history extends the destination's, else offers merge, delivering its later pushes as a write queue, or skip; merge by kind keeps both versions of a file both changed, suffixes a git branch of another history (on no device yet: owner decision 1744), unites mail once, keeps the destination's mailcfg record, joins vault and agents entries in time order, unites listeners and passes config through a writer's review (11.12). *Why:* answer 6 and DESIGN-UI.md's clash screen (ST8), which settles the merges the answer left open; each merge writes through the kind's own path, so readers judge merged entries as any other, and keep both needs a second id.
 
 **D-EVS-79 (proposed).** `ur storage export` writes a store's objects as they are with a manifest its device signs, one consistent snapshot, resumable and with no seal of its own; a device whose store another holds reads it through the holder; `ur storage import` checks every object before any write and restores it through the wizard as a migration source, never changing the export, every device re-applying the erasures it predates; the manifest's format 1 freezes with evs's format 1 at M2 (11.13.1). *Why:* answer 9; objects their writers sealed need no second seal, and checking the whole export first keeps a damaged one from landing.
 

@@ -436,6 +436,11 @@ func (self *SupportClient) changeState(change func(state *supportState) error) e
 func (self *SupportClient) changeStateFor(ctx context.Context, owner supportWriteOwner, change func(state *supportState) error) error {
 	self.storeLock.Lock()
 	defer self.storeLock.Unlock()
+	return self.changeStateForWithStoreLock(ctx, owner, change)
+}
+
+// changeStateFor's work, its caller holding storeLock.
+func (self *SupportClient) changeStateForWithStoreLock(ctx context.Context, owner supportWriteOwner, change func(state *supportState) error) error {
 	state, err := self.loadStateFromWithStoreLock(owner.store)
 	if err != nil {
 		return err
@@ -491,7 +496,7 @@ func (self supportWriteOwner) where(named string) string {
 // as its own. A view a verified member already holds stays that member's alone, so an enrollment writer is refused it
 // (loadStateFor, changeStateFor). A verified refusal (revoked, parked, expired, another identity key) refuses. A scope
 // a step holds is tried again on the client's clock, ScopeAttemptCount times in all, as a page's is, and then refused
-// ErrSupportUnavailable. Existing standalone clients own the store their host gave them.
+// ErrSupportBusy. Existing standalone clients own the store their host gave them.
 func (self *SupportClient) captureSupportWriteOwner(ctx context.Context) (supportWriteOwner, error) {
 	host, ok := self.host.(*Sidecar)
 	if !ok {
@@ -500,7 +505,7 @@ func (self *SupportClient) captureSupportWriteOwner(ctx context.Context) (suppor
 	}
 	networkId := host.NetworkId()
 	if networkId == nil {
-		return supportWriteOwner{}, ErrSupportUnavailable
+		return supportWriteOwner{}, supportUnavailable("this device is in no network")
 	}
 	attemptCount := max(self.settings.ScopeAttemptCount, 1)
 	for attempt := 1; ; attempt += 1 {
@@ -512,7 +517,7 @@ func (self *SupportClient) captureSupportWriteOwner(ctx context.Context) (suppor
 			return supportWriteOwner{}, err
 		}
 		if attemptCount <= attempt {
-			return supportWriteOwner{}, ErrSupportUnavailable
+			return supportWriteOwner{}, supportBusy()
 		}
 		select {
 		case <-ctx.Done():
@@ -579,7 +584,7 @@ func (self *SupportClient) loadStateFor(ctx context.Context, owner supportWriteO
 		return nil, err
 	}
 	if state.supportDataAuthor != (supportDataAuthor{}) && !owner.accepts(state.supportDataAuthor) {
-		return nil, ErrSupportUnavailable
+		return nil, supportUnavailable("the support store holds another member's conversation")
 	}
 	if err := owner.current(ctx); err != nil {
 		return nil, err
@@ -661,7 +666,7 @@ func (self *Sidecar) writeFromInSupportReadingScope(ctx context.Context, reading
 	rename := func() error {
 		return self.useSupportReadingIfCurrent(ctx, reading, func() error {
 			if keychain.currentGeneration != writer.generation {
-				return ErrSupportUnavailable
+				return supportMoved("the support store's key changed meanwhile")
 			}
 			if err := writer.file.Rename(backendPath); err != nil {
 				return err
@@ -741,6 +746,7 @@ func supportOutboxName(clientRef string, suffix string) string {
 
 // Writes item's attachments and then item, so a message is whole in the outbox before it can post; the waiting list
 // takes it where it is pending. A message of this client_ref already there is kept: a resumed run's repeat posts once.
+// ErrSupportBusy says that the outbox does not hold the message; once it does, ErrSupportSendUncertain takes its place.
 func (self *SupportClient) storeOutboxItem(ctx context.Context, owner supportWriteOwner, item *supportOutboxItem, attachments [][]byte, bundle *SupportLogBundle) error {
 	return self.storeOutboxItemFiles(ctx, owner, item, attachments, nil, bundle)
 }
@@ -753,7 +759,7 @@ func (self *SupportClient) storeOutboxItemFiles(ctx context.Context, owner suppo
 		if !owner.accepts(existing.supportDataAuthor) {
 			return ErrSupportUnavailable
 		}
-		return owner.current(ctx)
+		return supportStoredError(owner.current(ctx))
 	} else if !errors.Is(err, errSupportOutboxItemAbsent) {
 		return err
 	}
@@ -794,7 +800,7 @@ func (self *SupportClient) storeOutboxItemFiles(ctx context.Context, owner suppo
 	}
 	// it counts against §28.14's limits from now, whether it waits for its post or for a decision, so a backlog the
 	// service's return releases cannot pass them
-	return self.changeStateFor(ctx, owner, func(state *supportState) error {
+	return supportStoredError(self.changeStateFor(ctx, owner, func(state *supportState) error {
 		if item.Auto != nil {
 			// an automatic report has limits of its own and takes none of a message's
 			state.noteAutomatic(item, self.settings.AutoReportRetention)
@@ -811,7 +817,7 @@ func (self *SupportClient) storeOutboxItemFiles(ctx context.Context, owner suppo
 			state.Waiting[item.ClientRef] = item.Agent
 		}
 		return nil
-	})
+	}))
 }
 
 // A pending message into the outbox, and the loop woken to post it.

@@ -284,6 +284,10 @@ type GkmApi struct {
 	// whether batchScopes hold an r, rw or admin scope, which a call on no repo presents: what the ReaderKey upkeep
 	// waits on after an upload that found none (accessScopes); set under stateLock with batchScopes
 	accessScopesHeld *MonitorValue[bool]
+	// whether the exchange last refused the token that such a call presents, and how often one came after a refusal: what
+	// the ReaderKey upkeep waits on after an upload that had no token (accessTokens)
+	accessTokenRefused atomic.Bool
+	accessTokenCame    sidecarCountSignal
 	// how many stores the client was pointed at since it was built, which the ReaderKey upkeep reads (storeMoves)
 	storeMoveCount *MonitorValue[int]
 	// whether batchScopes are an unconfirmed state's (SetUnconfirmedRepoScopes), which no verified state gives yet
@@ -444,6 +448,28 @@ func (self *GkmApi) setRepoScopes(scopes []GkmRepoScope, unconfirmed bool) {
 // soon as a state gives it one.
 func (self *GkmApi) accessScopes() (held bool, changed <-chan struct{}) {
 	return self.accessScopesHeld.Get()
+}
+
+// How often a token came for the scopes a call on no repo presents, as a ReaderKey's upload does, after one that could not
+// be had, and a channel closed at the next time, armed at the same instant. The calls on the repos among those scopes
+// present the same token, so the first of them that the exchange answers tells the ReaderKey upkeep that it answers.
+func (self *GkmApi) accessTokens() (count int, changed <-chan struct{}) {
+	return self.accessTokenCame.get()
+}
+
+// Notes for accessTokens how the request for a token of scopes ended.
+func (self *GkmApi) noteAccessToken(scopes []string, err error) {
+	if err == nil && !self.accessTokenRefused.Load() {
+		return
+	}
+	if access, accessErr := self.scopesFor(nil, GkmScopeRoleRead); accessErr != nil || !slices.Equal(access.scopes, scopes) {
+		return
+	}
+	if err != nil {
+		self.accessTokenRefused.Store(true)
+	} else if self.accessTokenRefused.CompareAndSwap(true, false) {
+		self.accessTokenCame.add()
+	}
 }
 
 // What one call presents: its token's scopes, and those of the one retry a refusal of them takes.
@@ -792,6 +818,7 @@ func (self *GkmApi) doAt(ctx context.Context, call *gkmCall, scopes []string, en
 	if !endpoint.peerAuthenticated {
 		var err error
 		token, grantedScopes, err = endpoint.serviceToken(ctx, endpoint.baseUrl, scopes)
+		self.noteAccessToken(scopes, err)
 		if err != nil {
 			return 0, nil, nil, fmt.Errorf("gkm %s: %w: %w", call.route, errGkmNoServiceToken, err)
 		}

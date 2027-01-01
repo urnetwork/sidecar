@@ -55,6 +55,13 @@ func HarnessRunsSearchMemberDaemonMethod(underHarness func(context.Context, *Dae
 // Searches the vault of memberId, who must be the enrolled member of a network this daemon hosts, for as long as that
 // enrollment stands under the configuration it was read with.
 func (self *Sidecar) searchHostedMemberSessions(ctx context.Context, networkId Id, memberId Id, query string) (*SessionSearchResult, error) {
+	return sessionSearchOfOneState(ctx, self.settings.Session, func() (*SessionSearchResult, error) {
+		return self.searchHostedMemberSessionsOnce(ctx, networkId, memberId, query)
+	})
+}
+
+// One search of searchHostedMemberSessions, whose answer is discarded where its state moved.
+func (self *Sidecar) searchHostedMemberSessionsOnce(ctx context.Context, networkId Id, memberId Id, query string) (*SessionSearchResult, error) {
 	owner, err := self.settleMemberTeamScope(ctx, self.captureDaemonMemberTeamScope, memberId)
 	if err != nil {
 		if errors.Is(err, ErrMemberTeamScopeRefused) {
@@ -88,6 +95,7 @@ func (self *Sidecar) searchHostedMemberSessions(ctx context.Context, networkId I
 	if err != nil {
 		return nil, err
 	}
+	testHookBarrier("session.search.member.delivery.before", "daemon")
 	if !owner.SettledCurrent(ctx) {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, ctxErr

@@ -482,7 +482,7 @@ func PlanHarnessInstall(args *HarnessInstallArgs) (*HarnessInstallPlan, error) {
 		return nil, harnessConfigError("install ownership is unavailable for this scope")
 	}
 	if !filepath.IsAbs(args.UrPath) {
-		return nil, errors.New("ur's path is not absolute: every command names it whole (§4.10)")
+		return nil, errors.New("ur's path is not absolute: every command names it whole")
 	}
 	if args.Agent != "" {
 		if _, err := sidecar.ParseSidecarAgent(args.Agent); err != nil {
@@ -716,7 +716,7 @@ func planHarnessProjectFile(args *HarnessInstallArgs, read func(string, *sidecar
 	if existed {
 		return nil, nil
 	}
-	content := "# ur's project file (§5.8): the network and agent this project's sessions act as, safe to commit\n"
+	content := "# ur's project file: the network and agent this project's sessions act as, safe to commit\n"
 	if args.Agent != "" {
 		content += "agent = " + harnessTomlString(args.Agent) + "\n"
 	}

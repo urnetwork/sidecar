@@ -98,10 +98,47 @@ func (self *urDoctor) mailRecords(ctx context.Context) []urDoctorFinding {
 	return nil
 }
 
+// What a record's state is called, in the words of the apps' page of mail records. A newer daemon's state shows its id.
+func urMailRecordStateText(state string) string {
+	switch state {
+	case "wrong":
+		return "unexpected value"
+	case "propagating":
+		return "waiting for DNS"
+	case "unreachable":
+		return "DNS was unreachable"
+	case "bogus":
+		return "DNSSEC validation failed"
+	case "by_design", "note":
+		return "no action needed"
+	}
+	return sidecar.HarnessSanitizeLine(state)
+}
+
+// What a domain's records ask of the person, and which device can do it.
+func urMailDomainPromptText(domain *sidecar.MailDomain) string {
+	switch domain.Prompt {
+	case "hidden":
+		return "nothing to fix"
+	case "fix":
+		return "needs a fix"
+	case "another_device":
+		if domain.Device == "" {
+			return "another of your devices can fix this"
+		}
+		return "open URnetwork on " + sidecar.HarnessSanitizeLine(domain.Device) + " to restore its key"
+	case "ask_admin":
+		return "an Owner or Admin can fix this"
+	case "ours":
+		return "we're fixing this, nothing for you to do"
+	}
+	return sidecar.HarnessSanitizeLine(domain.Prompt)
+}
+
 // One record as it has to be: a line for each value that it needs, the name, type and state first, so that each line is
 // what a person sets at their DNS host. What is there instead stands under it.
 func printUrMailRecord(cli *urCli, row *sidecar.MailRecord) {
-	head := fmt.Sprintf("  %s %s  %s", sidecar.HarnessSanitizeLine(row.Owner), sidecar.HarnessSanitizeLine(row.Type), sidecar.HarnessSanitizeLine(row.State))
+	head := fmt.Sprintf("  %s %s  %s", sidecar.HarnessSanitizeLine(row.Owner), sidecar.HarnessSanitizeLine(row.Type), urMailRecordStateText(row.State))
 	if row.Want == "" {
 		cli.printf("%s\n", head)
 	}
@@ -150,11 +187,7 @@ func runUrMailRecords(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	var replacements []*sidecar.MailRecord
 	for _, domain := range result.Domains {
 		if !fix {
-			prompt := sidecar.HarnessSanitizeLine(domain.Prompt)
-			if domain.Prompt == "another_device" && domain.Device != "" {
-				prompt += "  " + sidecar.HarnessSanitizeLine(domain.Device)
-			}
-			cli.printf("%s  %s\n", sidecar.HarnessSanitizeLine(domain.Domain), prompt)
+			cli.printf("%s  %s\n", sidecar.HarnessSanitizeLine(domain.Domain), urMailDomainPromptText(domain))
 		}
 		for _, row := range domain.Records {
 			if row.Replacement != "" {

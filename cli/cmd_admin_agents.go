@@ -157,7 +157,7 @@ func urAgentPlanReplyOf(plan *sidecar.AgentRevokePlan) *urAgentPlanReply {
 			reply.AuthorityUntil = delegation.NotAfter.UnixMilli()
 		}
 		for _, lift := range delegation.Lifts {
-			reply.Lifts = append(reply.Lifts, fmt.Sprintf("%s by %s at %d", lift.AgentId, hex.EncodeToString(lift.Signer), lift.Position))
+			reply.Lifts = append(reply.Lifts, fmt.Sprintf("%s by %s at %d", lift.AgentId, sidecar.ToolIdTextOf(hex.EncodeToString(lift.Signer)), lift.Position))
 		}
 	}
 	return reply

@@ -240,6 +240,14 @@ type ThreadTipState struct {
 	Merged *ThreadClose
 }
 
+// What the host's word on a pull request that was closed and not merged reads as in its thread's close.
+const threadPullClosedText = "pull request closed without merging"
+
+// Whether t is a pull request that its host has closed without merging.
+func threadPullClosed(t *Thread) bool {
+	return t.What == ThreadWhatPullRequest && t.State == ThreadStateGoneUnmerged && t.Close != nil && t.Close.Text == threadPullClosedText
+}
+
 // A pull request closed without merging, by the branch it was of.
 type threadClosedHead struct {
 	id    string
@@ -567,7 +575,7 @@ func (self *threadScan) run(repository string, args *ThreadScanArgs) (*ThreadSca
 				if by == 0 {
 					by = ThreadCloserUnknown
 				}
-				closed := &ThreadClose{By: by, Who: threadTextCut(pull.Who, self.settings.WhereMaxCharCount), Text: "pull request closed without merging"}
+				closed := &ThreadClose{By: by, Who: threadTextCut(pull.Who, self.settings.WhereMaxCharCount), Text: threadPullClosedText}
 				result.ClosedPulls[pull.Id] = closed
 				// the newest first, so the branch's last word is the one kept
 				if result.closedHeads[pull.Branch] == nil {

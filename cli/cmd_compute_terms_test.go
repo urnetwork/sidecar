@@ -206,7 +206,7 @@ func TestTermsAcceptedOnlyByOwnerOrAdminOnTheTerminal(t *testing.T) {
 	if code := cli.main(context.Background(), []string{"ur", "compute", "terms", "accept"}); code == urExitOk {
 		t.Fatal("a refused acceptance exited ok")
 	}
-	if !strings.Contains(output.stderr.String(), "refused: role_required: an Owner or an Admin accepts the terms of web search for the network") {
+	if !strings.Contains(output.stderr.String(), "refused: an Owner or an Admin accepts the terms of web search for the network") {
 		t.Errorf("stderr: %s", output.stderr.String())
 	}
 	// a clause no longer the one shown prints how to read the new one
@@ -362,8 +362,8 @@ func TestTermsRefusedWithTheOwnersSignIn(t *testing.T) {
 		readCount    int
 		actCount     int
 	}{
-		{name: "a harness", underHarness: true, lines: []string{"yes"}, says: "refused: credential_refused"},
-		{name: "a log api holds", hosted: true, lines: []string{"yes"}, says: "refused: credential_refused"},
+		{name: "a harness", underHarness: true, lines: []string{"yes"}, says: "refused: only a person can ask this"},
+		{name: "a log api holds", hosted: true, lines: []string{"yes"}, says: "refused: only a person can ask this"},
 		{name: "a no", lines: []string{"no"}, says: "nothing was recorded", readCount: 1},
 		{name: "no terminal", says: errUrNoTty.Error(), readCount: 1},
 		{name: "a changed clause", lines: []string{"yes"}, answered: &urcliHttpError{Status: 409, Code: "terms_changed"},

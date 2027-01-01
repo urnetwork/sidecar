@@ -439,9 +439,9 @@ func urInstallHarnessGatewayDone(ctx context.Context, cli *urCli, harness string
 func urInstallHarnessTeamRequired(ctx context.Context, cli *urCli) (bool, string, sidecar.ComputeModelRule) {
 	reply, err := urRunningDaemonSettings(ctx, cli)
 	if err != nil {
-		return false, "no running daemon gave this instance's networks' settings, so no Team's record_required was read: " +
-			"these hooks are fail-closed only with --record-required, and while a Team this instance hosts requires them the " +
-			"daemon reads a fail-open install as changed until ur install runs again with it up\n", ""
+		return false, "URnetwork isn't running here, so ur couldn't read whether your Team requires recording. If it does, " +
+			"start URnetwork and run ur install again: until then the Team counts this setup as changed. " +
+			"With --record-required, a harness stops when ur can't record it, whatever a Team requires.\n", ""
 	}
 	required, unknown := reply.required()
 	ids := func(networkIds []sidecar.Id) string {
@@ -453,11 +453,11 @@ func urInstallHarnessTeamRequired(ctx context.Context, cli *urCli) (bool, string
 	}
 	note := ""
 	if 0 < len(required) {
-		note += fmt.Sprintf("network %s requires fail-closed hooks (record_required), so they are written fail-closed\n", ids(required))
+		note += fmt.Sprintf("network %s requires recording, so a harness stops when ur can't record it\n", ids(required))
 	}
 	if 0 < len(unknown) {
-		note += fmt.Sprintf("network %s: record_required is not known here, since this device opens no config head yet; "+
-			"run ur install again once it does\n", ids(unknown))
+		note += fmt.Sprintf("network %s: this device can't read yet whether it requires recording. "+
+			"Run ur install again once the device is approved there.\n", ids(unknown))
 	}
 	return 0 < len(required), note, reply.readRule()
 }

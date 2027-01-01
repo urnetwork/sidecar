@@ -147,7 +147,7 @@ func (self *urTeamNames) effect(effect *sidecar.AclPolicyEffect) string {
 // Who gains and who loses what, count being how many effects there are in all.
 func (self *urTeamNames) effectLines(effects []*sidecar.AclPolicyEffect, count int) []string {
 	if len(effects) == 0 {
-		return []string{"Nobody gains or loses access now."}
+		return []string{"Nobody gains or loses access to devices, files or services now."}
 	}
 	lines := []string{}
 	for _, gains := range []bool{true, false} {

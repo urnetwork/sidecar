@@ -88,7 +88,7 @@ func (self *urRunCommand) choose(offers []*sidecar.AttachedModelChoice) (*sideca
 		if choice == nil || choice.Closed || choice.Id == "" {
 			return nil, errors.New("stale")
 		}
-		labels = append(labels, fmt.Sprintf("%d  %s", i+1, urModelsName(choice.Display()+" · "+choice.Effort+" · "+choice.Permission+" · "+choice.Session, false)))
+		labels = append(labels, fmt.Sprintf("%d  %s", i+1, sidecar.HarnessSanitizeLine(choice.Display()+" · "+choice.Effort+" · "+choice.Permission+" · "+choice.Session)))
 	}
 	if len(offers) == 1 {
 		return offers[0], nil
@@ -135,7 +135,7 @@ func (self *urRunCommand) start(ctx context.Context, options docopt.Opts) error 
 	if input.WhenBusy == "" {
 		input.WhenBusy = selected.WhenBusy
 	}
-	name := urModelsName(selected.Display(), false)
+	name := sidecar.HarnessSanitizeLine(selected.Display())
 	if page, pageErr := urModelTiersPage(ctx, self.cli, self.network); pageErr != nil && !errors.Is(pageErr, errUrModelTiersNone) {
 		return pageErr
 	} else if pageErr != nil {
@@ -170,7 +170,7 @@ func (self *urRunCommand) start(ctx context.Context, options docopt.Opts) error 
 	if err != nil {
 		return err
 	}
-	self.cli.printf("run %s\n", id)
+	self.cli.printf("run %s\n", sidecar.ToolIdTextOf(id))
 	return self.follow(ctx, id)
 }
 
@@ -226,9 +226,9 @@ func (self *urRunCommand) read(ctx context.Context, id string) (*sidecar.DaemonR
 }
 
 // Include only the session's last words and status. Tool output is never
-// part of a progress message.
+// part of a progress message. The card's ids have no dashes, and what a person reads has them (DESIGN-COMPUTE §31.5).
 func urRunSummary(card *sidecar.DaemonRunCard) string {
-	fields := []string{card.Id, card.State, card.Harness, card.Device, card.Session, card.Project}
+	fields := []string{sidecar.ToolIdTextOf(card.Id), card.State, card.Harness, card.Device, card.Session, card.Project}
 	if card.State == "queued" && card.Position > 0 {
 		fields = append(fields, fmt.Sprintf("place %d", card.Position))
 	}
@@ -245,7 +245,7 @@ func urRunSummary(card *sidecar.DaemonRunCard) string {
 		text += "\n" + sidecar.HarnessUntrustedText("connected harness", urRunDisplay(card.Result))
 	}
 	if card.Prompt != nil && card.Prompt.Relayed {
-		text += "\nPrompt " + urSearchSafe(card.Prompt.Id) + "\n" + urRunDisplay(card.Prompt.Text)
+		text += "\nPrompt " + urSearchSafe(sidecar.ToolIdTextOf(card.Prompt.Id)) + "\n" + urRunDisplay(card.Prompt.Text)
 	} else if card.Prompt != nil {
 		// no answer reaches this harness from here, so the id would only invite one
 		text += "\nIt waits for your answer at " + urSearchSafe(card.Prompt.Device) + "\n" + urRunDisplay(card.Prompt.Text)
@@ -349,6 +349,15 @@ func runUrRun(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			return err
 		}
 		if urOptionBool(options, "--json") {
+			for _, card := range cards {
+				if card == nil {
+					continue
+				}
+				urWriteIds(&card.Id)
+				if card.Prompt != nil {
+					urWriteIds(&card.Prompt.Id)
+				}
+			}
 			data, err := urSearchJson(cards)
 			if err != nil {
 				return err
@@ -385,7 +394,7 @@ func runUrRun(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		}
 		return command.answer(ctx, card, urOptionString(options, "<prompt>"), decision)
 	}
-	method, question := "runs.stop", "Stop or withdraw run "+id+"?"
+	method, question := "runs.stop", "Stop or withdraw run "+sidecar.ToolIdTextOf(id)+"?"
 	var input any = &sidecar.AttachedTaskStop{Run: id}
 	if urOptionBool(options, "steer") {
 		method = "runs.steer"
@@ -395,7 +404,7 @@ func runUrRun(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		}
 		text := urOptionString(options, "<text>")
 		input = &sidecar.AttachedTaskSteer{Run: id, Text: text, Mode: mode}
-		question = "Send " + mode + " to run " + id + "?\n" + urRunDisplay(text) + "\n"
+		question = "Send " + mode + " to run " + sidecar.ToolIdTextOf(id) + "?\n" + urRunDisplay(text) + "\n"
 	} else if !urOptionBool(options, "stop") {
 		return errUrRunMissing
 	}

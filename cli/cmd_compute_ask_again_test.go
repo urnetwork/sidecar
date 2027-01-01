@@ -63,7 +63,7 @@ func TestUrComputeAsksAReadAgainWhenApiSays(t *testing.T) {
 		stand.replies[c.method] = append(stand.replies[c.method], answers...)
 		cli, output := testUrComputeCli(t, stand)
 		code := cli.main(t.Context(), append([]string{"ur"}, c.args...))
-		if (code != urExitOk) != c.refused || strings.Contains(output.stderr.String(), "refused: unavailable") != c.refused {
+		if (code != urExitOk) != c.refused || strings.Contains(output.stderr.String(), "refused: the server can't answer now") != c.refused {
 			t.Errorf("%s: exit %d, %q", c.name, code, output.stderr.String())
 		}
 		if len(*waits) != c.waits || slices.ContainsFunc(*waits, func(wait time.Duration) bool { return wait != c.refusal }) {

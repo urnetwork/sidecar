@@ -52,11 +52,11 @@ func (self *Sidecar) ImportModelPrice(ctx context.Context, model string) (Progra
 		return ProgramImportModelPrice{}, ErrProgramImportUnavailable
 	}
 	if err != nil || resolved == nil || resolved.Entry == nil || resolved.Alias || resolved.Name != model {
-		return ProgramImportModelPrice{}, ErrProgramImportChanged
+		return ProgramImportModelPrice{}, ErrProgramImportModel
 	}
 	entry := resolved.Entry
 	if entry.Remote == nil || entry.Kind != InferCatalogKindTee && entry.Kind != InferCatalogKindDirect {
-		return ProgramImportModelPrice{}, ErrProgramImportChanged
+		return ProgramImportModelPrice{}, ErrProgramImportModel
 	}
 	return ProgramImportModelPrice{
 		Model:                        model,

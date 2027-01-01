@@ -37,7 +37,7 @@ func sshKeyRefused(why string) error {
 	return &sshKeyRefusal{why: why}
 }
 
-// ErrSshDeviceKeyRefused with words for whoever asked, ur.io's page among them (pageHarnessKeyRefusal).
+// ErrSshDeviceKeyRefused with words for whoever asked, ur and ur.io's page among them (harnessKeyRefusal).
 type sshKeyRefusal struct {
 	why string
 }

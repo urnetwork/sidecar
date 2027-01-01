@@ -186,7 +186,7 @@ func programImportGatewayModel(settings *InferModelsSettings, listing *InferMode
 		// nothing was reviewed that could have changed
 		return "", ErrProgramImportUnavailable
 	}
-	return "", ErrProgramImportChanged
+	return "", ErrProgramImportModel
 }
 
 // The device reads metadata only. No inference request or sign-in is

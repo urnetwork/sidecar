@@ -183,7 +183,7 @@ func runUrRecordAttest(ctx context.Context, cli *urCli, options docopt.Opts) err
 		reply = &urRecordVaultReply{Problem: err.Error()}
 	}
 	if reply.Problem != "" {
-		cli.printf("your vault is not made yet, so the statement waits on this device: %s\n", sidecar.HarnessSanitizeLine(reply.Problem))
+		cli.printf("your vault is not made yet, so the statement waits on this device. ur install makes it.\n")
 	}
 	return nil
 }

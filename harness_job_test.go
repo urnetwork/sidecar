@@ -331,6 +331,164 @@ func TestHarnessBriefReadIsNoJob(t *testing.T) {
 	}
 }
 
+// A read that the model sent to the background and that waits for the person first is still one for the background when its
+// parked call runs (DESIGN-COMPUTE 34.6). A plain one is not.
+func TestHarnessParkedBackgroundRead(t *testing.T) {
+	for _, background := range []bool{false, true} {
+		tool := &harnessTestTool{name: "compare", tier: HarnessToolTierRead}
+		tool.execute = func(context.Context, string, []byte, func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
+			return nil, &harnessParkedError{Dialog: &HarnessUiRequest{Method: HarnessUiConfirm, Title: "Read the ledger?"}}
+		}
+		_, agent := testHarnessJobWorld(t, tool, 4)
+		agent.harness.settings.JobReadForegroundLimit = DefaultHarnessSettings().JobReadForegroundLimit
+		answer := agent.runCall(t.Context(), agent.run, &HarnessPiToolCall{Id: "ledger", Name: tool.name,
+			Arguments: json.RawMessage(fmt.Sprintf(`{"background":%t}`, background))})
+		parked := agent.harness.parked
+		parked.stateLock.Lock()
+		var kept []bool
+		for _, entry := range parked.agents[agent.id] {
+			kept = append(kept, entry.background)
+		}
+		parked.stateLock.Unlock()
+		if len(kept) != 1 || kept[0] != background {
+			t.Errorf("a read with background %t parked with %v: %q", background, kept, answer.text)
+		}
+	}
+}
+
+// DUE-13. A read that the model sent to the background is a long job to every other call, also in the moment it stays with
+// its turn: a quick call of the first pass starts at once on the cores it keeps busy. Its turn waits on it in that moment,
+// so a child's starts at once beside another long job too.
+func TestHarnessBackgroundReadHoldsNoQuickCallUp(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), harnessTestGuard())
+	defer cancel()
+	started, finish := make(chan string, 2), make(chan struct{})
+	finishAll := sync.OnceFunc(func() { close(finish) })
+	defer finishAll()
+	tool := &harnessTestTool{name: "grep", tier: HarnessToolTierRead, execute: func(_ context.Context, id string, _ []byte, _ func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
+		started <- id
+		<-finish
+		return &HarnessToolResult{Text: "found", Trust: HarnessToolTrusted}, nil
+	}}
+	world, agent := testHarnessJobWorld(t, tool, 4)
+	limit := DefaultHarnessSettings().JobReadForegroundLimit
+	agent.harness.settings.JobReadForegroundLimit = limit
+	child := world.agent(t, &HarnessAgentSpec{Name: "child"}).(*harnessAgent)
+	child.parent = agent
+	sample := testHarnessHostSample(world.clock, Id{1})
+	sample.Load = .1
+	pool := testHarnessHostPool(t, world.clock, &sample).hosts
+	world.harness.hosts = pool
+	quick := testHarnessHostWork(sample.SidecarId, "read")
+	quick.short, quick.bounded, quick.quick = true, true, true
+	check := func(when string) {
+		t.Helper()
+		sample.At, sample.Load = world.clock.Now(), 1
+		if _, err := pool.refresh(ctx, pool.sources[sample.SidecarId], false); err != nil {
+			t.Fatal(err)
+		}
+		answer, err := world.harness.tryHost(ctx, pool, &harnessHostRequest{work: quick})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if answer.lease == nil {
+			t.Fatalf("%s, a quick call of the first pass waits on %q", when, answer.on)
+		}
+		answer.lease.close()
+	}
+	results := make(chan *harnessCallResult, 2)
+	run := func(agent *harnessAgent, id string) {
+		t.Helper()
+		go func() {
+			results <- agent.runCall(ctx, agent.run, &HarnessPiToolCall{Id: id, Name: tool.name, Arguments: json.RawMessage(`{"background":true}`)})
+		}()
+		select {
+		case <-started:
+		case <-ctx.Done():
+			t.Fatalf("%s never started", id)
+		}
+	}
+
+	run(agent, "archive")
+	if err := world.clock.AwaitTimerAt(ctx, world.clock.Now().Add(limit)); err != nil {
+		t.Fatal(err)
+	}
+	check("beside a background read that stays with its turn")
+	world.clock.Advance(limit)
+	view := &harnessJobView{}
+	select {
+	case result := <-results:
+		if json.Unmarshal(result.details, view) != nil || view.Job == "" {
+			t.Fatalf("the read answered %q", result.text)
+		}
+	case <-ctx.Done():
+		t.Fatal("the read never became a job")
+	}
+	check("beside a background read that became a job")
+	run(child, "atlas")
+	finishAll()
+	agent.jobs.workers.Wait()
+	child.jobs.workers.Wait()
+}
+
+// DUE-13. A later read that the model sent to the background gives its place to a job of the first pass once it is a job
+// itself, though it stayed with its turn for a moment first.
+func TestHarnessLaterBackgroundReadYieldsItsPlace(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), harnessTestGuard())
+	defer cancel()
+	tool := &harnessTestTool{name: "compare", tier: HarnessToolTierRead}
+	world, agent := testHarnessJobWorld(t, tool, 1)
+	limit := DefaultHarnessSettings().JobReadForegroundLimit
+	agent.harness.settings.JobReadForegroundLimit = limit
+	run := func(name string, later bool, work func(ctx context.Context) string) <-chan *harnessCallResult {
+		answered := make(chan *harnessCallResult, 1)
+		call := &HarnessPiToolCall{Id: name, Name: name, Arguments: json.RawMessage(`{}`)}
+		go func() {
+			answered <- agent.runJobCall(ctx, call, true, func(ctx context.Context, job *harnessJob) *harnessCallResult {
+				job.later = later
+				if err := job.begin(ctx); err != nil {
+					return &harnessCallResult{toolCall: call, isError: true, keep: true, text: err.Error()}
+				}
+				return &harnessCallResult{toolCall: call, keep: true, text: work(ctx)}
+			})
+		}()
+		return answered
+	}
+	await := func(what string, answered <-chan *harnessCallResult) {
+		t.Helper()
+		select {
+		case result := <-answered:
+			view := &harnessJobView{}
+			if json.Unmarshal(result.details, view) != nil || view.Job == "" {
+				t.Fatalf("%s answered %q", what, result.text)
+			}
+		case <-ctx.Done():
+			t.Fatalf("%s never became a job", what)
+		}
+	}
+
+	later := run(tool.name, true, func(ctx context.Context) string {
+		<-ctx.Done()
+		return "stopped"
+	})
+	if err := world.clock.AwaitTimerAt(ctx, world.clock.Now().Add(limit)); err != nil {
+		t.Fatal(err)
+	}
+	world.clock.Advance(limit)
+	await("the later read", later)
+	first := make(chan struct{})
+	await("the first pass's write", run("save", false, func(context.Context) string {
+		close(first)
+		return "saved"
+	}))
+	select {
+	case <-first:
+	case <-ctx.Done():
+		t.Fatal("the first pass's job waits for a place that a later read holds")
+	}
+	agent.jobs.workers.Wait()
+}
+
 // A tool that keeps the call it runs for, as an enclave's tools are given theirs.
 type harnessCrossingTestTool struct {
 	*harnessTestTool

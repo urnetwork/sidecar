@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -159,8 +160,24 @@ func TestUrHarnessShowRecordedSettings(t *testing.T) {
 	changed := node(`{"harnessStrength":"weak"}`)
 	view := &sidecar.SessionRunView{RunId: sidecar.NewId(), Nodes: []*sidecar.SessionReadNode{foreign, initial, changed}}
 	reply := sidecar.HarnessShowReplyOf(view, &urHarnessShowParams{}, nil)
-	if got := urHarnessSettingsLine(reply.Settings); got != "settings measured 2026-12-15: command_syntax=on, no_progress_turns=34, parse_gates=off" {
+	if got := urHarnessSettingsLine(reply.Settings); got != "settings measured 2026-12-15: check a command's syntax first: on, stop after turns with no progress: 34, refuse edits that break a file: off" {
 		t.Fatalf("recorded settings %q", got)
+	}
+}
+
+// Every measured setting has its own words, none twice, so no field's name reaches a person.
+func TestUrHarnessSettingsEachHaveWords(t *testing.T) {
+	settings, said := reflect.TypeFor[sidecar.HarnessModelSettings](), map[string]bool{}
+	for i := range settings.NumField() {
+		name, _, _ := strings.Cut(settings.Field(i).Tag.Get("json"), ",")
+		if name == "measured_on" || name == "first_token_p95_ms" {
+			continue
+		}
+		words := urHarnessSettingWords[name]
+		if words == "" || strings.Contains(words, "_") || said[words] {
+			t.Errorf("%s is called %q", name, words)
+		}
+		said[words] = true
 	}
 }
 

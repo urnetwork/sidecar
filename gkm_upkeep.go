@@ -40,9 +40,12 @@
 // each failed try in a row ReaderKeyRetryFactor times later up to ReaderKeyRetryMaxWait, a 429's Retry-After at least,
 // until a try or a pass uploads it; the backoff goes on across passes, which a late ask may ask for once a
 // LateAskInterval, and starts over only after an upload went up. One that found no scope to present is tried again as
-// soon as the api's scopes give it one (GkmApi's accessScopes), where the api can tell. gkm's 400 and 401, which no try
-// of the same bytes and token mends, wait for the next pass. A value that is to be sealed to this device while gkm has no
-// key of its asks for a pass at once, whatever the backoff says, and hears of the key as gkm took it (oauth_seal.go).
+// soon as the api's scopes give it one (GkmApi's accessScopes), where the api can tell. One that no token could be had for
+// is tried again as soon as the exchange gave another call the same token (GkmApi's accessTokens): on a network's first
+// device the exchange answers once api has the network's state, and a device let in from then on seals to this one what
+// its person signs in for, if gkm serves a key of this one's by then. gkm's 400 and 401, which no try of the same bytes and
+// token mends, wait for the next pass. A value that is to be sealed to this device while gkm has no key of its asks for a
+// pass at once, whatever the backoff says, and hears of the key as gkm took it (oauth_seal.go).
 //
 // Safe for concurrent use. Passes and the ReaderKey's tries between them run one at a time, under passLock, so one
 // upload is in flight at most: on the upkeep's own goroutine, or a test's.
@@ -114,6 +117,15 @@ type gkmUpkeepScopes interface {
 
 var _ gkmUpkeepScopes = (*GkmApi)(nil)
 
+// What upkeep watches of an api that can tell (GkmApi): how often the token a ReaderKey's upload presents came after it
+// could not be had, and a channel closed at the next time, armed at the read. An api that cannot tell leaves an upload
+// that had no token to the backoff.
+type gkmUpkeepTokens interface {
+	accessTokens() (count int, changed <-chan struct{})
+}
+
+var _ gkmUpkeepTokens = (*GkmApi)(nil)
+
 // What upkeep watches of an api whose store can change (GkmApi): how many it was pointed at, and a channel closed at
 // the next, armed at the read. An api that cannot tell has the one store it was built with.
 type gkmUpkeepStores interface {
@@ -123,12 +135,14 @@ type gkmUpkeepStores interface {
 var _ gkmUpkeepStores = (*GkmApi)(nil)
 
 // The ReaderKey upload's retry between passes (the file header): the backoff's wait as it stands, a 429's
-// Retry-After, which the next try waits out at least, and whether the last try found no scope to present. Never
-// changed once set: noteReaderKeyUpload replaces it.
+// Retry-After, which the next try waits out at least, whether the last try found no scope to present, and whether it had
+// no token, with the api's accessTokens as that try began. Never changed once set: noteReaderKeyUpload replaces it.
 type gkmReaderKeyRetry struct {
-	backoff    time.Duration
-	retryAfter time.Duration
-	noScope    bool
+	backoff      time.Duration
+	retryAfter   time.Duration
+	noScope      bool
+	noToken      bool
+	accessTokens int
 }
 
 // What NewGkmUpkeep takes.
@@ -402,7 +416,7 @@ func (self *GkmUpkeep) run() {
 		}
 		passDue := self.clock.After(self.settings.UpkeepInterval)
 		for waiting := true; waiting && self.ctx.Err() == nil; {
-			retryDue, scopesChanged := self.readerKeyRetryWait()
+			retryDue, changed := self.readerKeyRetryWait()
 			retry := false
 			storeMoves, storeMoved := self.storeMoves()
 			if storeMoves != passStoreMoves {
@@ -425,7 +439,7 @@ func (self *GkmUpkeep) run() {
 				waiting = false
 			case <-retryDue:
 				retry = true
-			case <-scopesChanged:
+			case <-changed:
 				retry = true
 			}
 			if retry && !self.runItem(self.retryReaderKey) {
@@ -448,9 +462,10 @@ func (self *GkmUpkeep) runItem(run func(context.Context)) bool {
 
 // What the loop waits on for the ReaderKey's next try between passes: retryDue fires once it is due, at the backoff's
 // wait or a 429's Retry-After, whichever is longer. A try that found no scope to present, where the api can tell,
-// waits on scopesChanged instead, which closes once the api's scopes change, and goes at once where a state gave it
-// one since. Both nil while no try is due.
-func (self *GkmUpkeep) readerKeyRetryWait() (retryDue <-chan time.Time, scopesChanged <-chan struct{}) {
+// waits on changed instead, which closes once the api's scopes change, and goes at once where a state gave it
+// one since. One that had no token waits on changed too, which closes once the api has it, and goes at once where it came
+// since the try began. Both nil while no try is due.
+func (self *GkmUpkeep) readerKeyRetryWait() (retryDue <-chan time.Time, changed <-chan struct{}) {
 	retry := func() *gkmReaderKeyRetry {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -466,7 +481,22 @@ func (self *GkmUpkeep) readerKeyRetryWait() (retryDue <-chan time.Time, scopesCh
 		}
 		return self.clock.After(0), nil
 	}
-	return self.clock.After(max(retry.backoff, retry.retryAfter)), nil
+	if retry.noToken {
+		// each such try takes a token that came after a refusal, and the token keeper has it: no loop with no wait
+		var count int
+		if count, changed = self.accessTokens(); count != retry.accessTokens {
+			return self.clock.After(0), nil
+		}
+	}
+	return self.clock.After(max(retry.backoff, retry.retryAfter)), changed
+}
+
+// The api's accessTokens, zero with no channel for an api that cannot tell.
+func (self *GkmUpkeep) accessTokens() (count int, changed <-chan struct{}) {
+	if tokens, ok := self.args.Api.(gkmUpkeepTokens); ok {
+		return tokens.accessTokens()
+	}
+	return 0, nil
 }
 
 // The api's storeMoves, zero with no channel for an api that cannot tell.
@@ -525,6 +555,7 @@ func (self *GkmUpkeep) retryReaderKey(ctx context.Context) {
 		self.passLock.Lock()
 		defer self.passLock.Unlock()
 		now := self.itemTime()
+		accessTokens, _ := self.accessTokens()
 		unread := self.readerKeyUnconfirmed() || self.storeMoved()
 		err := self.readerKeyStep(ctx, now)
 		if err == nil && self.readerKeyUnread() {
@@ -534,7 +565,7 @@ func (self *GkmUpkeep) retryReaderKey(ctx context.Context) {
 		if hostedErr := self.tryHostedReaderKey(ctx, now); err == nil {
 			err = hostedErr
 		}
-		self.noteReaderKeyUpload(ctx, err)
+		self.noteReaderKeyUpload(ctx, err, accessTokens)
 		self.releaseAsks()
 		if err != nil && self.log.V(1).Enabled() {
 			self.log.Infof("[gkm] ReaderKey upkeep, tried again: %v", err)
@@ -554,8 +585,9 @@ func (self *GkmUpkeep) retryReaderKey(ctx context.Context) {
 // the backoff's next wait: ReaderKeyRetryWait after a step that ended well, ReaderKeyRetryFactor times the last wait
 // after one that failed, up to ReaderKeyRetryMaxWait, so a pass does not start it over. A step that found no scope to
 // present waits for the api's scopes only while the api holds none, so an api that holds one by now is tried again
-// on the backoff and never in a loop with no wait.
-func (self *GkmUpkeep) noteReaderKeyUpload(ctx context.Context, err error) {
+// on the backoff and never in a loop with no wait. accessTokens is the api's count as the step began, so a token that came
+// before the step ended counts too.
+func (self *GkmUpkeep) noteReaderKeyUpload(ctx context.Context, err error, accessTokens int) {
 	settings := self.settings
 	refused := errors.Is(err, ErrGkmTokenRefused) && !(errors.Is(err, errGkmPeerRefused) && self.readerKeyUnread())
 	retries := err != nil && ctx.Err() == nil && 0 < settings.ReaderKeyRetryWait &&
@@ -586,7 +618,8 @@ func (self *GkmUpkeep) noteReaderKeyUpload(ctx context.Context, err error) {
 			backoff = time.Duration(grown)
 		}
 	}
-	self.readerKeyRetry = &gkmReaderKeyRetry{backoff: backoff, retryAfter: retryAfter, noScope: noScope}
+	self.readerKeyRetry = &gkmReaderKeyRetry{backoff: backoff, retryAfter: retryAfter, noScope: noScope,
+		noToken: errors.Is(err, errGkmNoServiceToken), accessTokens: accessTokens}
 }
 
 // How many passes have finished, and a channel that closes at the next: what a test waits on instead of sleeping.
@@ -619,6 +652,7 @@ func (self *GkmUpkeep) pass(ctx context.Context) {
 	defer self.passLock.Unlock()
 	defer self.passCount.Update(func(count int) int { return count + 1 })
 	now := self.itemTime()
+	accessTokens, _ := self.accessTokens()
 	err := self.readerKeyStep(ctx, now)
 	if err != nil && self.log.V(1).Enabled() {
 		self.log.Infof("[gkm] ReaderKey upkeep: %v", err)
@@ -627,7 +661,7 @@ func (self *GkmUpkeep) pass(ctx context.Context) {
 		// the store did not answer: nothing goes there until a try between passes reads it. The hosted one beside it gets both
 		// keys all the same
 		self.tryHostedReaderKey(ctx, now)
-		self.noteReaderKeyUpload(ctx, err)
+		self.noteReaderKeyUpload(ctx, err, accessTokens)
 		if hosted, ok := self.args.Api.(gkmUpkeepHosted); ok && hosted.hostedBeside() {
 			self.tryForwardingKey(ctx, now)
 		}
@@ -643,7 +677,7 @@ func (self *GkmUpkeep) pass(ctx context.Context) {
 	if hostedErr := self.tryHostedReaderKey(ctx, now); err == nil {
 		err = hostedErr
 	}
-	self.noteReaderKeyUpload(ctx, err)
+	self.noteReaderKeyUpload(ctx, err, accessTokens)
 	self.releaseAsks()
 	self.tryForwardingKey(ctx, now)
 }

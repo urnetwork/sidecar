@@ -301,7 +301,7 @@ func runUrShareList(ctx context.Context, cli *urCli) error {
 		cli.printf("no live shares: ur share add makes one\n")
 	}
 	for _, share := range reply.Shares {
-		remaining := strconv.Itoa(share.RemainingCount) + " uses left"
+		remaining := urCountText(share.RemainingCount, "use") + " left"
 		if share.RemainingCount < 0 {
 			remaining = "unlimited uses"
 		}

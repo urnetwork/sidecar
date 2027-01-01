@@ -83,6 +83,15 @@ func supportLogCodeNamed(name string) (SupportLogCode, bool) {
 // One enumerated report: the release's switch, the network's support, the grant, the disclosure, the code and its
 // occurrences in the ring, the limits, then the outbox; it answers at once, queued.
 func (self *SupportClient) Report(ctx context.Context, args *SupportReportArgs) (*SupportSendResult, error) {
+	result, err := self.report(ctx, args)
+	if args != nil {
+		self.logAgentFailure(args.Surface, "report", err)
+	}
+	return result, err
+}
+
+// Report's steps.
+func (self *SupportClient) report(ctx context.Context, args *SupportReportArgs) (*SupportSendResult, error) {
 	if args == nil {
 		return nil, errors.New("support: no report")
 	}
@@ -91,7 +100,7 @@ func (self *SupportClient) Report(ctx context.Context, args *SupportReportArgs) 
 		return nil, errors.New("support: an agent's report names its agent")
 	}
 	if !self.settings.ServiceEnabled {
-		return nil, ErrSupportUnavailable
+		return nil, supportUnavailable("the release's switch is off")
 	}
 	self.turnTo()
 	owner, err := self.captureSupportWriteOwner(ctx)

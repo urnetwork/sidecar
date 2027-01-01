@@ -128,7 +128,7 @@ var (
 	ErrStartTimeout      = errors.New("the network's MCP enclave did not start in time")
 )
 
-// The bridge's tunables for a start at the bootstrap (§51.22, K-141).
+// The bridge's tunables: for a start at the bootstrap (§51.22, K-141), and for its own end.
 type BridgeSettings struct {
 	// The longest the bridge waits for the enclave to start: K-141's 3 minutes.
 	StartWait time.Duration
@@ -139,6 +139,9 @@ type BridgeSettings struct {
 	MisdirectedMaxCount int
 	// The most of a 402's terms it reads: 64 KiB.
 	TermsMaxByteCount int64
+	// How long the answers on their way may still take once stdin has ended: 10 s. A subscription's answer goes on for as
+	// long as its request may, and a harness that left must leave no bridge behind.
+	EndTimeout time.Duration
 }
 
 // The bridge's defaults, the only place one is set.
@@ -149,6 +152,7 @@ func DefaultBridgeSettings() *BridgeSettings {
 		RetryAfterMax:       30 * time.Second,
 		MisdirectedMaxCount: 8,
 		TermsMaxByteCount:   64 * 1024,
+		EndTimeout:          10 * time.Second,
 	}
 }
 
@@ -264,14 +268,15 @@ func (self *Bridge) Run(ctx context.Context, stdin io.Reader, stdout io.Writer, 
 
 // A checked enclave, ready to carry a session.
 type Carrier struct {
-	endpoint  *url.URL
-	resource  string
-	client    *http.Client
-	tokens    TokenSource
-	timeout   time.Duration
-	stateLock sync.Mutex
-	sessionId string
-	version   string
+	endpoint   *url.URL
+	resource   string
+	client     *http.Client
+	tokens     TokenSource
+	timeout    time.Duration
+	endTimeout time.Duration
+	stateLock  sync.Mutex
+	sessionId  string
+	version    string
 }
 
 // Resolves, dials, fetches and checks the evidence and the certificate's key, and pins it; nothing of a session is
@@ -341,12 +346,17 @@ func (self *Bridge) Check(ctx context.Context, stderr io.Writer) (*Carrier, erro
 	if verified.NoAttestationOfItsOwn || verified.Disclosure != "" {
 		fmt.Fprintln(stderr, verified.Disclosure)
 	}
+	settings := self.Settings
+	if settings == nil {
+		settings = DefaultBridgeSettings()
+	}
 	return &Carrier{
-		endpoint: endpointUrl,
-		resource: (&url.URL{Scheme: "https", Host: endpointUrl.Host}).String(),
-		client:   client,
-		tokens:   self.Tokens,
-		timeout:  timeout,
+		endpoint:   endpointUrl,
+		resource:   (&url.URL{Scheme: "https", Host: endpointUrl.Host}).String(),
+		client:     client,
+		tokens:     self.Tokens,
+		timeout:    timeout,
+		endTimeout: settings.EndTimeout,
 	}, nil
 }
 
@@ -484,7 +494,7 @@ type rpcHead struct {
 }
 
 // Carries stdin's newline-delimited JSON-RPC messages to the enclave, each in its own POST, and writes each answer
-// to stdout as a line, until stdin ends.
+// to stdout as a line, until stdin ends and the answers on their way are written, EndTimeout later at most.
 func (self *Carrier) Carry(ctx context.Context, stdin io.Reader, stdout io.Writer) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -526,6 +536,10 @@ func (self *Carrier) Carry(ctx context.Context, stdin io.Reader, stdout io.Write
 			}
 		}
 		if err != nil {
+			// the harness closed its end, or it broke: what is still on its way gets a moment, and ends with ctx then
+			end := time.AfterFunc(self.endTimeout, cancel)
+			posts.Wait()
+			end.Stop()
 			if errors.Is(err, io.EOF) {
 				return nil
 			}

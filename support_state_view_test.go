@@ -321,7 +321,7 @@ func TestSupportStateRefusesChangesDuringThePolicyRead(t *testing.T) {
 			t.Fatalf("the current credential result: %v", err)
 		}
 		close(release)
-		if result := testSupportStateAwait(t, done, "the state read"); !errors.Is(result.err, ErrSupportUnavailable) || result.state != nil {
+		if result := testSupportStateAwait(t, done, "the state read"); !errors.Is(result.err, ErrSupportUnavailable) || errors.Is(result.err, ErrSupportBusy) == (change == "close") || result.state != nil {
 			t.Fatalf("state across %s change: %+v, %v", change, result.state, result.err)
 		}
 

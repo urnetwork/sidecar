@@ -57,8 +57,11 @@ func (self *page) text() string {
 	return strings.Join(self.parts, "\n\n") + "\n"
 }
 
-// Makes the files of an example, by name. run is nil where the case has no green run yet.
-func Render(example *Example, run *Run, rules *Rules) (map[string]string, error) {
+var somePrice = atFirstUse(`\$\d`)
+
+// Makes the files of an example, by name. run is nil where the case has no green run yet, and waits has a sentence for each
+// thing that isn't open yet.
+func Render(example *Example, run *Run, waits []string, rules *Rules) (map[string]string, error) {
 	problems := []error{}
 	problem := func(err error) { problems = append(problems, fmt.Errorf("%s: %w", example.Case, err)) }
 	words := func(text string) string {
@@ -82,6 +85,9 @@ func Render(example *Example, run *Run, rules *Rules) (map[string]string, error)
 
 	readme := &page{}
 	readme.add("# %s", example.Title)
+	if 0 < len(waits) {
+		readme.add("> **Not yet.** %s", strings.Join(waits, " "))
+	}
 	readme.add("%s", words(example.Gives))
 	if run == nil {
 		readme.add("> %s", notRecorded)
@@ -149,7 +155,11 @@ func Render(example *Example, run *Run, rules *Rules) (map[string]string, error)
 		readme.add("The commands of all steps are in [run.sh](run.sh). Set the values it asks for first.")
 	}
 	readme.add("---")
-	readme.add("URnetwork's test %s does these steps before each release, and this page is made from its run. To change the text, edit `.cases/%s.json`.", example.Case, example.Case)
+	prices := ""
+	if run != nil && somePrice().MatchString(run.text()) {
+		prices = " Prices and amounts in the output are that run's, and yours can differ."
+	}
+	readme.add("URnetwork's test %s does these steps before each release, and this page is made from its run.%s To change the text, edit `.cases/%s.json`.", example.Case, prices, example.Case)
 	files[readmeName] = readme.text()
 
 	for _, name := range slices.Sorted(mapKeys(files)) {
@@ -260,7 +270,7 @@ func firstSentence(text string) string {
 }
 
 // Makes the examples' first page: intro, and a table for each area with the examples that were recorded.
-func RenderIndex(intro string, areas []*Area, examples []*Example, recorded func(example *Example) bool, rules *Rules) (string, error) {
+func RenderIndex(intro string, areas []*Area, examples []*Example, waits map[string][]string, recorded func(example *Example) bool, rules *Rules) (string, error) {
 	index, problems, any := &page{}, []error{}, false
 	index.add("%s", intro)
 	for _, area := range areas {
@@ -270,7 +280,11 @@ func RenderIndex(intro string, areas []*Area, examples []*Example, recorded func
 		})
 		slices.SortFunc(inArea, func(a *Example, b *Example) int { return cmp.Compare(a.Title, b.Title) })
 		for _, example := range inArea {
-			gives := wordKeyForm().ReplaceAllStringFunc(firstSentence(example.Gives), func(form string) string {
+			text := firstSentence(example.Gives)
+			if says := waits[example.Case]; 0 < len(says) {
+				text += " **Not yet.** " + strings.Join(says, " ")
+			}
+			gives := wordKeyForm().ReplaceAllStringFunc(text, func(form string) string {
 				word, err := rules.Word(wordKeyForm().FindStringSubmatch(form)[1])
 				if err != nil {
 					problems = append(problems, err)

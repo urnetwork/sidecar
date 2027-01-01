@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -37,11 +38,14 @@ func TestMain(m *testing.M) {
 
 // A kernel with tables and rules of its own. asked is each change in order, "+" on and "-" off.
 type testKernel struct {
+	disabled  bool
 	held      []heldRoute
 	heldRules []heldRule
 	addresses []netip.Addr
 	asked     []string
 	zones     []string
+	nameError error
+	nameCalls int
 	// what it refuses to put on or take off, nil for nothing
 	refuse func(what string) bool
 	// why its tables don't read, nil where they do
@@ -74,7 +78,7 @@ func (self *testKernel) way(to string, bound int) int {
 				best = held
 			}
 		}
-		if best != nil && best.kind != unix.RTN_THROW && !(rule.Priority == mainFirst && best.To.Bits() == 0) {
+		if best != nil && best.kind != unix.RTN_THROW && uint32(best.To.Bits()) >= rule.minBits {
 			return best.Index
 		}
 	}
@@ -108,6 +112,9 @@ func (self *testKernel) ask(on bool, what string) error {
 	}
 	return nil
 }
+
+// A host without an upstream route can still use the family.
+func (self *testKernel) ipv6Disabled() bool { return self.disabled }
 
 func (self *testKernel) open() (*os.File, string, int, error) {
 	device, packets, err := os.Pipe()
@@ -183,7 +190,8 @@ func (self *testKernel) rule(rule rule, on bool) error {
 	if err := self.ask(on, fmt.Sprintf("rule %d ipv6 %v", rule.Priority, rule.Ipv6)); err != nil {
 		return err
 	}
-	ours := heldRule{rule: rule, protocol: ruleProtocol}
+	body := ruleBody(rule)
+	ours := parseRule(body[:ruleHeaderByteCount], parseAttributes(body[ruleHeaderByteCount:]))
 	at := slices.Index(self.heldRules, ours)
 	switch {
 	case on && 0 <= at:
@@ -206,6 +214,10 @@ func (self *testKernel) rules() ([]heldRule, error) {
 }
 
 func (self *testKernel) names(index int, zones []string, resolver netip.Addr, mdns bool) error {
+	self.nameCalls++
+	if self.nameError != nil {
+		return self.nameError
+	}
 	self.zones = zones
 	return nil
 }
@@ -228,7 +240,7 @@ func newTestHelper(t *testing.T, ipv6 bool, more ...heldRoute) (*helper, *testKe
 // ur's end of a helper's connection, and what serve ended with.
 type testCaller struct {
 	t     *testing.T
-	conn  *net.UnixConn
+	conn  *testSocket
 	ended chan error
 }
 
@@ -252,12 +264,15 @@ func callTestHelper(t *testing.T, helper *helper) *testCaller {
 	if err != nil {
 		t.Fatal(err)
 	}
-	caller := &testCaller{t: t, conn: conn, ended: make(chan error, 1)}
+	client, server := testSockets(conn, accepted)
+	caller := &testCaller{t: t, conn: client, ended: make(chan error, 1)}
+	stopped := make(chan struct{})
 	go func() {
+		defer close(stopped)
 		defer accepted.Close()
-		caller.ended <- helper.serve(accepted)
+		caller.ended <- helper.serve(server)
 	}()
-	t.Cleanup(func() { conn.Close() })
+	t.Cleanup(func() { client.Close(); <-stopped })
 	return caller
 }
 
@@ -415,7 +430,7 @@ func TestDefaultTrafficIsAllOrNothing(t *testing.T) {
 		"IPv4's rule refused":    {refuse: refuse("+rule 32763 ipv6 false"), defaultTraffic: tunhelper.DefaultRefused, why: "IPv4's rule, 1: operation not permitted"},
 		"IPv6's rule refused":    {refuse: refuse("+rule 32763 ipv6 true"), defaultTraffic: tunhelper.DefaultRefused, why: "IPv6's rule, 1: operation not permitted"},
 		"IPv6's default refused": {refuse: refuse("+own ::/0"), defaultTraffic: tunhelper.DefaultRefused, why: "IPv6's default route, 1: operation not permitted"},
-		"no IPv6 to lose":        {noIpv6: true, refuse: refuse("+own ::/0"), defaultTraffic: tunhelper.DefaultOn, why: "IPv6's default route, 1: operation not permitted"},
+		"IPv6 can arrive":        {noIpv6: true, refuse: refuse("+own ::/0"), defaultTraffic: tunhelper.DefaultRefused, why: "IPv6's default route, 1: operation not permitted"},
 	} {
 		helper, kernel := newTestHelper(t, !c.noIpv6, c.more...)
 		if c.noDefault {
@@ -565,7 +580,11 @@ func TestNextRunTakesOffWhatACrashLeft(t *testing.T) {
 		{rule: rule{Priority: 32761, Table: ownTable}, protocol: unix.RTPROT_KERNEL},
 	}
 	kernel.heldRules = slices.Clone(rootsRules)
-	kernel.route(route{Table: ownTable, To: netip.MustParsePrefix("198.51.100.53/32")}, true)
+	stale := route{Table: ownTable, To: netip.MustParsePrefix("198.51.100.53/32")}
+	if err := helper.saveEntries(defaultEntries{Routes: []route{stale}, Rules: []rule{{Priority: mainFirst, Table: unix.RT_TABLE_MAIN}, {Priority: ownTableAfter, Table: ownTable}}}); err != nil {
+		t.Fatal(err)
+	}
+	kernel.route(stale, true)
 	kernel.rule(rule{Priority: mainFirst, Table: unix.RT_TABLE_MAIN}, true)
 	kernel.rule(rule{Priority: ownTableAfter, Table: ownTable}, true)
 	caller := callTestHelper(t, helper)
@@ -795,7 +814,7 @@ func TestMessagesReadBack(t *testing.T) {
 	}
 	for _, want := range []rule{{Priority: mainFirst, Table: unix.RT_TABLE_MAIN}, {Ipv6: true, Priority: ownTableAfter, Table: ownTable}} {
 		body := ruleBody(want)
-		if got := parseRule(body[:ruleHeaderByteCount], parseAttributes(body[ruleHeaderByteCount:])); !got.is(want) || got.all != (want.Table == ownTable) {
+		if got := parseRule(body[:ruleHeaderByteCount], parseAttributes(body[ruleHeaderByteCount:])); !got.is(want) || !got.all {
 			t.Errorf("%v reads back as %v", want, got)
 		}
 	}
@@ -830,7 +849,7 @@ func TestRulesThatTakeAll(t *testing.T) {
 		"of an account":         {more: attribute(unix.FRA_UID_RANGE, append(number(1000), number(1000)...))},
 		"to a port":             {more: attribute(unix.FRA_DPORT_RANGE, []byte{53, 0, 53, 0})},
 		"of a later kernel":     {more: attribute(25, []byte{8})},
-		"but the default route": {more: attribute(unix.FRA_SUPPRESS_PREFIXLEN, number(0))},
+		"but the default route": {more: attribute(unix.FRA_SUPPRESS_PREFIXLEN, number(0)), want: true},
 		"a refusal":             {change: func(body []byte) { body[7] = unix.FR_ACT_UNREACHABLE }},
 	} {
 		body := append(ruleBody(rule{Priority: 1000, Table: 51820}), c.more...)
@@ -894,7 +913,7 @@ func TestTablesRead(t *testing.T) {
 
 func TestImportsAreTheListed(t *testing.T) {
 	allowed := []string{
-		"bufio", "bytes", "encoding/binary", "errors", "fmt", "io", "log", "math", "net", "net/netip", "os", "os/signal",
+		"bufio", "bytes", "encoding/binary", "encoding/json", "errors", "fmt", "io", "log", "math", "net", "net/netip", "os", "os/signal",
 		"path/filepath", "slices", "strconv", "strings", "syscall", "time",
 		"golang.org/x/sys/unix", "github.com/urnetwork/sidecar/tunhelper",
 	}
@@ -945,4 +964,251 @@ func TestSocketSaysWhoseItIs(t *testing.T) {
 		accepted.Close()
 		listener.Close()
 	}
+}
+
+// The resolver might have changed before it reported failure, both on setup and withdrawal.
+func TestRetryFailedResolverReset(t *testing.T) {
+	for _, partial := range []bool{false, true} {
+		h, k := newTestHelper(t, true)
+		link := &tunnel{helper: h, index: testTunnelIndex}
+		if partial {
+			k.nameError = unix.EIO
+		}
+		if link.set(testSet(false)).Names == partial {
+			t.Fatal("wrong setup result")
+		}
+		k.nameError = unix.EIO
+		if link.set(&tunhelper.Set{}).Names {
+			t.Fatal("failed reset acknowledged")
+		}
+		k.nameError = nil
+		if !link.set(&tunhelper.Set{}).Names || k.nameCalls != 3 || len(k.zones) != 0 {
+			t.Fatalf("partial %v, calls %d, zones %v", partial, k.nameCalls, k.zones)
+		}
+	}
+}
+
+// A prefix threshold applies to the route the lookup found, including the equality boundary.
+func TestEarlierRuleSuppressesOnlyShortRoutes(t *testing.T) {
+	for _, threshold := range []uint32{0, 1} {
+		body := append(ruleBody(rule{Priority: 100, Table: 52}), attribute(unix.FRA_SUPPRESS_PREFIXLEN, number(threshold))...)
+		for bits, prefix := range []string{"0.0.0.0/0", "128.0.0.0/1", "192.0.0.0/2"} {
+			h, k := newTestHelper(t, true, testHeld(52, prefix, 7))
+			k.heldRules = []heldRule{parseRule(body[:ruleHeaderByteCount], parseAttributes(body[ruleHeaderByteCount:]))}
+			link := &tunnel{helper: h, index: testTunnelIndex}
+			want, via := tunhelper.DefaultOn, testTunnelIndex
+			if bits > int(threshold) {
+				want, via = tunhelper.DefaultHalfInUse, 7
+			}
+			if got := link.set(testSet(true)); got.DefaultTraffic != want {
+				t.Errorf("%s suppress %d, got %+v", prefix, threshold, got)
+			}
+			k.requireWays(t, prefix, map[string]int{"198.51.100.7": via})
+			link.close()
+		}
+	}
+}
+
+// Neither a data row nor a terminator marked interrupted can contribute rows to a successful retry.
+func TestInterruptedDumpDiscardsEveryRow(t *testing.T) {
+	for _, flagged := range []int{-1, 0, 1} {
+		for _, recoverable := range []bool{false, true} {
+			settings := defaultNetlinkSettings()
+			attempts := 0
+			read := func(uint16, uint16, []byte, time.Time) ([]syscall.NetlinkMessage, error) {
+				attempts++
+				rows := []syscall.NetlinkMessage{
+					{Header: syscall.NlMsghdr{Type: unix.RTM_NEWROUTE}, Data: []byte{byte(attempts)}},
+					{Header: syscall.NlMsghdr{Type: unix.NLMSG_DONE}},
+				}
+				if flagged >= 0 && (!recoverable || attempts == 1) {
+					rows[flagged].Header.Flags = unix.NLM_F_DUMP_INTR
+				}
+				return rows, nil
+			}
+			var got []byte
+			err := settings.dump(unix.RTM_GETROUTE, unix.RTM_NEWROUTE, 1, read, func(body []byte, _ map[uint16][]byte) { got = append(got, body[0]) })
+			if flagged >= 0 && !recoverable {
+				if err == nil || len(got) != 0 || attempts != settings.retries+1 {
+					t.Fatalf("flag %d, got %v after %d attempts, %v", flagged, got, attempts, err)
+				}
+			} else if err != nil || !slices.Equal(got, []byte{byte(attempts)}) || (flagged >= 0 && attempts != 2) {
+				t.Fatalf("flag %d, got %v, %v", flagged, got, err)
+			}
+		}
+	}
+}
+
+// Failed repairs invalidate the acknowledgment without removing capture in the other family.
+func TestFailedDefaultRepair(t *testing.T) {
+	for _, missing := range []string{"+rule 32763 ipv6 false", "+own 0.0.0.0/0"} {
+		h, k := newTestHelper(t, true)
+		link := &tunnel{helper: h, index: testTunnelIndex}
+		if link.set(testSet(true)).DefaultTraffic != tunhelper.DefaultOn {
+			t.Fatal("setup")
+		}
+		if strings.HasPrefix(missing, "+rule") {
+			k.heldRules = slices.Delete(k.heldRules, 1, 2)
+		} else {
+			k.held = slices.DeleteFunc(k.held, func(r heldRoute) bool { return r.Table == ownTable && r.To == default4 })
+		}
+		k.refuse = func(what string) bool { return what == missing }
+		if got := link.set(testSet(true)); got.DefaultTraffic != tunhelper.DefaultRefused || got.FailedCount == 0 {
+			t.Errorf("%s, got %+v", missing, got)
+		}
+		k.requireWays(t, "failed repair", map[string]int{"198.51.100.7": 4, "2001:db8::7": testTunnelIndex})
+		k.unreadable = unix.EIO
+		if link.set(testSet(true)).DefaultTraffic == tunhelper.DefaultOn {
+			t.Error("unverified repair reported on")
+		}
+		k.unreadable, k.refuse = nil, nil
+		if link.set(testSet(true)).DefaultTraffic != tunhelper.DefaultOn {
+			t.Error("retry failed")
+		}
+		k.requireWays(t, "repaired", map[string]int{"198.51.100.7": testTunnelIndex})
+		link.close()
+	}
+}
+
+// An upstream route may appear before another request arrives.
+func TestIpv6RuleRequiredBeforeNetworkArrives(t *testing.T) {
+	h, k := newTestHelper(t, false)
+	link := &tunnel{helper: h, index: testTunnelIndex}
+	k.refuse = func(what string) bool { return what == "+rule 32763 ipv6 true" }
+	got := link.set(testSet(true))
+	k.held = append(k.held, testHeld(unix.RT_TABLE_MAIN, "::/0", 4))
+	if got.DefaultTraffic != tunhelper.DefaultRefused || k.way("2001:db8::7", 0) != 4 {
+		t.Fatalf("unprotected connection reported %+v", got)
+	}
+	link.close()
+}
+
+// A close or resync after handoff cannot delete a successor's identical rules or throws.
+func TestFormerOwnerCannotWithdrawSuccessorsRules(t *testing.T) {
+	h, k := newTestHelper(t, true)
+	first := &tunnel{helper: h, index: testTunnelIndex}
+	next := &tunnel{helper: h, index: testTunnelIndex + 1}
+	want := &tunhelper.Set{DefaultTraffic: true, Keep: []netip.Addr{netip.MustParseAddr("198.51.100.53")}}
+	if first.set(want).DefaultTraffic != tunhelper.DefaultOn {
+		t.Fatal("setup")
+	}
+	k.refuse = func(what string) bool {
+		return what == "-rule 32763 ipv6 false" || what == "-own throw 198.51.100.53/32"
+	}
+	if got := first.set(&tunhelper.Set{}); got.FailedCount != 2 {
+		t.Fatalf("withdraw %+v", got)
+	}
+	k.refuse = nil
+	if got := next.set(want); got.DefaultTraffic != tunhelper.DefaultOn {
+		t.Fatalf("handoff %+v", got)
+	}
+	first.set(&tunhelper.Set{})
+	first.close()
+	k.requireWays(t, "after handoff", map[string]int{"198.51.100.7": next.index, "198.51.100.53": 4})
+	next.close()
+}
+
+// A matching table and protocol do not prove ownership of a foreign route.
+func TestRecoveryRequiresRecordedOwnership(t *testing.T) {
+	h, k := newTestHelper(t, true)
+	link := &tunnel{helper: h, index: testTunnelIndex}
+	if link.set(testSet(true)).DefaultTraffic != tunhelper.DefaultOn {
+		t.Fatal("setup")
+	}
+	link.carrying.Close()
+	k.remove(link.index)
+	other := testHeld(ownTable, "203.0.113.0/24", 7)
+	other.protocol = protocol
+	unrecorded := heldRoute{route: route{Table: ownTable, To: netip.MustParsePrefix("192.0.2.7/32")}, kind: unix.RTN_THROW, protocol: protocol}
+	k.held = append(k.held, other, unrecorded)
+	h.clearLeft()
+	if !slices.Contains(k.held, other) || !slices.Contains(k.held, unrecorded) || len(k.heldRules) > 0 || slices.ContainsFunc(k.held, func(r heldRoute) bool { return r.Table == ownTable && r != other && r != unrecorded }) {
+		t.Fatalf("after recovery %v %v", k.held, k.heldRules)
+	}
+	if got := (&tunnel{helper: h, index: testTunnelIndex + 1}).set(testSet(true)); got.DefaultTraffic != tunhelper.DefaultHalfInUse {
+		t.Fatalf("took foreign table %+v", got)
+	}
+}
+
+// A kernel built without the family can carry the supported family alone.
+func TestDisabledIpv6RequiresOnlyIpv4(t *testing.T) {
+	h, k := newTestHelper(t, false)
+	k.disabled = true
+	link := &tunnel{helper: h, index: testTunnelIndex}
+	defer link.close()
+	if got := link.set(&tunhelper.Set{DefaultTraffic: true}); got.DefaultTraffic != tunhelper.DefaultOn || len(k.heldRules) != 2 {
+		t.Fatalf("%+v rules %v", got, k.heldRules)
+	}
+}
+
+// A new route can reuse the recorded prefix and protocol with a different metric.
+func TestRecoveryPreservesReplacementMetric(t *testing.T) {
+	for _, prefix := range []string{"198.51.100.53/32", "2001:db8::53/128"} {
+		h, k := newTestHelper(t, true)
+		stale := route{Table: ownTable, To: netip.MustParsePrefix(prefix)}
+		body := routeBody(stale, true)
+		attributes := parseAttributes(body[unix.SizeofRtMsg:])
+		if stale.To.Addr().Is6() {
+			attributes[unix.RTA_PRIORITY] = number(1024)
+		}
+		before := parseRoute(body[:unix.SizeofRtMsg], attributes)
+		if !before[0].is(stale) {
+			t.Fatalf("unrecognized %v", before)
+		}
+		attributes[unix.RTA_PRIORITY] = number(42)
+		replacement := parseRoute(body[:unix.SizeofRtMsg], attributes)[0]
+		k.held = append(k.held, replacement)
+		if err := h.saveEntries(defaultEntries{Routes: []route{stale}}); err != nil {
+			t.Fatal(err)
+		}
+		h.clearLeft()
+		if !slices.Contains(k.held, replacement) {
+			t.Errorf("removed replacement of %s", prefix)
+		}
+	}
+}
+
+// A local administrator can replace a throw while the owner still holds the lock.
+func TestWithdrawalPreservesReplacementThrow(t *testing.T) {
+	for _, closeTunnel := range []bool{false, true} {
+		h, k := newTestHelper(t, true)
+		link := &tunnel{helper: h, index: testTunnelIndex}
+		want := testSet(true)
+		if got := link.set(want); got.DefaultTraffic != tunhelper.DefaultOn {
+			t.Fatalf("setup %+v", got)
+		}
+		at := slices.IndexFunc(k.held, func(r heldRoute) bool { return r.kind == unix.RTN_THROW })
+		if at < 0 {
+			t.Fatal("missing throw")
+		}
+		k.held[at].foreign = true
+		replacement := k.held[at]
+		if !closeTunnel {
+			want.Keep = nil
+			link.set(want)
+		}
+		link.close()
+		h.clearLeft()
+		if !slices.Contains(k.held, replacement) {
+			t.Errorf("close %v removed %v", closeTunnel, replacement)
+		}
+	}
+}
+
+// A failed ownership check defers deletion to the next lock holder.
+func TestUnreadableThrowStaysRecorded(t *testing.T) {
+	h, k := newTestHelper(t, true)
+	before := slices.Clone(k.held)
+	link := &tunnel{helper: h, index: testTunnelIndex}
+	if got := link.set(testSet(true)); got.DefaultTraffic != tunhelper.DefaultOn {
+		t.Fatalf("setup %+v", got)
+	}
+	k.unreadable = unix.ENOBUFS
+	link.close()
+	if !slices.ContainsFunc(k.held, func(r heldRoute) bool { return r.kind == unix.RTN_THROW }) {
+		t.Fatal("removed a throw without confirming ownership")
+	}
+	k.unreadable = nil
+	h.clearLeft()
+	requireNothingLeft(t, k, before)
 }

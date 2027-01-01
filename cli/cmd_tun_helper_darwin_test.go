@@ -74,6 +74,9 @@ func (self *testTunHelperMac) do(ctx context.Context, argv []string, input []byt
 		if self.urSigned && strings.Contains(line, `"network.ur.cli"`) || self.helperSigned && strings.Contains(line, `"network.ur.tun-helper"`) {
 			return nil
 		}
+		if strings.Contains(line, "network.ur.cli") {
+			return errUrTunHelperLocalBuild
+		}
 		return errors.New("not signed so")
 	}
 	if strings.HasPrefix(line, "launchctl print") {
@@ -102,7 +105,11 @@ func (self *testTunHelperMac) do(ctx context.Context, argv []string, input []byt
 	case "chmod":
 		return os.Chmod(last, 0o755)
 	case "mv":
-		return os.Rename(argv[2], last)
+		if err := os.Rename(argv[2], last); err != nil {
+			return err
+		}
+		self.build = tunhelper.Build
+		return nil
 	case "rm":
 		for _, path := range argv[2:] {
 			os.Remove(path)
@@ -398,4 +405,67 @@ func TestTunOffersTheHelperWhereItIsMissing(t *testing.T) {
 		t.Fatalf("a no: %v %v", again, err)
 	}
 	requireTestTunHelperNothing(t, mac)
+}
+
+// A transient error must never turn a release into an account-wide install.
+// The second and third checks from the old implementation must never occur.
+func TestTunHelperUsesOneCallerDecision(t *testing.T) {
+	for _, failAt := range []int{1, 2, 3} {
+		mac := newTestTunHelperMac(t)
+		checks := 0
+		mac.run = func(ctx context.Context, argv []string, input []byte) error {
+			if argv[0] == "codesign" && strings.Contains(strings.Join(argv, " "), "network.ur.cli") {
+				checks++
+				if checks == failAt {
+					return errors.New("verification unavailable")
+				}
+			}
+			return mac.do(ctx, argv, input)
+		}
+		output, err := runTestTunHelper(t, false, true, docopt.Opts{"install": true}, "y")
+		if checks != 1 {
+			t.Errorf("fault %d, %d checks", failAt, checks)
+		}
+		if failAt == 1 {
+			if err == nil || len(mac.ran) != 0 {
+				t.Fatal("indeterminate verification permitted install")
+			}
+			continue
+		}
+		unit, readErr := os.ReadFile(mac.unit())
+		if err != nil || readErr != nil || strings.Contains(output, urTunHelperAskOwnBuild) || bytes.Contains(unit, []byte("own-build")) {
+			t.Fatalf("fault %d, %v %v %s", failAt, err, readErr, output)
+		}
+	}
+}
+
+// A preview must retain the same caller policy even if subsequent probes would disagree.
+func TestTunHelperPreviewFreezesCallerPolicy(t *testing.T) {
+	cli, mac, _, _ := newTestTunHelperSetup(t, "", "y")
+	var preview bytes.Buffer
+	cli.stdout = &preview
+	mac.urSigned = false
+	plan := &urInstallTunHelper{}
+	plan.find(t.Context(), cli)
+	if plan.place == nil {
+		t.Fatal("missing install plan")
+	}
+	plan.picked = true
+	mac.urSigned = true
+	plan.preview(t.Context(), cli)
+	if !strings.Contains(preview.String(), urTunHelperAskOwnBuild) {
+		t.Fatal("missing policy warning")
+	}
+}
+
+// An old responding build must never be reported as an upgrade, even with a target account.
+func TestTunHelperChecksInstalledBuild(t *testing.T) {
+	for _, account := range []string{"", "other"} {
+		mac := newTestTunHelperMac(t)
+		mac.urTunHelperMac.build = func() (int, error) { return tunhelper.Build - 1, nil }
+		output, err := runTestTunHelper(t, false, true, docopt.Opts{"install": true, "--for": account}, "y")
+		if err == nil || !strings.Contains(err.Error(), "still running") || strings.Contains(output, "The helper is installed.") {
+			t.Fatalf("%q got %s %v", account, output, err)
+		}
+	}
 }

@@ -6,7 +6,8 @@
 // CatchUpRef is the act: it reads the ref's statements from this device's pin up to the peer's (GET .../log), checks
 // each as a head read does and recomputes C forward (§11.9), and pins the peer's head only if C reaches it. A chain
 // that does not extend this pin, or misses the peer's C at its version, is a fork, alarmed and refused; a store that
-// did not serve proves nothing.
+// did not serve proves nothing. No head is read here, so where a merge moved the ref's history into the store, the walk
+// itself asks for the EvsMoved it is judged by (storage_migrate_boundary.go's asked row).
 //
 // On every leg. Safe for concurrent use.
 

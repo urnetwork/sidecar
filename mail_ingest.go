@@ -95,6 +95,7 @@ import (
 	"maps"
 	"net/mail"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -156,7 +157,8 @@ type MailMergeAuthority interface {
 // MailIngestAuthority over the installed AclEngine.
 //
 // MaySendAs is judged at the installed state, since a device holds alias patterns only for the policy it runs
-// (AclEngine.AllowAlias), and only for an address under Root whose zone OwnZone takes: with no OwnZone it refuses.
+// (AclEngine.AllowAlias), and only for an address under Root whose zone OwnZone takes: with no OwnZone it refuses. A
+// state is installed before its policy's detail, which has the patterns, so a refusal counts only once Detail has it.
 type MailIngestAclAuthority struct {
 	Engine *AclEngine
 	// The user root the network's addresses are under.
@@ -168,8 +170,14 @@ type MailIngestAclAuthority struct {
 	// The mailbox an address of this network leads to now, zero for none (MailClient.addressMailbox), for a grant of a
 	// member's own addresses (mail:autogroup:self). Nil: such a grant takes no address.
 	Mailbox func(ctx context.Context, address MailRecipient) (Id, error)
+	// Waits for the detail of the installed state's policy (MailClient.awaitPolicyDetail): nil once it is installed or
+	// where none is on its way, an error where it did not come in time. Nil takes every state as it is.
+	Detail func(ctx context.Context) error
 	// Nil is real time.
 	Clock Clock
+
+	// the install whose detail did not come in time, which is waited for once
+	detailLate atomic.Pointer[aclEngineInstall]
 }
 
 // Read and write on the repo at the installed state.
@@ -268,12 +276,36 @@ func (self *MailIngestAclAuthority) MergeWriter(repoId Id, depositorId Id, pin *
 	return rights.Has(AclEvsRead | AclEvsWrite)
 }
 
-// AclEngine.AllowAlias for the signer's send on the address's local part. Where the address leads is asked only once no
-// grant takes it by its name.
+// Whether the signer may send as the address, asked again where the state that refused it had no detail yet: right after
+// a policy was saved, every address looks refused, and the label written then stays. Past Detail's wait the refusal
+// stands, so a policy this device can't read holds no mail back, and is waited for once.
 func (self *MailIngestAclAuthority) MaySendAs(ctx context.Context, signerSidecarId Id, fromAddress string) (bool, error) {
 	if self == nil || self.Engine == nil || self.OwnZone == nil {
 		return false, nil
 	}
+	for {
+		judged := self.Engine.installed.Load()
+		may, err := self.maySendAsNow(ctx, signerSidecarId, fromAddress)
+		if may || err != nil || self.Detail == nil || judged == self.detailLate.Load() {
+			return may, err
+		}
+		if err := self.Detail(ctx); err != nil {
+			if ctx.Err() != nil {
+				return false, ctx.Err()
+			}
+			self.detailLate.Store(judged)
+			return false, nil
+		}
+		if judged == self.Engine.installed.Load() {
+			// nothing came since, so the refusal had the detail
+			return false, nil
+		}
+	}
+}
+
+// AclEngine.AllowAlias for the signer's send on the address's local part, at the installed state. Where the address leads
+// is asked only once no grant takes it by its name.
+func (self *MailIngestAclAuthority) maySendAsNow(ctx context.Context, signerSidecarId Id, fromAddress string) (bool, error) {
 	recipient, err := ParseMailRecipient(self.Root, fromAddress)
 	if err != nil {
 		if self.CustomFrom == nil {

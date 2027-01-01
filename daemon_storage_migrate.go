@@ -165,7 +165,7 @@ type DaemonStorageMigrationRepo struct {
 type DaemonStorageMigrationClash struct {
 	// What storage.migrate's clash names: a detected clash's id, else the repo id of the clash its run raised.
 	Clash string `json:"clash"`
-	// Detection's clash (name, singleton, diverged), else one a repo's run raised (no_admin, mismatch, no_room, refused).
+	// Detection's clash (name, singleton, diverged, git), else one a repo's run raised (no_admin, mismatch, no_room, refused).
 	Detected   bool   `json:"detected,omitempty"`
 	RepoId     Id     `json:"repo_id"`
 	Reason     string `json:"reason"`

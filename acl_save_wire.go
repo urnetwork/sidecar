@@ -150,6 +150,8 @@ type AclSavePreviewAnswer struct {
 	RulesRemoved  []string                     `json:"rules_removed,omitempty"`
 	// What a changed programs.share does to the programs already shared, empty for none.
 	ProgramsShare string `json:"programs_share,omitempty"`
+	// The parts of the compute block that change, by the document's names for them.
+	ComputeChanges []string `json:"compute_changes,omitempty"`
 }
 
 // Ids as text.
@@ -163,7 +165,8 @@ func aclSaveIdTexts(ids []Id) []string {
 
 // The preview as it is answered.
 func (self *AclSavePreview) Answer() *AclSavePreviewAnswer {
-	answer := &AclSavePreviewAnswer{RulesAdded: aclSaveIdTexts(self.RulesAdded), RulesRemoved: aclSaveIdTexts(self.RulesRemoved), ProgramsShare: self.ProgramsShare}
+	answer := &AclSavePreviewAnswer{RulesAdded: aclSaveIdTexts(self.RulesAdded), RulesRemoved: aclSaveIdTexts(self.RulesRemoved),
+		ProgramsShare: self.ProgramsShare, ComputeChanges: self.ComputeChanges}
 	for _, change := range self.Readers {
 		answer.Readers = append(answer.Readers, &AclSaveReaderChangeAnswer{RepoId: change.RepoId.String(), Added: aclSaveIdTexts(change.Added), Removed: aclSaveIdTexts(change.Removed)})
 	}

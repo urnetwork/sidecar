@@ -442,8 +442,7 @@ func (self *threadWorkHost) previewDrop(ctx context.Context, d *threadDecision, 
 	d.preview.note(ThreadNote{Id: ThreadNoteArchiveBytes, Count: int64(len(op.raw))},
 		fmt.Sprintf("Archive uses %d bytes before encryption and padding", len(op.raw)))
 	if choice.Backlog != "" && t.Where.PullRequest != "" {
-		d.preview.note(ThreadNote{Id: ThreadNotePullOpen}, "The pull request will stay open. Close it on its host.")
-		return nil
+		d.notePullOpen(t)
 	}
 	return nil
 }
