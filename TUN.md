@@ -1,6 +1,6 @@
 # Review: the tunnel helper of `ur tun`
 
-**Review candidate for CO-293, helper build 4.** The new routes and resolver are ready for native qualification. Release still requires the platform reviews below. The earlier observations in part 10 refer to the builds named there.
+**Review candidate for CO-293, helper build 5.** The new routes and resolver are ready for native qualification. Release still requires the platform reviews below. The earlier observations in part 10 refer to the builds named there.
 
 For the person who reviews the helper. It takes Go, and knowing macOS, Linux or Windows well.
 
@@ -14,9 +14,9 @@ Read as if every message came from a program that wants an administrator's right
 
 ## 2. The scope
 
-The original review covered `f8e969f83`. The earlier line numbers and size estimates below refer to that commit and helper build 2. [TUN-REVIEW.md](TUN-REVIEW.md) records the findings, fixes and regression tests for build 3. Include the daemon and its resolver when reviewing the changes in build 4.
+The original review covered `f8e969f83`. The earlier line numbers and size estimates below refer to that commit and helper build 2. [TUN-REVIEW.md](TUN-REVIEW.md) records the findings, fixes and regression tests for build 3. Include the daemon and its resolver when reviewing the changes in build 5.
 
-Build 4 requires agreement on the private resolver before reporting default traffic. A new daemon checks the helper build before sending `tunnel_dns`. With an older helper it asks for an update and keeps the device routes. A build 4 helper declines default traffic from a daemon without that signal. Reinstall the matching helper before enabling default traffic. Device-only operation still uses the private zones. Direct privileged operation without the helper is limited to device routes.
+Build 5 requires agreement on the private resolver before reporting default traffic. A new daemon checks the helper build before sending `tunnel_dns`. With a build 4 helper, it asks for an update and keeps the device routes. Build 4 introduced the network's own ranges. A helper older than build 4 cannot open a tunnel for this daemon. A build 5 helper declines default traffic from a daemon without that signal. Reinstall the matching helper before enabling default traffic. Device-only operation still uses the private zones. Direct privileged operation without the helper is limited to device routes.
 
 Read `tunhelper/routes.go` with `sdk/tunnel_local_routes_test.go` in the sibling project. Follow `cli/tun_device.go` into `cli/tun_dns.go`, `device/bridge_resolver.go` and `device/bridge_route.go`. Inspect the helper's platform code as well as the first review's files. The historical route cleanup also covers objects left by a previous helper.
 
@@ -57,7 +57,7 @@ These are the rules that your review holds the code against. R-1 to R-5 are for 
 While no exit is there, it doesn't: that traffic goes by the computer's own routes (owner decision 606). So a network that blocks the way to the exits gets it directly. With `ur tun --route-local=off` it is refused until an exit is there. Both are so today: `urTunPlanDefault`, `TestTunPlansDefaultTrafficForEveryCombination`.
 
 **R-1. Every address goes into the tunnel but the local ones, and a local network can't change that:** not by the routes that DHCP hands out (option 121 and its like, RFC 3442), not by IPv6 router advertisements (RFC 4191), not by calling a public range its own subnet. These attacks are known: CVE-2024-3661 (TunnelVision) and CVE-2023-36672 (LocalNet, a part of TunnelCrack).
-*Build 4.* The helper computes the public coverage independently of the addresses the daemon supplies. On Linux a rule selects the tunnel table before the main table. Only the fixed local ranges fall through to the host. A rule for destination port 53 runs first. Earlier policy rules still take precedence, including a separate VPN's routing table. Check both families in the real kernel test.
+*Build 5.* The helper computes the public coverage independently of the addresses the daemon supplies. On Linux a rule selects the tunnel table before the main table. Only the fixed local ranges fall through to the host. A rule for destination port 53 runs first. Earlier policy rules still take precedence, including a separate VPN's routing table. Check both families in the real kernel test.
 
 On the other desktops, changes to the host's routes trigger another comparison. A 30 second refresh also covers missed notifications.
 - *Windows.* While default traffic is active, `windows/policy.go` and `windows/policy_windows.go` install connection rules in a [dynamic filtering session](https://learn.microsoft.com/en-us/windows/win32/api/fwpmu/nf-fwpmu-fwpmengineopen0). The helper uses the pipe client's program identity for its transport exception. The [sublayer](https://learn.microsoft.com/en-us/windows/win32/api/fwpmtypes/ns-fwpmtypes-fwpm_sublayer0) holds separate rules for each family, using [host order for IPv4](https://learn.microsoft.com/en-us/windows/win32/api/fwptypes/ns-fwptypes-fwp_v4_addr_and_mask). Check native connections and the effect of existing firewall policy. Treat guest systems and containers as separate qualification cases.
@@ -65,16 +65,16 @@ On the other desktops, changes to the host's routes trigger another comparison. 
 - *Bounds.* A comparison on Windows or macOS covers at most 512 distinct competing public prefixes. Beyond that the helper reports incomplete coverage. Exercise that response during initial setup and repair. Refresh is coalesced at the daemon's sync interval.
 
 **R-2. Local is a fixed list, never what the network claims.** All our apps use the same one, `tunnel_local_routes.go` in our `sdk` repository: 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, 224.0.0.0/4 and 255.255.255.255; fe80::/10, fc00::/7 and ff00::/8. Traffic to them always bypasses the tunnel, but for DNS (R-5).
-*Build 4.* `tunhelper.LocalRoutes` is checked against the SDK. Inventory can still exclude a destination from a requested device route. It cannot expand the list of local ranges for default traffic.
+*Build 5.* `tunhelper.LocalRoutes` is checked against the SDK. Inventory can still exclude a destination from a requested device route. It cannot expand the list of local ranges for default traffic.
 
 **R-3. The one exception is a forwarding rule in sidecar for a local network.** Then its range goes into the tunnel, to the device that serves it. Where the computer itself is on that range, the local network wins until the range is remapped (DESIGN.md, 17.7).
 *The code today:* does it. `takenByOther`, `TestWhatOthersHaveStaysTheirs`.
 
 **R-4. Tailscale's addresses bypass the tunnel.** The list has them: Tailscale takes its IPv4 addresses from 100.64.0.0/10, the shared address space of RFC 6598, and its IPv6 range fd7a:115c:a1e0::/48 lies in fc00::/7 (RFC 4193). `ur`'s own addresses are from 100.64.0.0/10 too, and go into the tunnel by narrower routes of their own.
-*Build 4.* The fixed list covers these ranges even when no other interface has a route for them. The tunnel's own private routes remain separate.
+*Build 5.* The fixed list covers these ranges even when no other interface has a route for them. The tunnel's own private routes remain separate.
 
 **R-5. DNS goes through the tunnel.** The computer's DNS server is a stand-in address, which the tunnel catches and answers itself by encrypted DNS, as in our apps. No DNS server that the network names gets a way past the tunnel. While default traffic is in the tunnel and no exit answers, a query gets no answer, and the network's server is never asked. DNS follows the traffic: while default traffic goes directly, names go to the computer's own servers again, and with `ur tun --route-local=off` they are refused with the rest. DNS and the routes switch in one step, both ways. Names of `ur`'s own zones are answered in both states. A program that itself asks a local DNS server, such as 192.168.1.1, is answered through the tunnel or refused on Linux and Windows. On macOS it reaches the server directly. Each is what our app does there. On Linux, a program of the person's own account that binds itself to the network's interface can still ask a server there, as with its other traffic; other accounts can't. Names that another VPN answers stay with it, by its more exact rule: Tailscale's `ts.net`, and what a network of its adds, which it answers at 100.100.100.100.
-*Build 4.* The daemon starts the encrypted upstream before asking the helper to cover ordinary names. It retires that upstream after a successful return to split DNS. No exit with local routing disabled gives a refusal. A failed resolver update cannot produce a successful default status. The operating systems perform several operations during a switch. Verify the intervals between them on real hosts as well as the final state.
+*Build 5.* The daemon starts the encrypted upstream before asking the helper to cover ordinary names. It retires that upstream after a successful return to split DNS. No exit with local routing disabled gives a refusal. A failed resolver update cannot produce a successful default status. The operating systems perform several operations during a switch. Verify the intervals between them on real hosts as well as the final state.
 
 - Linux publishes the root routing domain on the tunnel link via systemd-resolved. The separate port 53 rule also covers direct queries. The isolated kernel test uses a simulated resolver bus. Check the host's real resolver selection separately.
 - Windows uses the root suffix in the adapter's name resolution policy. The connection rules cover direct DNS and leave the more specific overlay resolver available. Check group policy, reconnect and service exit.
@@ -83,7 +83,7 @@ On the other desktops, changes to the host's routes trigger another comparison. 
 **R-6. While `ur tun` connects only the person's own devices,** the computer's routes, its DNS and its order of networks stay as they are. Into the tunnel go the network's own addresses, the ranges of R-3, and questions for its private names.
 *The code today:* does it, but for Windows' order of networks (part 10). A `Set` without `default_traffic`, `TestTunnelFromOpenToEnd`.
 
-| For example | Goes | By | Build 4 check |
+| For example | Goes | By | Build 5 check |
 |---|---|---|---|
 | 198.51.100.7, a host of the internet | into the tunnel | R-1 | yes |
 | the same, where DHCP hands out a route to 198.51.100.0/24 | into the tunnel | R-1 | verify during setup and repair |
@@ -180,14 +180,15 @@ One connection is one tunnel. A message is its length, 4 bytes, big-endian, and 
 |---|---|---|
 | `Hello`, to the helper, once | `protocol` | 1 or more |
 | | `open` | false only asks for the helper's number, and takes off what a crash left |
-| `Welcome`, back | `protocol`, `build` | Protocol 1. Build 2 at `f8e969f83`, build 3 with the first review fixes, build 4 for tunnel DNS |
+| `Welcome`, back | `protocol`, `build` | Protocol 1. Build 2 at `f8e969f83`, build 3 with the first review fixes, build 4 for the network’s own ranges, build 5 for tunnel DNS |
 | | `device` | the interface's name. On macOS and Linux its descriptor comes beside the message (`SCM_RIGHTS`) |
 | | `errno` | Windows: why no adapter opened |
 | | `refused` | macOS: the caller isn't our `ur` |
 | `Set`, to the helper, as often as the tunnel changes: always all that is wanted | `addresses` | at most 10, in 100.64.0.0/10, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 or fd00::/8 |
 | | `routes` | at most 1,024, without host bits. IPv4: /8 or narrower, none that begins with 0, 127, 169.254 or 224 and up. IPv6: in fd00::/8, /48 or narrower |
+| | `own` | up to 32 ranges for the network’s own devices, subject to the same bounds as routes |
 | | `zones` | at most 8: one label under `ur.network`, or the reverse zone of a private /16 |
-| | `resolver` | an address as in `addresses`, where there are zones |
+| | `resolver` | an address as in `addresses` for split zones or default traffic |
 | | `default_traffic` | whether the computer's default traffic goes in too |
 | | `tunnel_dns` | true for default traffic. The helper also checks the private resolver and its route. |
 | | `keep` | accepted for compatibility with older callers, at most 256 addresses. These addresses grant no exceptions. |

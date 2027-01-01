@@ -44,13 +44,13 @@ const (
 	// a name nothing has, for the system's resolver to be asked about in the file's place
 	zone = "ur-tun-helper-try.ur.network"
 
-	// hosts of the internet: one that nobody has, one that keeps the computer's own way, and one more that answers
-	nobody  = "203.0.113.1"
-	nobody6 = "2001:db8::1"
-	kept    = "1.1.1.1"
-	kept6   = "2606:4700:4700::1111"
-	public  = "8.8.8.8"
-	public6 = "2001:4860:4860::8888"
+	// A test destination, a host resolver from a previous build and a public endpoint.
+	nobody          = "203.0.113.1"
+	nobody6         = "2001:db8::1"
+	formerResolver  = "1.1.1.1"
+	formerResolver6 = "2606:4700:4700::1111"
+	public          = "8.8.8.8"
+	public6         = "2001:4860:4860::8888"
 
 	timeout = 15 * time.Second
 	// how long the internet traffic is taken at most, whatever happens
@@ -146,9 +146,11 @@ func (self *tunnel) set(internet bool) (*tunhelper.Done, error) {
 		Zones:          []string{zone},
 		Resolver:       netip.MustParseAddr(other),
 		DefaultTraffic: internet,
+		TunnelDns:      internet,
 	}
 	if internet {
-		wanted.Keep = []netip.Addr{netip.MustParseAddr(kept), netip.MustParseAddr(kept6)}
+		// The previous build sent this list. It must have no effect on the route.
+		wanted.Keep = []netip.Addr{netip.MustParseAddr(formerResolver), netip.MustParseAddr(formerResolver6)}
 	}
 	self.conn.SetDeadline(time.Now().Add(timeout))
 	if err := send(self.conn, wanted); err != nil {
@@ -334,7 +336,8 @@ func tryInternet(args []string) error {
 	}
 	ways := func(when string, into string, into6 string) {
 		for _, c := range []struct{ host, want string }{
-			{nobody, into}, {public, into}, {kept, before}, {nobody6, into6}, {public6, into6}, {kept6, before6},
+			{host: nobody, want: into}, {host: public, want: into}, {host: formerResolver, want: into},
+			{host: nobody6, want: into6}, {host: public6, want: into6}, {host: formerResolver6, want: into6},
 		} {
 			// a computer with no IPv6 may refuse the tunnel's
 			if way := wayTo(c.host); way != c.want && (before6 != "" || !strings.Contains(c.host, ":")) {
@@ -351,10 +354,8 @@ func tryInternet(args []string) error {
 	if before6 != "" {
 		check("its IPv6 went into the tunnel too, and not out beside it", opened.sees(nobody6))
 	}
-	check("an address that keeps its own way went round the tunnel", reach(kept, ""))
 	check("a socket that is bound to "+before+", as ur's own are, went round the tunnel", reach(public, before))
 	if has6 {
-		check("an IPv6 address that keeps its own way went round the tunnel", reach(kept6, ""))
 		check("an IPv6 socket that is bound to "+before6+" went round the tunnel", reach(public6, before6))
 	}
 	// as ur asks again whenever something on the computer changes
@@ -460,17 +461,15 @@ func tryAgain(args []string) error {
 		if err != nil {
 			return err
 		}
-		if done.DefaultTraffic == tunhelper.DefaultOn && wayTo(nobody) == opened.name && wayTo(kept) != opened.name {
-			if err = reach(kept, ""); err == nil {
-				break
-			}
+		if done.DefaultTraffic == tunhelper.DefaultOn && wayTo(nobody) == opened.name && wayTo(formerResolver) == opened.name && done.Names {
+			break
 		}
 		if deadline.Before(time.Now()) {
-			return fmt.Errorf("on the network that is there now: %s, by %q and by %q for the address that keeps its way, "+systemName+" refused: %s, %v",
-				done.DefaultTraffic, wayTo(nobody), wayTo(kept), whyOf(done), err)
+			return fmt.Errorf("on the network that is there now: %s, by %q and by %q for the former resolver, "+systemName+" refused: %s, %v",
+				done.DefaultTraffic, wayTo(nobody), wayTo(formerResolver), whyOf(done), err)
 		}
 	}
-	say("the same tunnel carries the internet traffic again, and what keeps its own way has the new one")
+	say("the same tunnel carries internet traffic and the former resolver after the network change")
 	if err := allInside(); err != nil {
 		return err
 	}
