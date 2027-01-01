@@ -78,12 +78,28 @@ func TestBilledOutsideFollowsTheNewestAnswer(t *testing.T) {
 		}
 	}
 	models := device.computeNetworkModels(view)
-	models.Residency = `"custodian"`
-	if reason := inferTeePlacementOf(models, nil).refusal(nil); !strings.Contains(reason, "where models may run") {
-		t.Fatalf("where the network is billed overrode its residency: %q", reason)
+	if reason := inferTeePlacementOf(models, nil).refusal(nil); reason != "" {
+		t.Fatalf("the latest answer should permit this machine: %s", reason)
 	}
-	// a yes that is not asked again ends
-	clock.Advance(24 * time.Hour)
+	models.Residency = `"custodian"`
+	if inferTeePlacementOf(models, nil).refusal(nil) == "" {
+		t.Fatal("where the network is billed overrode its residency")
+	}
+}
+
+// The exception ends without another request or a change in policy.
+func TestBilledOutsideExpiresWithoutAnotherAnswer(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	device := newTestStorageSidecar(t, instance, NewId())
+	clock := newHarnessTestClock()
+	device.clock = clock
+	view := NewComputePolicyView(nil, true)
+	device.setStorageLimits(&QuotaLimits{Tier: storageTierPro, BilledOutsideEeaUk: true})
+	clock.Advance(24*time.Hour - time.Second)
+	if !device.computeNetworkModels(view).outsideEuAndUk {
+		t.Fatal("a current answer expired early")
+	}
+	clock.Advance(time.Second)
 	if device.computeNetworkModels(view).outsideEuAndUk {
 		t.Fatal("a day old answer still counts")
 	}
