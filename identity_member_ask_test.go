@@ -81,3 +81,37 @@ func TestAJoinIsAnsweredAfterTheDeviceSignedOut(t *testing.T) {
 	}
 	requireError(t, sidecar.ResendJoin(t.Context()), ErrSidecarNoIdentity)
 }
+
+// A look at the join while the device has no token yet, as in a start before its client runs, sends nothing and puts
+// nothing off: the join goes as soon as the token is there, not a retry's wait later.
+func TestAJoinThatHadNoTokenIsStillDue(t *testing.T) {
+	sidecar, _, _ := newIdentityTestSidecar(t)
+	identity, secrets := sidecar.currentIdentity(), sidecar.currentCoreSecrets()
+	posts := 0
+	api, err := newSidecarApi(sidecar.settings, memberAskTestTransport(func(request *http.Request) (*http.Response, error) {
+		posts += 1
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+	}), sidecar.clock.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sidecar.sidecarApi = api
+	if err := putMemberAsk(secrets, &sidecarMemberAsk{
+		Version: sidecarMemberAskVersion, NetworkId: identity.NetworkId, SidecarId: identity.SidecarId, InviteId: NewId(), MemberId: NewId(),
+		Mac: make([]byte, 32), AskedAtMs: sidecar.clock.Now().UnixMilli(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	requireError(t, sidecar.ResendJoin(t.Context()), ErrSidecarApiNoToken)
+	connect.AssertEqual(t, posts, 0)
+
+	api.SetByJwt("a-synthetic-client-token-for-the-join-test")
+	wait, missed := sidecar.sendDueJoin(t.Context(), 0)
+	if posts != 1 || missed {
+		t.Fatalf("%d posts once the token is there, the next in %s", posts, wait)
+	}
+	ask, err := sidecar.memberAsk()
+	if err != nil || ask == nil || ask.SentAtMs == 0 {
+		t.Fatalf("the device keeps %+v, %v", ask, err)
+	}
+}
