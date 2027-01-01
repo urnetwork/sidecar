@@ -658,7 +658,7 @@ func (self *templateRoomProvider) templateRepo(repository string) (*EvsRepo, err
 // repository holds it, signed by the enclave that did the work, which must still be the one that would run it.
 func (self *templateRoomProvider) TemplateInstalled(ctx context.Context, owner ProgramTemplateOwner, revision Id, repository string, program Id, schedule Id, release string) (*ProgramTemplateResult, error) {
 	id := ""
-	for _, held := range readTemplateRelease(templateRelease) {
+	for _, held := range embeddedTemplates() {
 		if held.Template.Sha256 == release {
 			id = held.Template.Id
 		}
