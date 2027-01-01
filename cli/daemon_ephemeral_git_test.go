@@ -52,6 +52,25 @@ func TestEphemeralDaemonGitDirectoryGoesWithTheDaemon(t *testing.T) {
 	}
 }
 
+// A killed daemon's trees stayed for ever where a folder above the state has a pattern's sign in its name: the whole path was taken
+// for a pattern, and nothing matched it.
+func TestAKilledDaemonsTreesGoBelowAFolderNamedLikeAPattern(t *testing.T) {
+	stateDirectory := filepath.Join(t.TempDir(), "a[1]")
+	if err := os.Mkdir(stateDirectory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	killed, _, err := openUrEphemeralGitDirectory(stateDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := openUrEphemeralGitDirectory(stateDirectory); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(killed); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a killed daemon's trees stayed: %v", err)
+	}
+}
+
 // What a daemon writes on stderr, handed to a function on the goroutine that wrote it.
 type testUrDaemonStderr func(text string)
 

@@ -136,15 +136,7 @@ func TestAFileThatGitLeavesOutKeepsItsCopy(t *testing.T) {
 			wants, left = append(wants, directory+": "+one.want), append(left, one.name)
 		}
 	}
-	named, err := ScriptCopiesAlone(t.Context(), state)
-	if err != nil {
-		t.Fatal(err)
-	}
-	texts := []string{}
-	for _, copied := range named {
-		texts = append(texts, copied.Directory+": "+strings.Join(copied.Held, ", "))
-	}
-	if !slices.Equal(texts, wants) {
+	if texts := testScriptCopiesAlone(t, state); !slices.Equal(texts, wants) {
 		t.Errorf("named %q, want %q", texts, wants)
 	}
 	pruneScriptCopies(t.Context(), base, time.Now().Add(day), func(directory string) bool { return held(directory) == "" })
@@ -158,5 +150,93 @@ func TestAFileThatGitLeavesOutKeepsItsCopy(t *testing.T) {
 	}
 	if !slices.Equal(stays, left) {
 		t.Errorf("left %q, want %q", stays, left)
+	}
+}
+
+// The copies that ScriptCopiesAlone names in a state, each with what it holds.
+func testScriptCopiesAlone(t *testing.T, state string) []string {
+	t.Helper()
+	named, err := ScriptCopiesAlone(t.Context(), state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	texts := []string{}
+	for _, copied := range named {
+		texts = append(texts, copied.Directory+": "+strings.Join(copied.Held, ", "))
+	}
+	return texts
+}
+
+// Makes a working copy in a folder that isn't there yet, with a commit that is nowhere else.
+func testScriptCopyWithCommit(t *testing.T, directory string) {
+	t.Helper()
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	threadTestGit(t, directory, "init", "-q")
+	threadTestWrite(t, directory, "a.txt", "one\n")
+	threadTestGit(t, directory, "add", ".")
+	threadTestGit(t, directory, "commit", "-q", "-m", "one")
+}
+
+// With a device's state below a folder named a[1], no working copy was found: the whole path was taken for a pattern, and nothing
+// matched it. So a commit that was nowhere else went with the state and nothing told of it, and copies that were done with stayed for
+// ever.
+func TestScriptCopiesAreFoundBelowAFolderNamedLikeAPattern(t *testing.T) {
+	state := filepath.Join(t.TempDir(), "a[1]")
+	base := filepath.Join(state, scriptCopiesName, "network")
+	directory := filepath.Join(base, "run", "clone")
+	testScriptCopyWithCommit(t, directory)
+	if texts, want := testScriptCopiesAlone(t, state), []string{directory + ": commits that aren't pushed"}; !slices.Equal(texts, want) {
+		t.Errorf("named %q, want %q", texts, want)
+	}
+	pruneScriptCopies(t.Context(), base, time.Now().Add(24*time.Hour), func(string) bool { return true })
+	if _, err := os.Stat(directory); !os.IsNotExist(err) {
+		t.Errorf("a copy that is done with stays: %v", err)
+	}
+}
+
+// A network's folder that couldn't be read counted as one without copies, so the state was deleted with whatever lay in it. It is
+// named now, and the other networks' copies are looked at all the same. A device without a folder of copies has none.
+func TestAFolderOfScriptCopiesThatCannotBeReadIsNamed(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every folder")
+	}
+	state := t.TempDir()
+	if texts := testScriptCopiesAlone(t, state); len(texts) != 0 {
+		t.Errorf("named %q where no script ever ran", texts)
+	}
+	closed := filepath.Join(state, scriptCopiesName, "network-1")
+	open := filepath.Join(state, scriptCopiesName, "network-2", "run", "clone")
+	testScriptCopyWithCommit(t, filepath.Join(closed, "run", "clone"))
+	testScriptCopyWithCommit(t, open)
+	if err := os.Chmod(closed, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(closed, 0o700) })
+	if texts, want := testScriptCopiesAlone(t, state), []string{closed + ": what can't be read", open + ": commits that aren't pushed"}; !slices.Equal(texts, want) {
+		t.Errorf("named %q, want %q", texts, want)
+	}
+}
+
+// A file that lay beside the copies, where a script or a person had put it, went with the state and nothing told of it. Sidecar writes
+// none there, so each is named, on every level. A link isn't: what it leads to stays.
+func TestAFileBesideTheScriptCopiesIsNamed(t *testing.T) {
+	state, elsewhere := t.TempDir(), t.TempDir()
+	scripts := filepath.Join(state, scriptCopiesName)
+	if err := os.MkdirAll(filepath.Join(scripts, "network", "run"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	wants := []string{}
+	for _, folder := range []string{"network/run", "network", "."} {
+		threadTestWrite(t, filepath.Join(scripts, folder), "notes.txt", "mine\n")
+		wants = append(wants, filepath.Join(scripts, folder, "notes.txt")+": a file that is in no repository")
+		if err := os.Symlink(elsewhere, filepath.Join(scripts, folder, "elsewhere")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	slices.Sort(wants)
+	if texts := testScriptCopiesAlone(t, state); !slices.Equal(texts, wants) {
+		t.Errorf("named %q, want %q", texts, wants)
 	}
 }

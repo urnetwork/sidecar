@@ -67,6 +67,9 @@ func keepScriptCopies(ctx context.Context, sidecar *Sidecar, networkId Id, setti
 	})
 }
 
+// What of a copy, or of a folder on the way to one, isn't known.
+const scriptCopyUnread = "what can't be read"
+
 // A script's working copy with what in it is nowhere else, in words.
 type ScriptCopyAlone struct {
 	Directory string
@@ -74,13 +77,12 @@ type ScriptCopyAlone struct {
 }
 
 // The working copies of scripts below a device's state that hold what is nowhere else, in the order of their folders. What can't
-// be read counts as such.
+// be read counts as such, and so does a file that lies among the copies: sidecar writes none there.
 func ScriptCopiesAlone(ctx context.Context, stateDirectory string) ([]*ScriptCopyAlone, error) {
-	copies, err := filepath.Glob(filepath.Join(stateDirectory, scriptCopiesName, "*", "*", "*"))
-	if err != nil {
-		return nil, err
-	}
 	alone := []*ScriptCopyAlone{}
+	copies := scriptCopyFolders(filepath.Join(stateDirectory, scriptCopiesName), 3, func(path string, what string) {
+		alone = append(alone, &ScriptCopyAlone{Directory: path, Held: []string{what}})
+	})
 	for _, directory := range copies {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -92,13 +94,37 @@ func ScriptCopiesAlone(ctx context.Context, stateDirectory string) ([]*ScriptCop
 		if errors.Is(err, ErrGitNoRepository) {
 			held = []string{"files that are in no repository"}
 		} else if err != nil {
-			held = []string{"what can't be read"}
+			held = []string{scriptCopyUnread}
 		}
 		if len(held) != 0 {
 			alone = append(alone, &ScriptCopyAlone{Directory: directory, Held: held})
 		}
 	}
+	slices.SortFunc(alone, func(a *ScriptCopyAlone, b *ScriptCopyAlone) int { return strings.Compare(a.Directory, b.Directory) })
 	return alone, ctx.Err()
+}
+
+// The folders that lie levelCount levels below a folder, which may not be there. What else is met goes to found with what it is, in
+// words: a folder that can't be read, and a file. A link is passed over, since what it leads to isn't deleted with it. The names are
+// read and never taken for a pattern, as filepath.Glob takes those of the folders above, which is silent about both.
+func scriptCopyFolders(folder string, levelCount int, found func(path string, what string)) []string {
+	entries, err := os.ReadDir(folder)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		found(folder, scriptCopyUnread)
+	}
+	folders := []string{}
+	for _, entry := range entries {
+		path := filepath.Join(folder, entry.Name())
+		switch {
+		case entry.IsDir() && levelCount == 1:
+			folders = append(folders, path)
+		case entry.IsDir():
+			folders = append(folders, scriptCopyFolders(path, levelCount-1, found)...)
+		case entry.Type()&fs.ModeSymlink == 0:
+			found(path, "a file that is in no repository")
+		}
+	}
+	return folders
 }
 
 // What of a copy is nowhere else, in words, none for one that holds nothing of its own.
@@ -178,11 +204,7 @@ func scriptIgnoredAlone(ctx context.Context, directory string) (string, error) {
 // Removes each copy below base, <caller>/<repo>, that was last used before then: an export that holds nothing else, and a
 // clone where isDone says that nothing in it is only there.
 func pruneScriptCopies(ctx context.Context, base string, before time.Time, isDone func(directory string) bool) {
-	copies, err := filepath.Glob(filepath.Join(base, "*", "*"))
-	if err != nil {
-		return
-	}
-	for _, directory := range copies {
+	for _, directory := range scriptCopyFolders(base, 2, func(string, string) {}) {
 		if ctx.Err() != nil {
 			return
 		}
