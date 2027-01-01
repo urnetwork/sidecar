@@ -219,6 +219,8 @@ type testTunSystem struct {
 	owns      [][]netip.Prefix
 	loss      urTunLocalLoss
 	excludes  [][]netip.Addr
+	// runs once, as soon as a read has its answer
+	duringRead func()
 	// the watch's changed, once WatchLocal runs
 	changed chan func()
 }
@@ -251,11 +253,19 @@ func (self *testTunSystem) RoutedElsewhere(name string, prefix netip.Prefix) (st
 }
 
 func (self *testTunSystem) LocalAddresses(name string, own []netip.Prefix, exclude []netip.Addr) ([]netip.Addr, urTunLocalLoss, error) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.excludes = append(self.excludes, slices.Clone(exclude))
-	self.owns = append(self.owns, slices.Clone(own))
-	return slices.Clone(self.local), self.loss, nil
+	local, loss, during := func() ([]netip.Addr, urTunLocalLoss, func()) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.excludes = append(self.excludes, slices.Clone(exclude))
+		self.owns = append(self.owns, slices.Clone(own))
+		during := self.duringRead
+		self.duringRead = nil
+		return slices.Clone(self.local), self.loss, during
+	}()
+	if during != nil {
+		during()
+	}
+	return local, loss, nil
 }
 
 func (self *testTunSystem) WatchLocal(ctx context.Context, changed func()) error {
@@ -718,6 +728,46 @@ func TestTunFeedsLocalAddressesLeavingOutItsResolvers(t *testing.T) {
 		netip.MustParseAddr("198.51.100.1")}) {
 		t.Fatalf("second set %v", localSets[1])
 	}
+}
+
+// A network that the computer joins while its addresses are read may be in that read without its router, or not at all. The
+// watch has heard of it by then, so the next read has both.
+func TestTunReadsAgainWhatComesDuringARead(t *testing.T) {
+	_, system, tunBridge, _, _ := startTestUrTun(t)
+	var changed func()
+	select {
+	case changed = <-system.changed:
+	case <-time.After(urTestTimeout):
+		t.Fatal("no watch")
+	}
+	// the start syncs twice, and each sync asks for a read of its own: none of them may be the one that finds the network
+	for syncCount := 0; syncCount < 2; {
+		select {
+		case event := <-system.iface.events:
+			if event == "synced" {
+				syncCount += 1
+			}
+		case <-time.After(urTestTimeout):
+			t.Fatal("no second sync")
+		}
+	}
+	joined := []netip.Addr{netip.MustParseAddr("192.0.2.10"), netip.MustParseAddr("203.0.113.1"), netip.MustParseAddr("203.0.113.5")}
+	asked := make(chan struct{})
+	func() {
+		system.stateLock.Lock()
+		defer system.stateLock.Unlock()
+		system.duringRead = func() {
+			<-asked
+			system.setLocal(joined)
+			changed()
+		}
+	}()
+	changed()
+	close(asked)
+	waitTunEvents(t, tunBridge.events, "the network that came during the read", func() bool {
+		localSets, _ := tunBridge.lastLocal()
+		return slices.Equal(localSets[len(localSets)-1], joined)
+	})
 }
 
 // ur tun says what the computer's own network loses, as it comes up and in its status, and only while the tunnel has the
