@@ -10,13 +10,9 @@ package mcp
 import (
 	"bytes"
 	"context"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -163,74 +159,65 @@ func TestFileEventNeverAttributesEdit(t *testing.T) {
 	}
 }
 
-// A tool that is about to begin waits for a file event's scan under way: what it then changes is the run's own edit, never
-// somebody else's that the scan came upon.
-func TestToolWaitsForFileEventScan(t *testing.T) {
-	env, watch := newFileEventEnv(t, true)
-	// as in the daemon: a tool begins before its PreToolUse's capture, which waits for the scan anyway
-	env.server.settings.Ingest.HookAnswersFirst = true
-	team := &teamMcpNetwork{fakeMcpNetwork: env.network, settings: &sidecar.ConfigTeamSettings{Known: true}}
-	captured := func() {
-		t.Helper()
-		if err := env.server.hooks.followers.waitAll(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-	}
+// A tool that is about to begin waits for the scan under way, which would find what the tool changes and read it as
+// somebody else's.
+func TestToolWaitsForScanUnderWay(t *testing.T) {
+	env, _ := newFileEventEnv(t, true)
 	claude := sidecartest.FakeHarnessClaudeCode
-	a := sidecartest.NewFakeHarness(env.table, env.terminal.Identity.Pid, claude, env.cwd, func(hello *sidecar.DaemonHello, payload []byte) error {
-		return env.server.HandleHook(t.Context(), hello, env.networkId, team, &HookEventParams{Payload: payload, ByteCount: int64(len(payload))})
-	})
-	if err := a.SessionStart("sA", "startup"); err != nil {
+	a := env.start(claude, "sA")
+	point, _ := env.restore.Point(env.networkId, env.runOf(claude, "sA"))
+	// nothing takes what is sent here but a wait for the scan's end
+	end := make(chan struct{})
+	point.stateLock.Lock()
+	point.scanDone = end
+	point.stateLock.Unlock()
+	began := make(chan error, 1)
+	go func() {
+		began <- a.Hook(a.Payload("sA", "PreToolUse", map[string]any{"tool_name": "Edit", "tool_use_id": "toolu_edit",
+			"tool_input": map[string]any{"file_path": env.repo.dir + "/committed.txt", "old_string": "two", "new_string": "2"}}))
+	}()
+	select {
+	case end <- struct{}{}:
+	case err := <-began:
+		t.Fatalf("the tool began while the scan was under way: %v", err)
+	}
+	if err := <-began; err != nil {
 		t.Fatal(err)
 	}
-	env.edit(a, claude, "sA", "dir/nested.txt", "nested", "nested by A")
-	captured()
-	git, err := exec.LookPath("git")
-	if err != nil {
+}
+
+// Each scan is under way from its begin to its end, and a file event begins none while a tool call of the run is under
+// way.
+func TestFileEventBeginsNoScanDuringTool(t *testing.T) {
+	env, _ := newFileEventEnv(t, true)
+	claude := sidecartest.FakeHarnessClaudeCode
+	a := env.start(claude, "sA")
+	runId := env.runOf(claude, "sA")
+	point, _ := env.restore.Point(env.networkId, runId)
+	if scan, err := env.restore.ScanIdle(t.Context(), env.networkId, runId); err != nil || scan == nil {
+		t.Fatalf("with no tool under way a file event scanned nothing: %v", err)
+	}
+	if err := point.waitScan(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	// a git whose status says that it began, and then waits for the test
-	folder := t.TempDir()
-	begun, release, slow := filepath.Join(folder, "begun"), filepath.Join(folder, "release"), filepath.Join(folder, "git")
-	script := "#!/bin/sh\ncase \" $* \" in *\" status \"*)\n: > '" + begun + "'\nwhile [ ! -e '" + release + "' ]; do sleep 0.01; done\nesac\nexec '" + git + "' \"$@\"\n"
-	if err := os.WriteFile(slow, []byte(script), 0o755); err != nil {
+	end, ok := point.beginScan(env.clock.Now(), true)
+	if !ok {
+		t.Fatal("no scan began")
+	}
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := point.waitScan(ended); err == nil {
+		t.Error("nobody waits for a scan under way")
+	}
+	end()
+	if err := a.Hook(a.Payload("sA", "PreToolUse", map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": "make"}, "tool_use_id": "toolu_make"})); err != nil {
 		t.Fatal(err)
 	}
-	env.restore.git = slow
-	var scanning sync.WaitGroup
-	scanning.Go(func() { watch.change(t, env.repo.dir, "dir/nested.txt", IngestFileWrite) })
-	for start := time.Now(); ; time.Sleep(time.Millisecond) {
-		if _, err := os.Stat(begun); err == nil {
-			break
-		}
-		if 30*time.Second < time.Since(start) {
-			t.Fatal("the file event's scan never began")
-		}
+	if scan, err := env.restore.ScanIdle(t.Context(), env.networkId, runId); err != nil || scan != nil {
+		t.Errorf("a file event scanned while a tool was under way: %+v %v", scan, err)
 	}
-	wrote := make(chan struct{})
-	scanning.Go(func() {
-		// a tool that does not wait has written by now, and the scan finds it
-		select {
-		case <-wrote:
-		case <-time.After(200 * time.Millisecond):
-		}
-		if err := os.WriteFile(release, nil, 0o644); err != nil {
-			t.Error(err)
-		}
-	})
-	env.toolCall(a, "sA", "Edit", map[string]any{
-		"file_path": env.repo.dir + "/committed.txt", "old_string": "two", "new_string": "2",
-	}, func() {
-		if _, err := os.Stat(release); err != nil {
-			t.Error("the tool began while the scan was under way")
-		}
-		env.repo.write("committed.txt", "one\n2\nthree\n")
-		close(wrote)
-	})
-	scanning.Wait()
-	captured()
-	if _, plan := env.plan(claude, "sA", nil); len(plan.Paths()) != 2 {
-		t.Errorf("the run's own edits: %v %+v", plan.Paths(), plan.Refusals)
+	if scan, err := env.restore.Scan(t.Context(), env.networkId, runId); err != nil || scan == nil {
+		t.Errorf("a scan that no file event asked for did not run: %v", err)
 	}
 }
 
