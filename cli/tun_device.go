@@ -367,8 +367,9 @@ type urTunSystem interface {
 	// The interface other than name holding a route inside prefix, "" for none: an app's bridge holding the block.
 	RoutedElsewhere(name string, prefix netip.Prefix) (string, error)
 	// This host's own addresses, those of every interface but name's, its gateways' and its resolvers', but exclude. own
-	// are the network's own ranges, in which a gateway or a resolver counts only as bridge_local.go says.
-	LocalAddresses(name string, own []netip.Prefix, exclude []netip.Addr) ([]netip.Addr, error)
+	// are the network's own ranges, in which a gateway or a resolver counts only as bridge_local.go says. And what the
+	// computer's own network loses by that.
+	LocalAddresses(name string, own []netip.Prefix, exclude []netip.Addr) ([]netip.Addr, urTunLocalLoss, error)
 	// Calls changed on each change of addresses or routes the platform reports, until ctx ends. changed never blocks.
 	WatchLocal(ctx context.Context, changed func()) error
 }
@@ -483,6 +484,8 @@ type urTunStatus struct {
 	// Whether the network requires default egress on, under exits (QD-1053): it holds DefaultEgress on whatever the
 	// person chose, and ur tun refuses to turn it off.
 	DefaultEgressRequired bool `json:"default_egress_required,omitempty"`
+	// What the computer's own network loses beside the tun, in sentences for the person.
+	Notes []string `json:"notes,omitempty"`
 	// What the bridge waits on, by kind.
 	Waits []string `json:"waits,omitempty"`
 	// The network's blocks this device routes to a network it joined first (§17.4), which the tun leaves off, and the
@@ -617,6 +620,7 @@ type urTun struct {
 	// what the local read last handed the bridge; nil before the first
 	localAddrs []netip.Addr
 	localKnown bool
+	localLoss  urTunLocalLoss
 }
 
 // What the device name of every instance begins with.
@@ -1342,7 +1346,7 @@ func (self *urTun) readLocal() {
 		defer self.stateLock.Unlock()
 		own, exclude = slices.Clone(self.ownBlocks), slices.Clone(self.ownResolvers)
 	}()
-	addresses, err := self.system.LocalAddresses(self.name, own, exclude)
+	addresses, loss, err := self.system.LocalAddresses(self.name, own, exclude)
 	if err != nil {
 		if self.log.V(1).Enabled() {
 			self.log.Infof("[tun]%s the local addresses did not read: %v", self.networkId, err)
@@ -1359,6 +1363,7 @@ func (self *urTun) readLocal() {
 	changed := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		self.localLoss = loss
 		if self.localKnown && slices.Equal(self.localAddrs, normal) {
 			return false
 		}
@@ -1423,6 +1428,10 @@ func (self *urTun) status() *urTunStatus {
 		status.ConflictRoutes = append(status.ConflictRoutes, route.String())
 	}
 	status.RouteConflictCount = len(self.routeConflicts)
+	status.Notes = self.localLoss.notes(func(address netip.Addr) bool {
+		holds := func(route netip.Prefix) bool { return route.Contains(address) }
+		return slices.ContainsFunc(self.routes, holds) && !slices.ContainsFunc(self.routeConflicts, holds)
+	})
 	if self.resolver.IsValid() && 0 < len(self.zones) {
 		status.Resolver = self.resolver.String()
 		status.Zones = slices.Clone(self.zones)

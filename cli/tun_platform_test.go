@@ -173,7 +173,7 @@ func (self *testTunNamedSystem) Open(name string, mtu int) (urTunInterface, erro
 	return self.named, nil
 }
 
-func (self *testTunNamedSystem) LocalAddresses(name string, own []netip.Prefix, exclude []netip.Addr) ([]netip.Addr, error) {
+func (self *testTunNamedSystem) LocalAddresses(name string, own []netip.Prefix, exclude []netip.Addr) ([]netip.Addr, urTunLocalLoss, error) {
 	self.namesLock.Lock()
 	self.names = append(self.names, name)
 	self.namesLock.Unlock()

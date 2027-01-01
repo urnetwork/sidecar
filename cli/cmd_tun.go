@@ -547,6 +547,9 @@ func printUrTunDefault(cli *urCli, status *urTunStatus) {
 		cli.printf("  required   default egress stays on: network %s requires it of its devices, and ur tun "+
 			"--default-egress=off waits for its admin, owner or sponsor to lift that\n", status.NetworkId)
 	}
+	for _, note := range status.Notes {
+		cli.printf("  note       %s\n", note)
+	}
 	exits := status.EgressMode == urTunEgressModeName(bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS)
 	label := "default"
 	if exits {

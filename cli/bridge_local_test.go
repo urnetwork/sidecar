@@ -70,3 +70,46 @@ func TestLocalRoutersAndDnsServersAreWhereTheComputerJoined(t *testing.T) {
 		t.Errorf("without a block: %v", got)
 	}
 }
+
+// The sentence for a network whose router or DNS servers lie where the tunnel goes, and none where the person loses nothing.
+func TestLocalLossIsSaid(t *testing.T) {
+	address := netip.MustParseAddr
+	first, second, elsewhere := address("10.20.9.9"), address("10.20.9.8"), address("192.0.2.2")
+	own, resolver := []netip.Prefix{netip.MustParsePrefix("10.20.0.0/16")}, address("10.20.0.53")
+	for _, c := range []struct {
+		name      string
+		router    netip.Addr
+		resolvers []netip.Addr
+		want      string
+	}{
+		{"nothing read", netip.Addr{}, nil, ""},
+		{"its DNS server", netip.Addr{}, []netip.Addr{first}, "This computer's DNS server, 10.20.9.9, has an address of your own network, so names on the internet can't be looked up while ur tun is on."},
+		{"both of them", netip.Addr{}, []netip.Addr{first, second}, "This computer's DNS servers, 10.20.9.9 and 10.20.9.8, have addresses of your own network, so names on the internet can't be looked up while ur tun is on."},
+		{"one of two", netip.Addr{}, []netip.Addr{first, elsewhere}, ""},
+		{"a DNS server of a joined network", netip.Addr{}, []netip.Addr{address("10.20.3.2")}, ""},
+		{"at the resolver's address", netip.Addr{}, []netip.Addr{resolver}, "This computer's DNS server, 10.20.0.53, has an address of your own network, so names on the internet can't be looked up while ur tun is on."},
+		{"its router", resolver, []netip.Addr{first}, "This local network's router, 10.20.0.53, has an address of your own network, so this computer has no internet while ur tun is on."},
+	} {
+		local := newUrTunLocal(own, []netip.Addr{resolver})
+		testUrTunLocal(t, local, "1 is 10.20.3.5/24")
+		for _, one := range c.resolvers {
+			local.addResolver(one)
+		}
+		loss := &urTunLocalLoss{router: c.router, resolvers: local.takenResolvers(c.resolvers)}
+		notes := loss.notes(own[0].Contains)
+		if c.want == "" {
+			if len(notes) != 0 {
+				t.Errorf("%s: %q", c.name, notes)
+			}
+			continue
+		}
+		want := c.want + " Turn it off here with ur tun down, or have an admin of your network move its addresses with ur bridge block cycle."
+		if !slices.Equal(notes, []string{want}) {
+			t.Errorf("%s: %q", c.name, notes)
+		}
+		// where another interface has the range, nothing is lost
+		if notes := loss.notes(func(netip.Addr) bool { return false }); len(notes) != 0 {
+			t.Errorf("%s, not in the tunnel: %q", c.name, notes)
+		}
+	}
+}

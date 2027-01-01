@@ -2,16 +2,54 @@
 // with the computer's own networks. Everything that an interface has does, and so do routers and DNS servers. In the
 // network's own ranges only those of a network that the computer has joined are routers or DNS servers, and of the routers
 // only the default route's, as the tunnel's helper has it (tunhelper/own.go). Any other address there is a device's of the
-// network, and no device's goes around the tunnel.
+// network, and no device's goes around the tunnel. Where the person loses something by that, ur tun says so (urTunLocalLoss).
 
 package cli
 
 import (
+	"fmt"
 	"net/netip"
 	"slices"
+	"strings"
 
 	"github.com/urnetwork/sidecar/tunhelper"
 )
+
+// What the computer's own network loses while the tunnel has the addresses of its router or its DNS servers. The zero value
+// is nothing.
+type urTunLocalLoss struct {
+	// the router that the computer's traffic goes by, where the platform looks for it by the routes and finds the tunnel
+	router netip.Addr
+	// every DNS server that programs here ask by themselves, where no other one is left
+	resolvers []netip.Addr
+}
+
+// What the person has to know of it, as far as the tunnel carries the addresses.
+func (self *urTunLocalLoss) notes(carries func(address netip.Addr) bool) []string {
+	const remedy = "Turn it off here with ur tun down, or have an admin of your network move its addresses with ur bridge block cycle."
+	if self.router.IsValid() && carries(self.router) {
+		// without it no DNS server matters
+		return []string{fmt.Sprintf("This local network's router, %s, has an address of your own network, so this computer has no "+
+			"internet while ur tun is on. %s", self.router, remedy)}
+	}
+	texts := []string{}
+	for _, resolver := range self.resolvers {
+		if !carries(resolver) {
+			return nil
+		}
+		texts = append(texts, resolver.String())
+	}
+	switch len(texts) {
+	case 0:
+		return nil
+	case 1:
+		return []string{fmt.Sprintf("This computer's DNS server, %s, has an address of your own network, so names on the internet "+
+			"can't be looked up while ur tun is on. %s", texts[0], remedy)}
+	default:
+		return []string{fmt.Sprintf("This computer's DNS servers, %s, have addresses of your own network, so names on the internet "+
+			"can't be looked up while ur tun is on. %s", strings.Join(texts, " and "), remedy)}
+	}
+}
 
 // The addresses that stay with the computer's own networks, as a platform reads them.
 type urTunLocal struct {
@@ -71,6 +109,21 @@ func (self *urTunLocal) addNamed(address netip.Addr, joined []netip.Prefix) {
 	if !slices.ContainsFunc(self.own, holds) || slices.ContainsFunc(joined, holds) {
 		self.add(address)
 	}
+}
+
+// Whether an address that a network gives as its router or a DNS server goes into the tunnel. Asked once all are added.
+func (self *urTunLocal) isTaken(address netip.Addr) bool {
+	address = address.Unmap().WithZone("")
+	return slices.ContainsFunc(self.own, func(one netip.Prefix) bool { return one.Contains(address) }) &&
+		!slices.Contains(self.addresses, address)
+}
+
+// The DNS servers that programs ask by themselves, where every one goes into the tunnel, and none where one doesn't.
+func (self *urTunLocal) takenResolvers(resolvers []netip.Addr) []netip.Addr {
+	if slices.ContainsFunc(resolvers, func(resolver netip.Addr) bool { return !self.isTaken(resolver) }) {
+		return nil
+	}
+	return resolvers
 }
 
 func (self *urTunLocal) sorted() []netip.Addr {

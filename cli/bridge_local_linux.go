@@ -9,7 +9,9 @@
 //	gateways    every next hop of every route not through the tun, in every table
 //	resolvers   the nameservers of /etc/resolv.conf and of systemd-resolved's uplink file, where it runs
 //
-// bridge_local.go says which gateways and resolvers count in the network's own ranges.
+// bridge_local.go says which gateways and resolvers count in the network's own ranges. What a person loses by that here are
+// names, where /etc/resolv.conf itself has the network's DNS server: the C library asks it by the routes, while
+// systemd-resolved asks by the interface whose server it is, past the tunnel. A next hop needs no route.
 //
 // The watch is a NETLINK_ROUTE socket on the link, address and route groups of both families, each message a change;
 // a resolver file that changes with no route or address is the tun's LocalPollInterval's to see. A second one, on the rule
@@ -34,22 +36,24 @@ const urResolvedUplinkConfPath = "/run/systemd/resolve/resolv.conf"
 
 // This host's addresses: every interface's but name's, every gateway not through name, and every resolver, but
 // exclude, sorted with no repeats.
-func (self *urTunLinuxSystem) LocalAddresses(name string, own []netip.Prefix, exclude []netip.Addr) ([]netip.Addr, error) {
+func (self *urTunLinuxSystem) LocalAddresses(name string, own []netip.Prefix, exclude []netip.Addr) ([]netip.Addr, urTunLocalLoss, error) {
 	addresses, err := urTunLinuxAddresses()
 	if err != nil {
-		return nil, err
+		return nil, urTunLocalLoss{}, err
 	}
 	routes, err := urTunLinuxRoutes(unix.AF_UNSPEC)
 	if err != nil {
-		return nil, err
+		return nil, urTunLocalLoss{}, err
 	}
-	resolvers := slices.Concat(urReadResolvConf(urResolvConfPath), urReadResolvConf(urResolvedUplinkConfPath))
-	return urTunLinuxLocal(newUrTunLocal(own, exclude), urTunLinuxIndex(name), addresses, routes, resolvers), nil
+	local, loss := urTunLinuxLocal(newUrTunLocal(own, exclude), urTunLinuxIndex(name), addresses, routes,
+		urReadResolvConf(urResolvConfPath), urReadResolvConf(urResolvedUplinkConfPath))
+	return local, loss, nil
 }
 
-// What local gets of the kernel's tables and the resolvers' files, without the interface ownIndex.
+// What local gets of the kernel's tables, the servers that programs ask by themselves and those that systemd-resolved asks,
+// without the interface ownIndex.
 func urTunLinuxLocal(local *urTunLocal, ownIndex int, addresses []urTunLinuxAddress, routes []urTunLinuxRoute,
-	resolvers []netip.Addr) []netip.Addr {
+	resolvers []netip.Addr, uplinks []netip.Addr) ([]netip.Addr, urTunLocalLoss) {
 	for _, held := range addresses {
 		if held.index != ownIndex {
 			local.addOwn(uint64(held.index), held.address, held.bits)
@@ -66,10 +70,10 @@ func urTunLinuxLocal(local *urTunLocal, ownIndex int, addresses []urTunLinuxAddr
 			}
 		}
 	}
-	for _, resolver := range resolvers {
+	for _, resolver := range slices.Concat(resolvers, uplinks) {
 		local.addResolver(resolver)
 	}
-	return local.sorted()
+	return local.sorted(), urTunLocalLoss{resolvers: local.takenResolvers(resolvers)}
 }
 
 // Calls changed on each link, address or route message of either family until ctx ends, and once as soon as it

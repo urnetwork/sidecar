@@ -1738,7 +1738,7 @@ func TestTunDarwinReadsTheLocalAddresses(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(world.system.resolverDirectory, "vpn.example"), []byte("nameserver 198.51.100.53\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	addresses, err := world.system.LocalAddresses("utun99", nil, []netip.Addr{netip.MustParseAddr("100.70.0.53")})
+	addresses, _, err := world.system.LocalAddresses("utun99", nil, []netip.Addr{netip.MustParseAddr("100.70.0.53")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1778,7 +1778,7 @@ func TestTunDarwinReadsWhereItsNetworkIs(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(world.system.resolverDirectory, "vpn.example"), []byte("nameserver 198.18.9.8\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	addresses, err := world.system.LocalAddresses("utun99", []netip.Prefix{netip.MustParsePrefix("127.20.0.0/16"), netip.MustParsePrefix("198.18.0.0/16")},
+	addresses, loss, err := world.system.LocalAddresses("utun99", []netip.Prefix{netip.MustParsePrefix("127.20.0.0/16"), netip.MustParsePrefix("198.18.0.0/16")},
 		[]netip.Addr{netip.MustParseAddr("127.20.0.53")})
 	if err != nil {
 		t.Fatal(err)
@@ -1787,6 +1787,41 @@ func TestTunDarwinReadsWhereItsNetworkIs(t *testing.T) {
 		"127.20.0.77": false, "198.18.9.9": false, "127.20.0.53": false} {
 		if slices.Contains(addresses, netip.MustParseAddr(text)) != want {
 			t.Errorf("%s in %v: not %v", text, addresses, want)
+		}
+	}
+	if loss.router.IsValid() || loss.resolvers != nil {
+		t.Errorf("lost %+v", loss)
+	}
+}
+
+// A router at an address that goes into the tunnel isn't found any more. Only the default route's matters that all programs
+// take, so neither another interface's own, nor the tun's. A DNS server there is asked past the tunnel.
+func TestTunDarwinTellsALostRouter(t *testing.T) {
+	world := newTestDarwinWorld(t)
+	taken := netip.MustParseAddr("127.20.0.53")
+	if err := os.WriteFile(world.system.resolvConfPath, []byte("nameserver 127.20.0.53\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	route := func(to string, index int, flags int) urTunDarwinRoute {
+		return urTunDarwinRoute{dst: netip.MustParsePrefix(to), index: index, gateway: taken, flags: flags}
+	}
+	for _, c := range []struct {
+		name  string
+		route urTunDarwinRoute
+		lost  bool
+	}{
+		{"the computer's", route("0.0.0.0/0", 4, unix.RTF_UP|unix.RTF_GATEWAY), true},
+		{"another interface's own", route("0.0.0.0/0", 5, unix.RTF_UP|unix.RTF_GATEWAY|unix.RTF_IFSCOPE), false},
+		{"the tun's", route("0.0.0.0/0", 99, unix.RTF_UP|unix.RTF_GATEWAY), false},
+		{"another route's", route("198.51.100.0/24", 4, unix.RTF_UP|unix.RTF_GATEWAY), false},
+	} {
+		world.kernel.table = []urTunDarwinRoute{c.route}
+		_, loss, err := world.system.LocalAddresses("utun99", []netip.Prefix{netip.MustParsePrefix("127.20.0.0/16")}, []netip.Addr{taken})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (loss.router == taken) != c.lost || loss.resolvers != nil {
+			t.Errorf("%s: lost %+v", c.name, loss)
 		}
 	}
 }

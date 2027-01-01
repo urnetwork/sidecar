@@ -355,17 +355,21 @@ func TestTunLinuxLeavesAHeldRouteToItsHolder(t *testing.T) {
 func TestTunLinuxReadsWhereItsNetworkIs(t *testing.T) {
 	address := netip.MustParseAddr
 	local := newUrTunLocal([]netip.Prefix{netip.MustParsePrefix("10.20.0.0/16")}, []netip.Addr{address("10.20.0.53")})
-	got := urTunLinuxLocal(local, 9, []urTunLinuxAddress{
+	got, loss := urTunLinuxLocal(local, 9, []urTunLinuxAddress{
 		{index: 2, address: address("10.20.0.5"), bits: 24}, {index: 9, address: address("10.20.3.7"), bits: 32},
 	}, []urTunLinuxRoute{
 		{dst: netip.MustParsePrefix("0.0.0.0/0"), oifs: []int{2}, gateways: []netip.Addr{address("10.20.0.1")}},
 		{dst: netip.MustParsePrefix("198.51.100.0/24"), oifs: []int{2}, gateways: []netip.Addr{address("10.20.0.77")}},
 		{dst: netip.MustParsePrefix("203.0.113.0/24"), oifs: []int{2}, gateways: []netip.Addr{address("192.0.2.1")}},
 		{dst: netip.MustParsePrefix("0.0.0.0/0"), oifs: []int{9}, gateways: []netip.Addr{address("192.0.2.9")}},
-	}, []netip.Addr{address("10.20.0.2"), address("10.20.9.9"), address("10.20.0.53")})
+	}, []netip.Addr{address("10.20.9.9")}, []netip.Addr{address("10.20.0.2"), address("10.20.0.53")})
 	want := []netip.Addr{address("10.20.0.1"), address("10.20.0.2"), address("10.20.0.5"), address("192.0.2.1")}
 	if !slices.Equal(got, want) {
 		t.Fatalf("local %v", got)
+	}
+	// systemd-resolved still asks its own servers. A next hop is reached without a route
+	if !slices.Equal(loss.resolvers, []netip.Addr{address("10.20.9.9")}) || loss.router.IsValid() {
+		t.Fatalf("lost %+v", loss)
 	}
 }
 
@@ -386,7 +390,7 @@ func TestTunLinuxReadsTheLocalAddresses(t *testing.T) {
 	}
 	resolvers := urReadResolvConf(urResolvConfPath)
 	exclude := []netip.Addr{netip.MustParseAddr("100.70.0.53")}
-	local, err := system.LocalAddresses("ur-test", []netip.Prefix{netip.MustParsePrefix("100.70.0.0/16")}, exclude)
+	local, _, err := system.LocalAddresses("ur-test", []netip.Prefix{netip.MustParsePrefix("100.70.0.0/16")}, exclude)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2848,10 +2852,10 @@ type testTunCarvingSystem struct {
 	extraAddrs []netip.Addr
 }
 
-func (self *testTunCarvingSystem) LocalAddresses(name string, own []netip.Prefix, exclude []netip.Addr) ([]netip.Addr, error) {
-	addresses, err := self.urTunLinuxSystem.LocalAddresses(name, own, exclude)
+func (self *testTunCarvingSystem) LocalAddresses(name string, own []netip.Prefix, exclude []netip.Addr) ([]netip.Addr, urTunLocalLoss, error) {
+	addresses, loss, err := self.urTunLinuxSystem.LocalAddresses(name, own, exclude)
 	if err != nil {
-		return nil, err
+		return nil, urTunLocalLoss{}, err
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -2861,7 +2865,7 @@ func (self *testTunCarvingSystem) LocalAddresses(name string, own []netip.Prefix
 		}
 	}
 	slices.SortFunc(addresses, netip.Addr.Compare)
-	return addresses, nil
+	return addresses, loss, nil
 }
 
 func (self *testTunCarvingSystem) setExtra(extraAddrs []netip.Addr) {

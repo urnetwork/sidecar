@@ -10,7 +10,11 @@
 //	resolvers   the nameservers of /etc/resolv.conf, which configd keeps for the primary service, and of each file in
 //	            /etc/resolver but the tun's own. Those files are root's, and no network has a say in them
 //
-// bridge_local.go says which gateways and resolvers count in the network's own ranges.
+// bridge_local.go says which gateways and resolvers count in the network's own ranges. What a person loses by that here is
+// the internet, where the router itself has an address that goes into the tunnel: xnu looks it up like any other (route.c's
+// route_to_gwroute), and an interface without neighbors has none. That is by reading alone: nobody has seen it yet.
+// mDNSResponder, which asks for all programs but the few that ask by themselves, asks by the interface whose DNS server it
+// is, past the tunnel.
 //
 // The watch is a routing socket, each address, route or link message a change; a resolver file that changes with no
 // route or address is the tun's LocalPollInterval's to see. A second one hears of routes that go away (WatchExits).
@@ -30,12 +34,12 @@ import (
 
 // This host's addresses: every interface's but name's, every gateway not through name, and every resolver, but
 // exclude, sorted with no repeats.
-func (self *urTunDarwinSystem) LocalAddresses(name string, own []netip.Prefix, exclude []netip.Addr) ([]netip.Addr, error) {
+func (self *urTunDarwinSystem) LocalAddresses(name string, own []netip.Prefix, exclude []netip.Addr) ([]netip.Addr, urTunLocalLoss, error) {
 	ownIndex, _ := self.interfaceIndex(name)
 	local := newUrTunLocal(own, exclude)
 	links, err := net.Interfaces()
 	if err != nil {
-		return nil, err
+		return nil, urTunLocalLoss{}, err
 	}
 	for _, link := range links {
 		if link.Name == name {
@@ -56,7 +60,7 @@ func (self *urTunDarwinSystem) LocalAddresses(name string, own []netip.Prefix, e
 	}
 	routes, err := self.kernel.Routes()
 	if err != nil {
-		return nil, err
+		return nil, urTunLocalLoss{}, err
 	}
 	for _, held := range routes {
 		if ownIndex != 0 && held.index == ownIndex {
@@ -72,7 +76,14 @@ func (self *urTunDarwinSystem) LocalAddresses(name string, own []netip.Prefix, e
 	for _, resolver := range urTunDarwinScopedResolvers(self.resolverDirectory) {
 		local.add(resolver)
 	}
-	return local.sorted(), nil
+	loss := urTunLocalLoss{}
+	for _, held := range routes {
+		// a socket bound to an interface takes that one's own default route, and all others this
+		if held.index != ownIndex && held.dst.Bits() == 0 && held.flags&unix.RTF_IFSCOPE == 0 && local.isTaken(held.gateway) {
+			loss.router = held.gateway
+		}
+	}
+	return local.sorted(), loss, nil
 }
 
 // Calls changed on each address, route or link message of the routing socket until ctx ends, and once as soon as it

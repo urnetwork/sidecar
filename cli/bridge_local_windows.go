@@ -29,10 +29,10 @@ import (
 
 // This host's addresses: every adapter's but name's, its gateways and its resolvers, but exclude, sorted with no
 // repeats.
-func (self *urTunWindowsSystem) LocalAddresses(name string, own []netip.Prefix, exclude []netip.Addr) ([]netip.Addr, error) {
+func (self *urTunWindowsSystem) LocalAddresses(name string, own []netip.Prefix, exclude []netip.Addr) ([]netip.Addr, urTunLocalLoss, error) {
 	adapters, err := self.ipHelper.Adapters()
 	if err != nil {
-		return nil, err
+		return nil, urTunLocalLoss{}, err
 	}
 	local := newUrTunLocal(own, exclude)
 	for _, adapter := range adapters {
@@ -46,7 +46,7 @@ func (self *urTunWindowsSystem) LocalAddresses(name string, own []netip.Prefix, 
 			local.addNamed(address, local.joined[adapter.luid])
 		}
 	}
-	return local.sorted(), nil
+	return local.sorted(), urTunLocalLoss{}, nil
 }
 
 // One watch's changed, held where IP Helper's callback finds it by its token's address, which the heap does not move.

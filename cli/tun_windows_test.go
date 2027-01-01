@@ -1398,7 +1398,7 @@ func TestTunWindowsDaemonRemovesAPastTunsResolverRule(t *testing.T) {
 // another adapter's route inside it, never a local address's own host route or one covering it.
 func TestTunWindowsReadsTheHost(t *testing.T) {
 	world := newTestWindowsWorld(t)
-	addresses, err := world.system.LocalAddresses("ur-test", nil, []netip.Addr{netip.MustParseAddr("192.0.2.53")})
+	addresses, _, err := world.system.LocalAddresses("ur-test", nil, []netip.Addr{netip.MustParseAddr("192.0.2.53")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1409,7 +1409,7 @@ func TestTunWindowsReadsTheHost(t *testing.T) {
 	// by bridge_local.go's rule the Ethernet's gateway and resolver stay there, and the Wi-Fi's are where it is not
 	world.ipHelper.adapters[1].gateways = []netip.Addr{netip.MustParseAddr("192.0.2.77")}
 	world.ipHelper.adapters[1].resolvers = []netip.Addr{netip.MustParseAddr("192.0.2.78"), netip.MustParseAddr("203.0.113.53")}
-	addresses, err = world.system.LocalAddresses("ur-test", []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")}, nil)
+	addresses, _, err = world.system.LocalAddresses("ur-test", []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

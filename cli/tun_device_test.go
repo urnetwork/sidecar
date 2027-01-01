@@ -217,6 +217,7 @@ type testTunSystem struct {
 	opened    []string
 	local     []netip.Addr
 	owns      [][]netip.Prefix
+	loss      urTunLocalLoss
 	excludes  [][]netip.Addr
 	// the watch's changed, once WatchLocal runs
 	changed chan func()
@@ -249,12 +250,12 @@ func (self *testTunSystem) RoutedElsewhere(name string, prefix netip.Prefix) (st
 	return self.holder, nil
 }
 
-func (self *testTunSystem) LocalAddresses(name string, own []netip.Prefix, exclude []netip.Addr) ([]netip.Addr, error) {
+func (self *testTunSystem) LocalAddresses(name string, own []netip.Prefix, exclude []netip.Addr) ([]netip.Addr, urTunLocalLoss, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.excludes = append(self.excludes, slices.Clone(exclude))
 	self.owns = append(self.owns, slices.Clone(own))
-	return slices.Clone(self.local), nil
+	return slices.Clone(self.local), self.loss, nil
 }
 
 func (self *testTunSystem) WatchLocal(ctx context.Context, changed func()) error {
@@ -716,6 +717,47 @@ func TestTunFeedsLocalAddressesLeavingOutItsResolvers(t *testing.T) {
 	if !slices.Equal(localSets[1], []netip.Addr{netip.MustParseAddr("192.0.2.10"), netip.MustParseAddr("192.0.2.20"),
 		netip.MustParseAddr("198.51.100.1")}) {
 		t.Fatalf("second set %v", localSets[1])
+	}
+}
+
+// ur tun says what the computer's own network loses, as it comes up and in its status, and only while the tunnel has the
+// addresses.
+func TestTunSaysWhatTheLocalNetworkLoses(t *testing.T) {
+	tun, system, tunBridge, _, _ := startTestUrTun(t)
+	if notes := tun.status().Notes; len(notes) != 0 {
+		t.Fatalf("notes %q", notes)
+	}
+	setRoutes := func(routes ...string) {
+		tunBridge.stateLock.Lock()
+		defer tunBridge.stateLock.Unlock()
+		tunBridge.routes = nil
+		for _, route := range routes {
+			tunBridge.routes = append(tunBridge.routes, netip.MustParsePrefix(route))
+		}
+	}
+	for _, c := range []struct {
+		name   string
+		loss   urTunLocalLoss
+		routes []string
+		want   string
+	}{
+		{"a DNS server", urTunLocalLoss{resolvers: []netip.Addr{netip.MustParseAddr("10.20.9.9")}}, []string{"10.20.0.0/16"}, "  note       This computer's DNS server, 10.20.9.9, has an address of your own network"},
+		{"a router", urTunLocalLoss{router: netip.MustParseAddr("10.20.0.53")}, []string{"10.20.0.0/16"}, "  note       This local network's router, 10.20.0.53, has an address of your own network"},
+		{"no route for it", urTunLocalLoss{resolvers: []netip.Addr{netip.MustParseAddr("10.20.9.9")}}, []string{"10.20.3.0/24"}, ""},
+	} {
+		system.stateLock.Lock()
+		system.loss = c.loss
+		system.stateLock.Unlock()
+		setRoutes(c.routes...)
+		if err := tun.sync(); err != nil {
+			t.Fatal(err)
+		}
+		tun.readLocal()
+		cli, stdout, _ := newTestUrCli("/nonexistent/socket")
+		printUrTunStatus(cli, tun.status())
+		if printed := stdout.String(); !strings.Contains(printed, c.want) || c.want == "" && strings.Contains(printed, "note") {
+			t.Errorf("%s:\n%s", c.name, printed)
+		}
 	}
 }
 
