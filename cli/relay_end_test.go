@@ -52,7 +52,6 @@ func TestRelayEndsWithItsHarness(t *testing.T) {
 			if terminated {
 				name += ", terminated"
 			}
-			t.Log(name)
 			synctest.Test(t, func(t *testing.T) {
 				cli, _, _ := newTestUrCli("")
 				stdin, harness := io.Pipe()
@@ -97,10 +96,10 @@ func TestRelayEndsWithItsHarness(t *testing.T) {
 				select {
 				case err := <-finished:
 					if !errors.Is(err, want) || time.Since(end) != wait {
-						t.Errorf("the relay ended after %s with %v, want %s and %v", time.Since(end), err, wait, want)
+						t.Errorf("%s: the relay ended after %s with %v, want %s and %v", name, time.Since(end), err, wait, want)
 					}
 				case <-time.After(time.Hour):
-					t.Error("the relay still runs an hour after its harness left")
+					t.Errorf("%s: the relay still runs an hour after its harness left", name)
 				}
 			})
 		}

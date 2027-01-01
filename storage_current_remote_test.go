@@ -2322,6 +2322,30 @@ func TestStorageCurrentRemoteHearsTheHoldersHints(t *testing.T) {
 	if stats := holder.router.Stats(); stats.StreamCount != 0 {
 		t.Fatalf("%d hints streams after the swap", stats.StreamCount)
 	}
+	// the lease is asked of that store at once, and the swap back waits for it: one still owed would reach the holder at
+	// any later time, also as the first after the restart
+	subscriber := test.client.subscriber
+	owed := func() bool {
+		subscriber.stateLock.Lock()
+		defer subscriber.stateLock.Unlock()
+		for _, state := range subscriber.subscriptions {
+			if state.leasedAt.IsZero() {
+				return true
+			}
+		}
+		return false
+	}
+	for {
+		_, rounded := subscriber.roundCount.Get()
+		if !owed() {
+			break
+		}
+		select {
+		case <-rounded:
+		case <-awaitCtx.Done():
+			t.Fatal("the lease was never asked of the other store")
+		}
+	}
 	// and back: one stream again, whose hints still reach the subscription
 	if err := test.client.SetStoreEndpoint(handle.Evs()); err != nil {
 		t.Fatal(err)

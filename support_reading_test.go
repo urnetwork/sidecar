@@ -1087,7 +1087,6 @@ func TestSupportStepAfterTheOutboxHasAMessageLeavesItUncertain(t *testing.T) {
 			return func() {}
 		},
 	} {
-		t.Log(name)
 		net := newTestConfigNet(t)
 		_, device := net.consentedMember("support member")
 		fixture := newSupportReadingFixtureWithNetwork(t, net, device, time.UnixMilli(net.timeMs))
@@ -1100,18 +1099,18 @@ func TestSupportStepAfterTheOutboxHasAMessageLeavesItUncertain(t *testing.T) {
 		fixture.backend.afterFileSync.Store(&begin)
 		result, err := client.Send(t.Context(), &SupportSendArgs{Surface: SupportSurfacePerson, Text: "Synthetic question.", Kind: "bug"})
 		if end == nil {
-			t.Fatal("the step never began")
+			t.Fatalf("%s: the step never began", name)
 		}
 		end()
 		if result != nil || !errors.Is(err, ErrSupportSendUncertain) || errors.Is(err, ErrSupportBusy) {
-			t.Fatalf("a message in the outbox: %+v, %v", result, err)
+			t.Fatalf("%s: a message in the outbox: %+v, %v", name, result, err)
 		}
 		// no refusal, so an app looks for the message before the person sends it again
 		if answer, err := client.SendAnswer(SupportSurfacePerson, result, err); answer != nil || !errors.Is(err, ErrSupportSendUncertain) {
-			t.Fatalf("its answer: %+v, %v", answer, err)
+			t.Fatalf("%s: its answer: %+v, %v", name, answer, err)
 		}
 		if items, err := client.outboxItems(); err != nil || len(items) != 1 || items[0].State != supportOutboxPending {
-			t.Fatalf("the outbox holds %+v, %v", items, err)
+			t.Fatalf("%s: the outbox holds %+v, %v", name, items, err)
 		}
 	}
 }

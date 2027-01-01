@@ -341,7 +341,7 @@ func TestWideningEditReadsChanged(t *testing.T) {
 	}
 }
 
-// Cursor's gateway is refused because its cloud calls custom endpoints (Q-GW-2).
+// Cursor's gateway is refused because its own servers call custom endpoints (Q-GW-2).
 // A project install, a tier with no model the catalog gave and a model that calls no tools are refused;
 // and a gateway install without --default after one with it is refused rather than leaving the default unsealed.
 func TestCursorGatewayRefused(t *testing.T) {

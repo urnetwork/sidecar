@@ -22692,8 +22692,8 @@ The table that says where a prompt goes, on the Bot page (DESIGN-UI.md) and on u
 
 | Model | What happens to your prompt | Who could read it |
 |---|---|---|
-| Your own plans | Runs on your ChatGPT or Grok plan, which you connect yourself, after its disclosure, which names the setting that keeps your work out of training. TEE only stops it. | The plan's company: OpenAI or xAI |
-| Your own harnesses | A task you send your own Claude Code, Codex or another harness, after its disclosure, and what that harness reads through ur's tools, which `ur install` names. TEE only stops both. | The harness's company: Anthropic, OpenAI, SpaceXSI, Google or GitHub, and the company whose model it runs |
+| Your own plans | Runs on your ChatGPT or Grok plan, which you connect yourself, after its disclosure, which names the setting that keeps your work out of training. Turning Not private off stops it. | The plan's company: OpenAI or xAI |
+| Your own harnesses | A task you send your own Claude Code, Codex or another harness, after its disclosure, and what that harness reads through ur's tools, which `ur install` names. Turning Not private off stops both. | The harness's company: Anthropic, OpenAI, SpaceXSI, Google or GitHub, and the company whose model it runs |
 
 The page names the companies, as its Web search row names Parallel and Vercel; the emails name none (mmm/outbound/PLAN.md section 6). On the security page the table ends with Create a team, where the follow-up's button lands.
 

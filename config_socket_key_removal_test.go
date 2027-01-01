@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -178,6 +179,12 @@ func TestARemovalAnswersWhileItsHeadIsStillBeingSaved(t *testing.T) {
 		entry *bridge.AuthPin
 		err   error
 	}
+	clock, wait := world.net.Clock(), sidecar.DefaultConfigWriterSettings().RevocationAnswerWait
+	end := clock.Now().Add(wait)
+	timersAt := func(timers []time.Time) int {
+		return len(slices.DeleteFunc(timers, func(at time.Time) bool { return !at.Equal(end) }))
+	}
+	before := timersAt(clock.PendingTimers())
 	answered := make(chan answer, 1)
 	go func() {
 		entry, _, err := world.running.RevokeDevice(ctx, world.plan, nil, nil)
@@ -190,7 +197,26 @@ func TestARemovalAnswersWhileItsHeadIsStillBeingSaved(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
-	world.net.Clock().Advance(sidecar.DefaultConfigWriterSettings().RevocationAnswerWait)
+	// the save looks at the head once this device applied the removal. Others read it as well, and may before that and
+	// before the answer's wait begins
+	for state := world.client.State(); state.SidecarRow(world.network.Owner().SidecarId).GetRevokedAt() == 0; {
+		var err error
+		if state, err = world.client.WaitPast(ctx, state.Pin().GetVersion()); err != nil {
+			t.Fatalf("the removal never stood at this device: %v", err)
+		}
+	}
+	for {
+		timers, added := clock.WatchTimers()
+		if before < timersAt(timers) {
+			break
+		}
+		select {
+		case <-added:
+		case <-ctx.Done():
+			t.Fatal("the answer's wait never began")
+		}
+	}
+	clock.Advance(wait)
 	var removal answer
 	select {
 	case removal = <-answered:
