@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"net"
 	"sync"
 
@@ -100,19 +101,72 @@ func (self *SshDeviceEndpoint) release(peer Id) {
 	}
 }
 
-// Check the flow at proof of possession and again before each operation.
+// Check the flow before each operation. The caller learns only that it was
+// refused, and this device's log why.
 func (self *SshDeviceEndpoint) checkFlow(ctx context.Context, conn net.Conn, grant *sshDeviceGrant) error {
+	err := self.flowAllowed(ctx, conn, grant)
+	if err != nil {
+		self.refused(ctx, grant.source.Id, err)
+	}
+	return err
+}
+
+// checkFlow without its log line.
+func (self *SshDeviceEndpoint) flowAllowed(ctx context.Context, conn net.Conn, grant *sshDeviceGrant) error {
+	peer, err := self.flowPeer(ctx, conn)
+	if err != nil {
+		return err
+	}
+	if peer != grant.source.Id {
+		return fmt.Errorf("%w: its key is another device's than its connection", ErrSshDeviceKeyRefused)
+	}
+	return grant.verifyFollowed(ctx)
+}
+
+// The device of this network that the bridge verified for conn.
+func (self *SshDeviceEndpoint) flowPeer(ctx context.Context, conn net.Conn) (Id, error) {
 	if ctx.Err() != nil || self.flow == nil {
-		return ErrSshDeviceKeyRefused
+		return Id{}, ErrSshDeviceKeyRefused
 	}
 	network, subject, err := self.flow(ctx, conn)
-	if err != nil || network != self.local.network || subject.Kind != AclSubjectSidecar ||
-		subject.Id != grant.source.Id || subject.Deny != 0 {
-		return ErrSshDeviceKeyRefused
+	if err != nil || network != self.local.network || subject.Kind != AclSubjectSidecar || subject.Deny != 0 {
+		return Id{}, fmt.Errorf("%w: its connection is no device's of this network now", ErrSshDeviceKeyRefused)
 	}
-	err = grant.verifyFollowed(ctx)
-	if err != nil && ctx.Err() == nil && self.target != nil && self.target.log != nil {
-		self.target.log.Infof("[ssh]device %s is refused here: %v", grant.source.Id, err)
+	return subject.Id, nil
+}
+
+// Logs why device is refused, unless the end of ctx refused it.
+func (self *SshDeviceEndpoint) refused(ctx context.Context, device Id, err error) {
+	if ctx.Err() == nil && self.target != nil && self.target.log != nil {
+		self.target.log.Infof("[ssh]device %s is refused here: %v", device, err)
+	}
+}
+
+// The check of a sign-in over conn, whose version line names the configuration that the caller signs in under. What lets
+// it in may be in that one and not here yet: the device that files the grant it was given, and the one that registers its
+// own key, know of it before any other. So a caller that is refused under an older configuration is judged again once
+// this device has followed the log to the named one, for ConfigWaitTimeout at most. One that names none past this
+// device's is refused at once.
+func (self *SshDeviceEndpoint) checkSignIn(ctx context.Context, conn net.Conn, line []byte, check func() error) error {
+	client := self.local.registry.client
+	before := client.State()
+	err := check()
+	if err == nil {
+		return nil
+	}
+	peer, peerErr := self.flowPeer(ctx, conn)
+	if named := sshConfigNamed(line); peerErr == nil && before != nil && before.n < named && !configRowPaired(before.SidecarRow(peer)) {
+		wait, cancel := context.WithTimeout(ctx, self.local.settings.ConfigWaitTimeout)
+		_, waitErr := client.WaitForPin(wait, named)
+		cancel()
+		if waitErr == nil {
+			err = check()
+		} else {
+			err = fmt.Errorf("%w; it signed in under configuration %d, which did not come here: %w", err, named, waitErr)
+		}
+	}
+	if err != nil {
+		self.refused(ctx, peer, err)
 	}
 	return err
 }
@@ -140,40 +194,45 @@ func (self *SshDeviceEndpoint) Serve(ctx context.Context, conn net.Conn) error {
 			return nil, nil
 		},
 		VerifiedPublicKeyCallback: func(meta ssh.ConnMetadata, key ssh.PublicKey, _ *ssh.Permissions, algorithm string) (*ssh.Permissions, error) {
-			var peer Id
-			if err := self.local.checkFollowed(ctx, func() error {
-				owner, live := self.local.registry.Sidecar(key)
-				if !live {
-					return ErrSshDeviceKeyRefused
+			if err := self.checkSignIn(ctx, conn, meta.ClientVersion(), func() error {
+				var peer Id
+				if err := self.local.checkFollowed(ctx, func() error {
+					owner, live := self.local.registry.Sidecar(key)
+					if !live {
+						return fmt.Errorf("%w: its key is no device's here", ErrSshDeviceKeyRefused)
+					}
+					peer = owner
+					return nil
+				}); err != nil {
+					return err
 				}
-				peer = owner
+				if algorithm != ssh.KeyAlgoED25519 || meta.User() != "agent" && (meta.User() != "root" || self.enclave == nil || self.commands == nil) {
+					return fmt.Errorf("%w: no session here is for its user or its kind of key", ErrSshDeviceKeyRefused)
+				}
+				candidate := &sshDeviceGrant{
+					local: self.local, source: AclSidecarSubject(peer), sourceKey: key,
+					target: self.local.device, targetKey: self.local.signer.PublicKey(),
+					enclave: self.enclave,
+				}
+				// An agent's session is an attach until it signs a command's
+				// purpose, which then needs its own rule (command).
+				if meta.User() == "root" {
+					candidate.login = "root"
+				} else if self.enclave != nil && self.commands != nil {
+					// Select the signed policy class before checking the flow.
+					// Never retry a failed admission under another role.
+					if err := self.local.checkFollowed(ctx, candidate.selectLogin); err != nil {
+						return err
+					}
+				}
+				if err := self.flowAllowed(ctx, conn, candidate); err != nil {
+					return err
+				}
+				grant = candidate
 				return nil
 			}); err != nil {
 				return nil, err
 			}
-			if algorithm != ssh.KeyAlgoED25519 || meta.User() != "agent" && (meta.User() != "root" || self.enclave == nil || self.commands == nil) {
-				return nil, ErrSshDeviceKeyRefused
-			}
-			candidate := &sshDeviceGrant{
-				local: self.local, source: AclSidecarSubject(peer), sourceKey: key,
-				target: self.local.device, targetKey: self.local.signer.PublicKey(),
-				enclave: self.enclave,
-			}
-			// An agent's session is an attach until it signs a command's
-			// purpose, which then needs its own rule (command).
-			if meta.User() == "root" {
-				candidate.login = "root"
-			} else if self.enclave != nil && self.commands != nil {
-				// Select the signed policy class before checking the flow.
-				// Never retry a failed admission under another role.
-				if err := self.local.checkFollowed(ctx, candidate.selectLogin); err != nil {
-					return nil, err
-				}
-			}
-			if err := self.checkFlow(ctx, conn, candidate); err != nil {
-				return nil, err
-			}
-			grant = candidate
 			return &ssh.Permissions{}, nil
 		},
 	}
@@ -183,8 +242,13 @@ func (self *SshDeviceEndpoint) Serve(ctx context.Context, conn net.Conn) error {
 		return err
 	}
 	defer server.Close()
-	if grant == nil || !self.admit(grant.source.Id) {
+	if grant == nil {
 		return ErrSshDeviceKeyRefused
+	}
+	if !self.admit(grant.source.Id) {
+		err := fmt.Errorf("%w: too many sessions are open", ErrSshDeviceKeyRefused)
+		self.refused(ctx, grant.source.Id, err)
+		return err
 	}
 	defer self.release(grant.source.Id)
 	var next ssh.NewChannel

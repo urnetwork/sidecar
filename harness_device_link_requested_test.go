@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,6 +26,8 @@ type testRequestedDevice struct {
 	// whether a person confirmed the connection
 	confirmed bool
 	dialed    []RemoteHarnessTarget
+	// what a dial answers, nil for errTestRequestedDialed
+	answers func() error
 }
 
 // What a dial of a testRequestedDevice answers.
@@ -66,6 +69,9 @@ func newTestRequestedDevice(t *testing.T) *testRequestedDevice {
 		},
 		Manage: func(ctx context.Context, target RemoteHarnessTarget) (*HarnessRemoteSessionArgs, error) {
 			world.dialed = append(world.dialed, target)
+			if world.answers != nil {
+				return nil, world.answers()
+			}
 			return nil, errTestRequestedDialed
 		},
 	})
@@ -172,6 +178,52 @@ func TestDaemonLinkWaitsForABusyScopeOfAGrantedDevice(t *testing.T) {
 	})
 	if !errors.Is(opened.err, errTestRequestedDialed) || len(world.dialed) != 1 {
 		t.Fatalf("the link once the keychain was let go: %v, dialed %d times", opened.err, len(world.dialed))
+	}
+}
+
+// A granted device that takes this one's key for nothing has another configuration than this one, and the person reads
+// that, not that it is away. Where the grant is gone here too by then, it is a refusal. This device's log has the cause.
+func TestDaemonLinkToADeviceThatDoesNotKnowTheGrant(t *testing.T) {
+	refused := errors.New("ssh: handshake failed: " + sshUnauthenticatedText + ", attempted methods [none publickey], no supported methods remain")
+	for _, c := range []struct {
+		name string
+		err  error
+		// the grant is taken back while the device is asked
+		gone   bool
+		behind bool
+	}{
+		{name: "it refuses the key", err: refused, behind: true},
+		{name: "it refuses the key, and the grant is gone here", err: refused, gone: true},
+		{name: "it is away", err: errTestRequestedDialed},
+	} {
+		world := newTestRequestedDevice(t)
+		before := world.log.state.Load()
+		world.log.state.Store(world.granted(t, before))
+		lines := []string{}
+		world.device.log = &testToldLog{Logger: world.device.log, told: func(line string) { lines = append(lines, line) }}
+		world.answers = func() error {
+			if c.gone {
+				world.log.state.Store(before)
+			}
+			return c.err
+		}
+		permit, err := world.links.permit(t.Context(), world.name)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		_, err = world.device.openHarnessManagementAs(t.Context(), permit, world.name)
+		var refusal *HarnessLinkRefusal
+		if !errors.Is(err, c.err) || errors.As(err, &refusal) != c.behind || c.behind && refusal.Reason != HarnessLinkConfigBehind {
+			t.Errorf("%s: %v", c.name, err)
+		}
+		if read, ok := HarnessLinkRefusalIn(err.Error()); ok != c.behind || ok && read.Reason != HarnessLinkConfigBehind {
+			t.Errorf("%s: the daemon's caller reads %+v of %q", c.name, read, err)
+		}
+		if !slices.ContainsFunc(lines, func(line string) bool {
+			return strings.Contains(line, world.theirs.String()) && strings.Contains(line, c.err.Error())
+		}) {
+			t.Errorf("%s: the log says %q", c.name, lines)
+		}
 	}
 }
 
