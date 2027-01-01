@@ -19,13 +19,13 @@
 //
 // Readings and gaps: the two-store world with evs's real routes lives in sidecartest's own tests and the root's
 // stand-in evs in the root's, where this package cannot reach either, so the stores here are fakes that serve the
-// routes a clash's effect calls (objects, move, place), and notes' files merge is a recording stand-in registered on
-// the engine; the real files, mailcfg, agents and git merges, keep both's rename before its place, and D-TEST-20's
-// same-id cases run over the root's stand-in evs (storage_migrate_clash_test.go, storage_migrate_merge_*_test.go).
-// The config merge here is the real one, over a fake config writer's seam. `ur storage migrate --resolve` sends
-// storage.migrate, whose daemon handler (daemon_storage_migrate.go) calls this engine's ResolveClash and Resolve, so the
-// schedule calls the engine directly; the CLI and daemon legs are cli/cmd_storage_migrate_test.go's and
-// daemon_storage_migrate_test.go's.
+// routes that detection and a clash's effect call (refs, objects, move, place), and notes' files merge is a recording
+// stand-in registered on the engine; the real files, mailcfg, agents and git merges, keep both's rename before its
+// place, and D-TEST-20's same-id cases run over the root's stand-in evs (storage_migrate_clash_test.go,
+// storage_migrate_merge_*_test.go). The config merge here is the real one, over a fake config writer's seam. `ur
+// storage migrate --resolve` sends storage.migrate, whose daemon handler (daemon_storage_migrate.go) calls this
+// engine's ResolveClash and Resolve, so the schedule calls the engine directly; the CLI and daemon legs are
+// cli/cmd_storage_migrate_test.go's and daemon_storage_migrate_test.go's.
 
 package fault
 
@@ -51,7 +51,7 @@ import (
 
 var Fs133 = Register("FS-133", "", []Tier{TierT2}, Twin(Fs133Clashes, Fs133Answered))
 
-// One store's routes a clash's effect calls, and every move and place in order.
+// One store's routes that detection and a clash's effect call, and every move and place in order.
 type fs133Store struct {
 	stateLock sync.Mutex
 	calls     []string
@@ -62,6 +62,14 @@ func (self *fs133Store) RoundTrip(request *http.Request) (*http.Response, error)
 	rest, _ := strings.CutPrefix(request.URL.Path, "/evs/v1/repos/")
 	repo, route, _ := strings.Cut(rest, "/")
 	switch {
+	case request.Method == http.MethodGet && route == "refs":
+		// one ref of files: a repo with git's history is offered no merge (owner decision 1744)
+		refId := sidecar.NewId()
+		body, _ := proto.Marshal(&protocol.EvsRefsReply{All: true, Refs: []*protocol.EvsHeadSummary{
+			{RefId: refId[:], Version: 1, RefMode: protocol.EvsRefMode_EVS_REF_FILE},
+		}})
+		recorder.WriteHeader(http.StatusOK)
+		recorder.Write(body)
 	case request.Method == http.MethodGet && route == "objects":
 		body, _ := proto.Marshal(&protocol.EvsObjectsReply{Objects: []*protocol.EvsListedObject{{Key: "objects/" + repo, ByteCount: 1024}}})
 		recorder.WriteHeader(http.StatusOK)
