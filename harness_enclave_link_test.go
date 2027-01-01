@@ -11,7 +11,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net"
 	"os"
 	"slices"
 	"sync/atomic"
@@ -29,8 +28,9 @@ type testEnclaveLinkWorld struct {
 	started *testDaemon
 	person  *testLinkPerson
 	record  *testLinkRecord
-	// how often the enclave checked whose a connection is, several times for each: none was made where it is 0
+	// Count only accepted links. A flow check can run repeatedly per link.
 	dials atomic.Int32
+	last  atomic.Pointer[testSshDeviceConn]
 }
 
 func newTestEnclaveLinkWorld(t *testing.T) *testEnclaveLinkWorld {
@@ -38,10 +38,9 @@ func newTestEnclaveLinkWorld(t *testing.T) *testEnclaveLinkWorld {
 	world := &testEnclaveLinkWorld{person: &testLinkPerson{}, record: &testLinkRecord{}}
 	world.core, world.devices, world.host = newTestSshCommandCore(t)
 	testHarnessManagementHost(t, world.devices, false)
-	flow := world.devices.server.flow
-	world.devices.server.flow = func(ctx context.Context, conn net.Conn) (Id, AclSubject, error) {
+	world.devices.accepted = func(conn *testSshDeviceConn) {
+		world.last.Store(conn)
 		world.dials.Add(1)
-		return flow(ctx, conn)
 	}
 	requireTestDaemonMemberScope(t, world.core, world.devices.net.member)
 	clock := newHarnessTestClock()
@@ -381,6 +380,14 @@ func TestDaemonOpensNoEnclaveForAnAgent(t *testing.T) {
 		t.Fatalf("the person's own list: %+v, %v", list, err)
 	}
 	dials := world.dials.Load()
+	peer := world.last.Load()
+	if dials < 1 || peer == nil {
+		t.Fatal("the person's attachment made no link")
+	}
+	// Force the periodic recheck in the interval under observation.
+	if _, _, err := world.devices.server.flow(t.Context(), peer); err != nil {
+		t.Fatalf("checking the attached flow, %v", err)
+	}
 	process, err := SystemProcessTable().Process(os.Getpid())
 	if err != nil {
 		t.Fatal(err)
