@@ -1,0 +1,30 @@
+--- a/mmm/install_sh_test.go
++++ b/mmm/install_sh_test.go
+@@ -372,6 +372,7 @@
+ 			{name: "git-remote-ur", link: "ur"},
+ 			{name: "ur", body: ur, mode: 0o755},
+ 			{name: "ur-engine", body: "engine", mode: 0o755},
++			{name: "ur-tun-helper", body: "helper", mode: 0o755},
+ 		})
+ 		self.artifacts["ur-"+self.version+"-darwin-"+arch+".tar.gz"] = installTarGz(t, []installTarEntry{
+ 			{name: "LICENSE", body: license, mode: 0o644},
+@@ -809,8 +810,18 @@
+ 				t.Errorf("%s: install.sh fetched %v, not %v", label, requests, wantRequests)
+ 			}
+
+-			// a second run replaces the first install in place
++			helper := filepath.Join(target.prefix(), "lib", "ur", release.version, "ur-tun-helper")
++			if platform.os == "linux" {
++				if err := os.Remove(helper); err != nil {
++					t.Fatal("helper missing from first install", err)
++				}
++			}
+ 			result = runInstall(t, shell, release.script(release.signer, target.root), toolbox, target, nil)
++			if platform.os == "linux" {
++				if data, err := os.ReadFile(helper); result.exitCode == 0 && (err != nil || string(data) != "helper") {
++					t.Errorf("%s: success despite missing helper", label)
++				}
++			}
+ 			release.assertInstalled(t, result, toolbox.takeCalls(), target, platform.os, platform.arch, label+", again")
+ 			release.takeRequests()
+ 		}

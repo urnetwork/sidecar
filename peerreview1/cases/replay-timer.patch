@@ -1,0 +1,15 @@
+--- a/config_records_replay_cost_test.go
++++ b/config_records_replay_cost_test.go
+@@ -89,8 +89,10 @@
+ 						if done%every != 0 && done != configRecordsReplayStep {
+ 							return
+ 						}
+-						b.StopTimer()
+-						defer b.StartTimer()
++						if !collect {
++							b.StopTimer()
++							defer b.StartTimer()
++						}
+ 						if done == configRecordsReplayStep {
+ 							debug.FreeOSMemory()
+ 						} else if collect {

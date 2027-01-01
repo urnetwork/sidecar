@@ -1,0 +1,22 @@
+"""Counting model of config_records_replay_cost_test.go. No records are read or created."""
+def layout(target, standing):
+    # Initial base, then twenty members and their first devices.
+    n = 1 + 2 * 20
+    periodic = []
+    for _ in range(20, standing):
+        n += 1
+        if n % 500 == 499:
+            n += 1
+            periodic.append(n)
+    while n < target - 1:
+        if n % 500 == 499:
+            n += 1
+            periodic.append(n)
+            continue
+        n += 2  # admission and either a removal or a tick
+    n += 1  # final fold
+    return n, periodic, n - periodic[-1]
+
+
+for count, standing in ((1000, 200), (10000, 200), (10000, 2000), (100000, 200)):
+    print(count, standing, *layout(count, standing))

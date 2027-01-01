@@ -1,0 +1,52 @@
+package sidecar
+
+import (
+	"os"
+	"strings"
+	"testing"
+)
+
+func TestReviewTemplateTransition(t *testing.T) {
+	prior := &templateReleaseSource{files: os.DirFS("/cases/oldpack"), report: templateBenchReport}
+	saved := templateReleaseStandIn.Swap(prior)
+	defer templateReleaseStandIn.Store(saved)
+	old := readTemplateRelease(templateReleaseFiles())
+	t.Logf("reloaded %d historical templates", len(old))
+	if len(old) == 0 {
+		return
+	}
+	for _, item := range old {
+		id := item.Template.Id
+		item.Trusted = true
+		item.Agents[0].Spec.Model = harnessTestModel
+		item.Template.Selection = &ProgramTemplateSelection{ScheduleId: NewId(), Repository: "acme/service", Base: "commit", Zone: "UTC", Schedule: item.Template.Trigger, Model: harnessTestModel, Files: []string{".golangci.yml"}, PreviewSha256: strings.Repeat("1", 64)}
+		item.Template.Selection.Original = item.templateOrigin()
+		initial := item.matchesTemplateInstall()
+		templateReleaseStandIn.Store(saved)
+		current := releaseTemplate(id)
+		if current == nil {
+			t.Fatalf("%s: no current entry", id)
+		}
+		offer := item.templateUpdate(NewId())
+		t.Logf("%s %s -> %s original accepted %t origin %t current same manifest %t accepted after replacement %t offer %t", id, item.Template.Version, current.Template.Version, initial, item.matchesTemplateOrigin(), item.Template.Sha256 == current.Template.Sha256, item.matchesTemplateInstall(), offer != nil)
+		if id == "guardrails" {
+			world := newTestProgramListWorld()
+			world.versions = []*ProgramVersion{{Program: item, EntryId: NewId()}}
+			page, err := world.list(t).Show(t.Context(), item.Id)
+			if err != nil {
+				t.Errorf("show failed %v", err)
+			} else {
+				t.Logf("guardrails page shows update %t", page.TemplateUpdate != nil)
+			}
+		}
+		templateReleaseStandIn.Store(prior)
+	}
+}
+func BenchmarkReviewTemplateRead(b *testing.B) {
+	b.ReportAllocs()
+	for b.Loop() {
+		if releaseTemplate("guardrails") == nil {
+			b.Fatal("absent")
+		}
+	}
+}

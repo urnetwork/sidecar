@@ -1,0 +1,39 @@
+package bash
+
+import (
+	"bufio"
+	"context"
+	"fmt"
+	"io"
+	"strings"
+	"testing"
+)
+
+// The same number of useful bytes in a single-line and a multi-line comment,
+// followed by a single computation. Measure the first token, including the skipped comment.
+func BenchmarkReviewCalculatorComment(b *testing.B) {
+	for _, n := range []int{64, 256, 512, 1024} {
+		for _, multi := range []bool{false, true} {
+			b.Run(fmt.Sprintf("units=%d/multi=%t", n, multi), func(b *testing.B) {
+				sep := " "
+				if multi {
+					sep = "\n"
+				}
+				program := "/*" + strings.Repeat("comment"+sep, n) + "*/2+3\n"
+				ctx := context.Background()
+				settings := DefaultSettings()
+				call := &Call{Name: "bc", Settings: settings, Stdout: io.Discard, Stderr: io.Discard}
+				machine := &bcMachine{ctx: ctx, call: call, out: bufio.NewWriter(io.Discard), inputBase: 10, outputBase: 10}
+				b.ReportAllocs()
+				b.SetBytes(int64(len(program)))
+				b.ResetTimer()
+				for range b.N {
+					p := bcParser{machine: machine, lines: call.lines(strings.NewReader(program), '\n')}
+					if word := p.read(ctx); word.kind != bcNumber || word.text != "2" {
+						b.Fatal("wrong token")
+					}
+				}
+			})
+		}
+	}
+}

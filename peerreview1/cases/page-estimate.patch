@@ -1,0 +1,48 @@
+--- a/sidecar_go_app_engine_test.go
++++ b/sidecar_go_app_engine_test.go
+@@ -22,7 +22,9 @@
+
+ // An app whose web view is this test: page answers the messages that the sdk sends, on one goroutine as a page does.
+ type testingGoAppHost struct {
+-	page func(engine *testingGoAppEngine, head *goAppMessageHead, content []byte)
++	// A test can hold the ready event until the first size read completes.
++	announceReady <-chan struct{}
++	page          func(engine *testingGoAppEngine, head *goAppMessageHead, content []byte)
+ 	// said by the page as it opens
+ 	toolsByteCount int64
+ 	// of an app that came without the compiler
+@@ -48,6 +50,14 @@
+ 	engine := &testingGoAppEngine{listener: listener, messages: make(chan []byte, 256), closed: make(chan struct{})}
+ 	self.pageBytes, self.toolchain, self.engine = page, toolchain, engine
+ 	go func() {
++		if self.announceReady != nil {
++			select {
++			case <-self.announceReady:
++			case <-engine.closed:
++				listener.Ended(goAppEngineClosed)
++				return
++			}
++		}
+ 		engine.say(&goAppMessageHead{Type: "ready", Version: goAppEngineVersion, ToolsByteCount: self.toolsByteCount}, nil)
+ 		for {
+ 			select {
+--- a/sidecar_go_app_build_test.go
++++ b/sidecar_go_app_build_test.go
+@@ -306,7 +306,8 @@
+ 		{name: "end", head: end, body: endBody},
+ 	}}
+ 	asked := map[string]int{}
+-	host := &testingGoAppHost{toolsByteCount: 7, page: driver.page(t, testingGoAppToolPage(t, asked))}
++	announceReady := make(chan struct{})
++	host := &testingGoAppHost{announceReady: announceReady, toolsByteCount: 7, page: driver.page(t, testingGoAppToolPage(t, asked))}
+ 	changed := make(chan struct{}, 1)
+ 	openCount := 0
+ 	builder := newGoAppPageBuilder(newGoAppTools(host, time.Hour), func(ctx context.Context) (sidecar.FetchSession, error) {
+@@ -318,6 +319,7 @@
+ 	if _, toolsByteCount := builder.GoAppToolchain(); 0 <= toolsByteCount {
+ 		t.Errorf("%d bytes to come before anybody knows", toolsByteCount)
+ 	}
++	close(announceReady)
+ 	select {
+ 	case <-changed:
+ 	case <-time.After(10 * time.Second):

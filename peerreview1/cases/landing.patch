@@ -1,0 +1,31 @@
+--- a/ur.io/react/src/pages/standalone/teamAnswerContract.js
++++ b/ur.io/react/src/pages/standalone/teamAnswerContract.js
+@@ -11,7 +11,7 @@
+
+ const destinations = Object.freeze({
+   general: "/security#create-a-team", product: "/security#create-a-team",
+-  dev: "/cli", ops: "/cli#network-title", security: "/security", labs: "/security#where-your-words-go",
++  dev: "/cli", ops: "/cli#tools-network-title", security: "/security", labs: "/security#where-your-words-go",
+ });
+
+ // These campaign landings are web pages on every platform. Never put the
+--- a/ur.io/react/tests/team-answer.test.mjs
++++ b/ur.io/react/tests/team-answer.test.mjs
+@@ -126,7 +126,7 @@
+   assert.match(security, /<WhereWordsGo \/>[\s\S]*id="create-a-team"[\s\S]*data-security-create-team/);
+   assert.match(disclosure, /id="where-your-words-go"/);
+   // the group "Your network" of the CLI page's tools, by its title
+-  assert.match(cli, /<h3 id=\{`\$\{id\}-title`\}>/);
++  assert.match(cli, /<h3 id=\{`tools-\$\{id\}-title`\}>/);
+   assert.match(read("../../astro/src/config/cli-page.js"), /id: "network",\n\s+title: "Your network"/);
+   assert.deepEqual(Object.keys(languages).sort(), ["ar", "de", "en", "es", "ru", "zh"]);
+   assert.equal(PERSONAL_READERS_VERIFIED, true);
+@@ -154,7 +154,7 @@
+       assert.ok(!result.open.includes(token));
+     }
+   }
+-  assert.equal(answerDestination("machines"), "/cli#network-title");
++  assert.equal(answerDestination("machines"), "/cli#tools-network-title");
+   assert.equal(answerDestination("security"), "/security");
+   assert.equal(answerDestination("labs", "ar"), "/security?lang=ar#where-your-words-go");
+   assert.equal(answerDestination("bill"), answerDestination("other"));

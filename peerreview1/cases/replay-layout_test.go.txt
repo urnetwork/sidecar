@@ -1,0 +1,32 @@
+// Copy as replay_layout_test.go into the Sidecar root. No external data.
+// Checks the simulated layout against the entries constructed by the Go fixture.
+package sidecar
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
+	"google.golang.org/protobuf/proto"
+)
+
+func TestReviewReplayLayout(t *testing.T) {
+	net := newTestConfigLongLog(t, 1_000, 200)
+	var bases []uint64
+	for i, b := range net.entries {
+		entry := new(bridge.AuthEntry)
+		if err := proto.Unmarshal(b, entry); err != nil {
+			t.Fatal(err)
+		}
+		if entry.GetN() != uint64(i+1) {
+			t.Fatalf("entry number at %d", i)
+		}
+		if entry.GetKind() == bridge.AuthEntryKindBase {
+			bases = append(bases, entry.GetN())
+		}
+	}
+	t.Logf("requested 1000, entries %d, bases %v", len(net.entries), bases)
+	if len(net.entries) != 1_001 || !slices.Equal(bases, []uint64{1, 500, 1001}) {
+		t.Fatal("fixture does not match the counting model")
+	}
+}

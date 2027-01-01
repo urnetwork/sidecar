@@ -1,0 +1,43 @@
+--- a/harness_enclave_link_test.go
++++ b/harness_enclave_link_test.go
+@@ -14,6 +14,7 @@
+ 	"net"
+ 	"os"
+ 	"slices"
++	"sync"
+ 	"sync/atomic"
+ 	"testing"
+ 	"time"
+@@ -31,6 +32,8 @@
+ 	record  *testLinkRecord
+ 	// how often the enclave checked whose a connection is, several times for each: none was made where it is 0
+ 	dials atomic.Int32
++	unique atomic.Int32
++	seen sync.Map
+ }
+
+ func newTestEnclaveLinkWorld(t *testing.T) *testEnclaveLinkWorld {
+@@ -40,6 +43,7 @@
+ 	testHarnessManagementHost(t, world.devices, false)
+ 	flow := world.devices.server.flow
+ 	world.devices.server.flow = func(ctx context.Context, conn net.Conn) (Id, AclSubject, error) {
++		if _, loaded := world.seen.LoadOrStore(conn, true); !loaded { world.unique.Add(1) }
+ 		world.dials.Add(1)
+ 		return flow(ctx, conn)
+ 	}
+@@ -381,6 +385,7 @@
+ 		t.Fatalf("the person's own list: %+v, %v", list, err)
+ 	}
+ 	dials := world.dials.Load()
++	unique := world.unique.Load()
+ 	process, err := SystemProcessTable().Process(os.Getpid())
+ 	if err != nil {
+ 		t.Fatal(err)
+@@ -401,6 +406,7 @@
+ 	}, true, nil); err == nil {
+ 		t.Error("an agent's program has the card of a file in the enclave")
+ 	}
++	if added := world.unique.Load()-unique; added!=0 { t.Errorf("observed %d additional connections",added) }
+ 	if count := world.dials.Load(); count != dials {
+ 		t.Errorf("an agent's program gave the enclave %d links", count-dials)
+ 	}
