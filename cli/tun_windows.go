@@ -135,9 +135,10 @@ type urTunWindowsAdapter struct {
 	// its IANA interface type
 	interfaceType uint32
 	// the interface metrics, which a route's own adds to
-	metric4   uint32
-	metric6   uint32
-	addresses []netip.Addr
+	metric4 uint32
+	metric6 uint32
+	// each with the length of the range that the adapter has joined with it
+	addresses []netip.Prefix
 	gateways  []netip.Addr
 	resolvers []netip.Addr
 }
@@ -580,7 +581,7 @@ func (self *urTunWindowsIphlpapi) Adapters() ([]urTunWindowsAdapter, error) {
 		}
 		for unicast := entry.FirstUnicastAddress; unicast != nil; unicast = unicast.Next {
 			if address, ok := urTunWindowsSocketAddress(unicast.Address); ok {
-				adapter.addresses = append(adapter.addresses, address)
+				adapter.addresses = append(adapter.addresses, netip.PrefixFrom(address, int(unicast.OnLinkPrefixLength)))
 			}
 		}
 		for gateway := entry.FirstGatewayAddress; gateway != nil; gateway = gateway.Next {

@@ -307,16 +307,26 @@ func (self *windowsSystem) table() ([]heldRoute, error) {
 		return nil, err
 	}
 	defer windows.FreeMibTable(unsafe.Pointer(routes))
+	var addresses *windows.MibUnicastIpAddressTable
+	if err := windows.GetUnicastIpAddressTable(windows.AF_UNSPEC, &addresses); err != nil {
+		return nil, err
+	}
+	defer windows.FreeMibTable(unsafe.Pointer(addresses))
+	own := map[uint64][]netip.Addr{}
+	for _, row := range unsafe.Slice(&addresses.Table[0], addresses.NumEntries) {
+		own[row.InterfaceLuid] = append(own[row.InterfaceLuid], addressOf((*windows.RawSockaddrInet)(unsafe.Pointer(&row.Address))))
+	}
 	held := []heldRoute{}
 	for _, row := range routes.Rows() {
 		to, err := addressOf(&row.DestinationPrefix.Prefix).Prefix(int(row.DestinationPrefix.PrefixLength))
 		if err != nil || row.Loopback != 0 {
 			continue
 		}
-		read := heldRoute{route: route{To: to, Luid: row.InterfaceLuid}, metric: row.Metric, foreign: row.Metric != 0 || row.Protocol != windows.MIB_IPPROTO_NETMGMT}
+		read := heldRoute{route: route{To: to, Luid: row.InterfaceLuid}, metric: row.Metric, foreign: row.Metric != 0 || row.Protocol != windows.MIB_IPPROTO_NETMGMT, interfaceType: typeOf(row.InterfaceLuid)}
 		if gateway := addressOf(&row.NextHop); !gateway.IsUnspecified() {
 			read.Gateway = gateway
 		}
+		read.joined = tunhelper.NewCardRoute(read.Luid, to, read.Gateway, own[row.InterfaceLuid]...).Joined
 		if of := halves[half{luid: row.InterfaceLuid, family: row.DestinationPrefix.Prefix.Family}]; of != nil {
 			read.metric += of.Metric
 			read.connected = of.Connected != 0
@@ -324,6 +334,11 @@ func (self *windowsSystem) table() ([]heldRoute, error) {
 		held = append(held, read)
 	}
 	return held, nil
+}
+
+// An interface's type, which is in the highest 16 bits of its number.
+func typeOf(luid uint64) uint32 {
+	return uint32(luid >> 48)
 }
 
 // Opens or makes a key that is gone after a restart, however this program ends. In a transaction, 0 for none, nobody else

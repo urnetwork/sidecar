@@ -333,11 +333,11 @@ func newTestUpdateWorld(t *testing.T, running string) *testUpdateWorld {
 		now:        func() time.Time { return world.clock },
 		euid:       func() int { return world.euid },
 		executable: func() (string, error) { return world.executable() },
-		lookPath: func(name string) (string, error) {
-			if world.runner.tools[name] {
+		tool: func(name string) (string, error) {
+			if world.runner.tools[name] || slices.Contains([]string{"sudo", "true", "install", "cp", "chmod", "tar", "ln", "mv", "rm"}, name) {
 				return "/usr/bin/" + name, nil
 			}
-			return "", exec.ErrNotFound
+			return "", os.ErrNotExist
 		},
 		run:            world.runner.run,
 		stateDirectory: func(cli *urCli) (string, error) { return world.state, nil },
@@ -564,7 +564,7 @@ type testUpdateRunner struct {
 	sudoAsksPassword bool
 	// the commands that fail once, as tar does on a full disk
 	failWords map[string]bool
-	// the tools on PATH
+	// the package tools that the system has
 	tools map[string]bool
 	// the owner each package tool names for a path, "name\tvendor", none where empty
 	dpkgOwner   string
@@ -578,10 +578,30 @@ type testUpdateRunner struct {
 	before func(words []string)
 }
 
+// argv with the names of testSystemToolsAt's tools in place of their paths. A command of sudo's has to have its path.
+func testSystemToolNames(t *testing.T, argv []string) []string {
+	t.Helper()
+	names := slices.Clone(argv)
+	command := 0
+	if filepath.Base(argv[0]) == "sudo" {
+		command = 1
+		if argv[1] == "-n" {
+			command = 2
+		}
+		if !filepath.IsAbs(argv[0]) || !filepath.IsAbs(argv[command]) {
+			t.Errorf("a program is left to a search: %q", argv)
+		}
+		names[0] = "sudo"
+	}
+	names[command] = strings.TrimPrefix(argv[command], "/usr/bin/")
+	return names
+}
+
 func (self *testUpdateRunner) run(ctx context.Context, argv []string) ([]byte, error) {
 	self.stateLock.Lock()
 	self.calls = append(self.calls, slices.Clone(argv))
 	self.stateLock.Unlock()
+	argv = testSystemToolNames(self.t, argv)
 	if argv[0] != "sudo" {
 		return self.runAsPerson(ctx, argv)
 	}
@@ -674,7 +694,7 @@ func (self *testUpdateRunner) sudoSteps() []string {
 	defer self.stateLock.Unlock()
 	steps := []string{}
 	for _, call := range self.calls {
-		if call[0] != "sudo" || slices.Equal(call[1:], []string{"-n", "true"}) {
+		if call[0] != "/usr/bin/sudo" || slices.Equal(call[1:], []string{"-n", "/usr/bin/true"}) {
 			continue
 		}
 		steps = append(steps, urUpdateQuote(call))
@@ -697,11 +717,11 @@ func (self *testUpdateRunner) checkNamed(t *testing.T, preview string) {
 	calls := slices.Clone(self.calls[self.markIndex:])
 	self.stateLock.Unlock()
 	for _, call := range calls {
-		if call[0] != "sudo" || slices.Equal(call[1:], []string{"-n", "true"}) {
+		if call[0] != "/usr/bin/sudo" || slices.Equal(call[1:], []string{"-n", "/usr/bin/true"}) {
 			continue
 		}
 		step := urUpdateQuote(call)
-		named := strings.Replace(step, "sudo -n ", "sudo ", 1)
+		named := strings.Replace(step, "/sudo -n ", "/sudo ", 1)
 		if !strings.Contains(preview, "    "+named+"\n") {
 			t.Errorf("sudo ran %q, which the preview did not name:\n%s", step, preview)
 		}

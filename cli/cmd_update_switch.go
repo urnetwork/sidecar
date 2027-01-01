@@ -44,7 +44,7 @@ import (
 
 // One step of an update: a root step run through sudo, or one of ur's own, run as the person.
 type urUpdateStep struct {
-	// The command after sudo, as it runs.
+	// The command after sudo, as it runs: fullPaths gives it its full path before it is shown.
 	argv []string
 	// ur's own step: its line in the preview, and what it does.
 	own   string
@@ -108,6 +108,24 @@ func urUpdateQuote(argv []string) string {
 	return strings.Join(words, " ")
 }
 
+// Gives the root steps of each group their programs' full paths, and answers sudo's, for the preview and the run alike.
+func (self *urUpdater) fullPaths(groups ...[]*urUpdateStep) ([]string, error) {
+	sudo, err := self.host.tool("sudo")
+	if err != nil {
+		return nil, err
+	}
+	for _, step := range slices.Concat(groups...) {
+		// a step that two groups share has its path already
+		if step.check != nil || filepath.IsAbs(step.argv[0]) {
+			continue
+		}
+		if step.argv[0], err = self.host.tool(step.argv[0]); err != nil {
+			return nil, err
+		}
+	}
+	return []string{sudo}, nil
+}
+
 // The preview's line for step, with the sudo words it runs under.
 func urUpdateStepLine(sudo []string, step *urUpdateStep) string {
 	if step.check != nil {
@@ -144,9 +162,9 @@ func (self *urUpdater) runCountedSteps(ctx context.Context, sudo []string, steps
 }
 
 // Asks the person, after the preview: with a terminal, question on it, No by default; with --yes, yes, and with no
-// terminal only where sudo -n needs no password. Answers whether to go on and the sudo words the steps run under.
-// With neither a terminal nor --yes, nothing changes, and ur says so.
-func (self *urUpdater) approve(ctx context.Context, question string, yes bool) (bool, []string, error) {
+// terminal only where sudo -n needs no password. Answers whether to go on and the sudo words the steps run under, sudo's
+// own or those with -n. With neither a terminal nor --yes, nothing changes, and ur says so.
+func (self *urUpdater) approve(ctx context.Context, sudo []string, question string, yes bool) (bool, []string, error) {
 	terminal := false
 	if tty, err := self.cli.openTty(); err == nil {
 		terminal = true
@@ -157,13 +175,18 @@ func (self *urUpdater) approve(ctx context.Context, question string, yes bool) (
 		return false, nil, nil
 	}
 	if !terminal {
-		if _, err := self.host.run(ctx, []string{"sudo", "-n", "true"}); err != nil {
+		nothing, err := self.host.tool("true")
+		if err != nil {
+			return false, nil, err
+		}
+		silent := append(slices.Clone(sudo), "-n")
+		if _, err := self.host.run(ctx, append(slices.Clone(silent), nothing)); err != nil {
 			return false, nil, errors.New("refused: with no terminal, ur update --yes goes on only where sudo -n needs no password, and here sudo asks for one")
 		}
-		return true, []string{"sudo", "-n"}, nil
+		return true, silent, nil
 	}
 	if yes {
-		return true, []string{"sudo"}, nil
+		return true, sudo, nil
 	}
 	approved, err := confirmOnTty(self.cli, question)
 	if err != nil {
@@ -172,16 +195,13 @@ func (self *urUpdater) approve(ctx context.Context, question string, yes bool) (
 	if !approved {
 		self.cli.printf("Nothing changed.\n")
 	}
-	return approved, []string{"sudo"}, nil
+	return approved, sudo, nil
 }
-
-// The sudo words a preview shows before the answer is known: a terminal's.
-var urUpdatePreviewSudo = []string{"sudo"}
 
 // Prints the preview (DESIGN-UI.md CN21, in §45.8's words until its mock lands): what changes, every step sudo runs,
 // the self-test, and the steps sudo runs instead when a step or the self-test fails, so nothing runs as root that the
-// preview did not name.
-func (self *urUpdater) printPreview(install *urUpdateInstall, result *urUpdateCheckResult, changes []string, steps []*urUpdateStep, selfTest string, failSteps []*urUpdateStep) {
+// preview did not name. sudo is a terminal's, before the answer is known.
+func (self *urUpdater) printPreview(install *urUpdateInstall, result *urUpdateCheckResult, changes []string, sudo []string, steps []*urUpdateStep, selfTest string, failSteps []*urUpdateStep) {
 	self.cli.printf("Update ur %s to %s\n", result.running.text, result.version.text)
 	self.cli.printf("  how it came    %s\n", install.who)
 	self.cli.printf("  signed         signed by both release keys, %s\n", result.statement.Signed.UTC().Format(time.DateOnly))
@@ -194,7 +214,7 @@ func (self *urUpdater) printPreview(install *urUpdateInstall, result *urUpdateCh
 	}
 	self.cli.printf("  sudo runs, each as it will run:\n")
 	for _, step := range steps {
-		self.cli.printf("    %s\n", urUpdateStepLine(urUpdatePreviewSudo, step))
+		self.cli.printf("    %s\n", urUpdateStepLine(sudo, step))
 	}
 	if selfTest != "" {
 		self.cli.printf("  then           %s\n", selfTest)
@@ -202,7 +222,7 @@ func (self *urUpdater) printPreview(install *urUpdateInstall, result *urUpdateCh
 	if 0 < len(failSteps) {
 		self.cli.printf("  if a step or the self-test fails, sudo runs instead:\n")
 		for _, step := range failSteps {
-			self.cli.printf("    %s\n", urUpdateStepLine(urUpdatePreviewSudo, step))
+			self.cli.printf("    %s\n", urUpdateStepLine(sudo, step))
 		}
 	}
 	self.cli.printf("  daemons        %s\n", self.host.daemonsLine(result.running.text, result.version.text))
@@ -403,6 +423,10 @@ func (self *urUpdater) updateScript(ctx context.Context, install *urUpdateInstal
 	}
 	clean = append(clean, urUpdateSudoStep("rm", "-f", incoming))
 
+	sudo, err := self.fullPaths(before, switchSteps, back, undo, clean)
+	if err != nil {
+		return err
+	}
 	changes := []string{
 		fmt.Sprintf("a new release folder, %s, and the link %s moved to it in one rename", folder, link),
 		fmt.Sprintf("%s's folder is kept, to go back to", install.current),
@@ -415,7 +439,7 @@ func (self *urUpdater) updateScript(ctx context.Context, install *urUpdateInstal
 	failSteps := slices.Concat(back, undo)
 	if dryRun {
 		self.cli.printf("ur fetches %s from the release, stopped past its listed %s, and checks it against the signed sums, as you.\n", archive, urUpdateByteCount(size))
-		self.printPreview(install, result, changes, steps, selfTest, failSteps)
+		self.printPreview(install, result, changes, sudo, steps, selfTest, failSteps)
 		self.cli.printf("Nothing was done (--dry-run).\n")
 		return nil
 	}
@@ -429,8 +453,8 @@ func (self *urUpdater) updateScript(ctx context.Context, install *urUpdateInstal
 		os.Remove(cached)
 		return err
 	}
-	self.printPreview(install, result, changes, steps, selfTest, failSteps)
-	approved, sudo, err := self.approve(ctx, fmt.Sprintf("Update ur %s to %s?", install.current, version), yes)
+	self.printPreview(install, result, changes, sudo, steps, selfTest, failSteps)
+	approved, sudo, err := self.approve(ctx, sudo, fmt.Sprintf("Update ur %s to %s?", install.current, version), yes)
 	if err != nil || !approved {
 		return err
 	}
@@ -554,15 +578,19 @@ func (self *urUpdater) rollback(ctx context.Context, install *urUpdateInstall, y
 		urUpdateSudoStep("ln", "-sfn", target, twin),
 		urUpdateSudoStep("mv", "-f", twin, install.link),
 	}
+	sudo, err := self.fullPaths(steps)
+	if err != nil {
+		return err
+	}
 	self.cli.printf("Roll ur %s back to %s\n", install.current, previous)
 	self.cli.printf("  how it came    %s\n", install.who)
 	self.cli.printf("  what changes   the link %s moved back to %s's folder in one rename; %s's folder stays\n", install.link, previous, install.current)
 	self.cli.printf("  sudo runs, each as it will run:\n")
 	for _, step := range steps {
-		self.cli.printf("    %s\n", urUpdateStepLine(urUpdatePreviewSudo, step))
+		self.cli.printf("    %s\n", urUpdateStepLine(sudo, step))
 	}
 	self.cli.printf("  the floor stays, so the next ur update offers the newer release again\n")
-	approved, sudo, err := self.approve(ctx, fmt.Sprintf("Roll ur %s back to %s?", install.current, previous), yes)
+	approved, sudo, err := self.approve(ctx, sudo, fmt.Sprintf("Roll ur %s back to %s?", install.current, previous), yes)
 	if err != nil || !approved {
 		return err
 	}

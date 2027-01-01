@@ -70,9 +70,9 @@ func TestUpdateScriptInstallUpdatesAfterOneYes(t *testing.T) {
 		"Update ur " + testUpdateOld + " to " + testUpdateNew,
 		"how it came    a script install",
 		"signed by both release keys, 2026-12-10",
-		"sudo cp -P " + filepath.Join(world.cache, testUpdateArchiveName(testUpdateNew)),
-		"sudo chmod 0644 " + filepath.Join(world.settings.ScriptLibDirectory, ".incoming", testUpdateArchiveName(testUpdateNew)),
-		"sudo mv -f " + filepath.Join(world.settings.ScriptBinDirectory, ".ur.new") + " " + filepath.Join(world.settings.ScriptBinDirectory, "ur"),
+		"/usr/bin/sudo /usr/bin/cp -P " + filepath.Join(world.cache, testUpdateArchiveName(testUpdateNew)),
+		"/usr/bin/sudo /usr/bin/chmod 0644 " + filepath.Join(world.settings.ScriptLibDirectory, ".incoming", testUpdateArchiveName(testUpdateNew)),
+		"/usr/bin/sudo /usr/bin/mv -f " + filepath.Join(world.settings.ScriptBinDirectory, ".ur.new") + " " + filepath.Join(world.settings.ScriptBinDirectory, "ur"),
 		"daemons        each of your daemons keeps " + testUpdateOld + " until its next idle minute, then restarts on " + testUpdateNew,
 		"release notes  " + world.github.server.URL + "/releases/tag/v" + testUpdateNew,
 		"ur is " + testUpdateNew + " now",
@@ -372,7 +372,7 @@ func TestUpdateCtrlCGoesBack(t *testing.T) {
 		link := filepath.Join(world.settings.ScriptBinDirectory, "ur")
 		pressed := 0
 		world.host.run = func(runCtx context.Context, argv []string) ([]byte, error) {
-			if pressed == 0 && (at == "the self-test" && argv[0] == link || at == "the unpack" && slices.Contains(argv, "tar")) {
+			if pressed == 0 && (at == "the self-test" && argv[0] == link || at == "the unpack" && slices.Contains(argv, "/usr/bin/tar")) {
 				pressed += 1
 				cancel()
 			}
@@ -426,7 +426,7 @@ func TestUpdateCtrlCAtTheFirstPasswordAsksForNoOther(t *testing.T) {
 		defer cancel()
 		asked := 0
 		world.host.run = func(runCtx context.Context, argv []string) ([]byte, error) {
-			if argv[0] != "sudo" {
+			if filepath.Base(argv[0]) != "sudo" {
 				return world.runner.run(runCtx, argv)
 			}
 			asked += 1
@@ -451,7 +451,7 @@ func TestUpdateRollbackCutOffAfterItsRenameSaysSo(t *testing.T) {
 	world.installScript(testUpdateOld)
 	world.host.run = func(runCtx context.Context, argv []string) ([]byte, error) {
 		output, err := world.runner.run(runCtx, argv)
-		if err == nil && argv[0] == "sudo" && slices.Contains(argv, "mv") {
+		if err == nil && filepath.Base(argv[0]) == "sudo" && slices.Contains(argv, "/usr/bin/mv") {
 			return output, errors.New("signal: interrupt")
 		}
 		return output, err
@@ -712,7 +712,7 @@ func TestUpdatePackageInstallsThroughTheirManagers(t *testing.T) {
 		copied := filepath.Join(world.settings.PackageCacheDirectory, testCase.file)
 		want := append(testCase.want, copied)
 		code, stdout, stderr := world.update(&testTty{lines: []string{"y"}})
-		if code != urExitOk || !strings.Contains(stdout, "    sudo "+urUpdateQuote(want)+"\n") {
+		if code != urExitOk || !strings.Contains(stdout, "    /usr/bin/sudo /usr/bin/"+urUpdateQuote(want)+"\n") {
 			t.Errorf("%s: %d %q %q", testCase.name, code, stdout, stderr)
 			continue
 		}
@@ -847,7 +847,7 @@ func TestUpdateOnlyThePersonUpdates(t *testing.T) {
 		t.Fatalf("--yes where sudo -n passes: %d %q %q", code, stdout, stderr)
 	}
 	for _, step := range world.runner.sudoSteps() {
-		if !strings.HasPrefix(step, "sudo -n ") {
+		if !strings.HasPrefix(step, "/usr/bin/sudo -n ") {
 			t.Fatalf("with no terminal sudo ran %q", step)
 		}
 	}

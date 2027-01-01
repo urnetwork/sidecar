@@ -29,6 +29,14 @@ var (
 // A route wider than this is some program's default route, whole or in parts, and reserves nothing.
 const reservingBitCount = 8
 
+// The kinds of interface that VPNs have, in the numbers of <ipifcons.h>: a modem's or a call, one that a program makes, and
+// one inside another network.
+const (
+	interfacePpp     = 23
+	interfaceVirtual = 53
+	interfaceTunnel  = 131
+)
+
 // What goes where: into the tunnel, or, with a gateway, the computer's own way.
 type route struct {
 	To      netip.Prefix `json:"to"`
@@ -45,6 +53,14 @@ type heldRoute struct {
 	foreign bool
 	// Whether its interface has a network now.
 	connected bool
+	// What its interface is.
+	interfaceType uint32
+	// Whether it is its interface's own network, in which the computer has an address.
+	joined bool
+}
+
+func (self *heldRoute) ofVpnKind() bool {
+	return slices.Contains([]uint32{interfacePpp, interfaceVirtual, interfaceTunnel}, self.interfaceType)
 }
 
 // An open tunnel and what is on.
@@ -180,15 +196,37 @@ func (self *tunnel) set(wanted *tunhelper.Set) *tunhelper.Done {
 		}
 		return done
 	}
-	self.setAddresses(wanted.Addresses, held, done)
+	networks := self.networks(held)
+	beats := func(other heldRoute) bool { return slices.Contains(networks, other) }
+	self.setAddresses(wanted.Addresses, func(address netip.Addr) bool {
+		to := netip.PrefixFrom(address, address.BitLen())
+		return self.takenByOther(held, to, func(other heldRoute) bool {
+			// what a local network handed out keeps none of the network's own addresses off
+			return wanted.IsOwn(to) && !other.joined && beats(other)
+		})
+	}, done)
+	cards := []tunhelper.CardRoute{}
+	for _, other := range networks {
+		cards = append(cards, tunhelper.CardRoute{Card: other.Luid, To: other.To, Router: other.Gateway, Joined: other.joined})
+	}
+	beside := wanted.Beside(cards)
+	// of two routes for a single address Windows takes the one whose interface costs less, which may be theirs
+	halves, singles := beside.Halves()
 	routes := []route{}
 	for _, to := range wanted.Routes {
-		if self.takenByOther(held, to) {
+		if slices.Contains(beside.Left, to) ||
+			self.takenByOther(held, to, func(other heldRoute) bool { return wanted.IsOwn(to) && beats(other) }) {
 			done.LeftCount += 1
-			continue
+		} else if !slices.Contains(beside.HandedOut, to) {
+			routes = append(routes, route{To: to, Luid: self.luid})
 		}
-		routes = append(routes, route{To: to, Luid: self.luid})
 	}
+	for _, half := range halves {
+		if one := (route{To: half, Luid: self.luid}); !slices.Contains(routes, one) {
+			routes = append(routes, one)
+		}
+	}
+	done.LeftCount += beside.PartCount + len(singles)
 	if wanted.DefaultTraffic && self.release != nil {
 		self.setDefault(routes, held, wanted, done)
 	} else {
@@ -196,8 +234,44 @@ func (self *tunnel) set(wanted *tunhelper.Set) *tunhelper.Done {
 	}
 	self.repairing = (self.confirmed || self.repairing) && done.DefaultTraffic == tunhelper.DefaultRefused
 	self.confirmed = done.DefaultTraffic == tunhelper.DefaultOn
-	done.Names = self.setNames(wanted.Zones, wanted.Resolver)
+	zones := wanted.Zones
+	if !self.leads(held, wanted.Resolver) {
+		// whoever has the resolver's address would be asked for the names, and answer them
+		zones = nil
+	}
+	done.Names = self.setNames(zones, wanted.Resolver) && len(zones) == len(wanted.Zones)
 	return done
+}
+
+// The routes of the computer's networks, without this tunnel's ways round it. A modem's interface is of a VPN's kind and
+// yet the computer's one way out: it is a network where no network has a default route.
+func (self *tunnel) networks(held []heldRoute) []heldRoute {
+	others := slices.DeleteFunc(slices.Clone(held), func(other heldRoute) bool {
+		return other.Luid == self.luid || slices.Contains(self.routes, other.route)
+	})
+	isDefault := func(other heldRoute) bool { return other.To.Addr().Is4() && other.To.Bits() == 0 }
+	hasNetworkDefault := slices.ContainsFunc(others, func(other heldRoute) bool { return isDefault(other) && !other.ofVpnKind() })
+	return slices.DeleteFunc(slices.Clone(others), func(other heldRoute) bool {
+		return other.ofVpnKind() && (hasNetworkDefault || !slices.ContainsFunc(others, func(same heldRoute) bool {
+			return same.Luid == other.Luid && isDefault(same)
+		}))
+	})
+}
+
+// Whether what goes to address goes into the tunnel, beside what other interfaces held before.
+func (self *tunnel) leads(held []heldRoute, address netip.Addr) bool {
+	ours, others := []netip.Prefix{}, []netip.Prefix{}
+	for _, one := range self.routes {
+		if one.Luid == self.luid {
+			ours = append(ours, one.To)
+		}
+	}
+	for _, other := range held {
+		if other.Luid != self.luid {
+			others = append(others, other.To)
+		}
+	}
+	return tunhelper.Leads(address, ours, others)
 }
 
 // Puts routes on, and with them everything else of the computer's traffic, or none of that and why.
@@ -288,15 +362,17 @@ func (self *tunnel) ownDefault(held []heldRoute, ipv4 bool) route {
 	return best.route
 }
 
-// Whether another interface has to, or a range around it, so that it is left to that one.
-func (self *tunnel) takenByOther(held []heldRoute, to netip.Prefix) bool {
-	if sharedSpace.Bits() <= to.Bits() && sharedSpace.Contains(to.Addr()) {
-		// the network's own addresses may lie in a carrier's range: only the very same route is another's
-		return slices.ContainsFunc(held, func(other heldRoute) bool { return other.Luid != self.luid && other.To == to })
-	}
+// Whether another interface has to, or a range around it, so that it is left to that one. What beats says has no say.
+func (self *tunnel) takenByOther(held []heldRoute, to netip.Prefix, beats func(heldRoute) bool) bool {
 	return slices.ContainsFunc(held, func(other heldRoute) bool {
-		return other.Luid != self.luid && reservingBitCount <= other.To.Bits() && other.To.Bits() <= to.Bits() &&
-			other.To.Contains(to.Addr())
+		if other.Luid == self.luid || beats(other) {
+			return false
+		}
+		if sharedSpace.Bits() <= to.Bits() && sharedSpace.Contains(to.Addr()) {
+			// the network's own addresses may lie in a carrier's range: only the very same route is another's
+			return other.To == to
+		}
+		return reservingBitCount <= other.To.Bits() && other.To.Bits() <= to.Bits() && other.To.Contains(to.Addr())
 	})
 }
 
@@ -396,9 +472,9 @@ func (self *tunnel) remember(routes []route) error {
 	return self.helper.system.remember(self.number, outside)
 }
 
-// Puts exactly wanted on the tunnel, but an address that lies where another interface reaches, which would take that
-// host's place.
-func (self *tunnel) setAddresses(wanted []netip.Addr, held []heldRoute, done *tunhelper.Done) {
+// Puts exactly wanted on the tunnel, but an address that is taken: one that lies where another interface reaches would take
+// that host's place.
+func (self *tunnel) setAddresses(wanted []netip.Addr, taken func(netip.Addr) bool, done *tunhelper.Done) {
 	refuse := func(address netip.Addr, err error) {
 		done.FailedCount += 1
 		done.Refuse(tunhelper.ChangeAddress, address.Is6(), err)
@@ -419,7 +495,7 @@ func (self *tunnel) setAddresses(wanted []netip.Addr, held []heldRoute, done *tu
 			continue
 		}
 		err := error(syscall.EADDRINUSE)
-		if !self.takenByOther(held, netip.PrefixFrom(address, address.BitLen())) {
+		if !taken(address) {
 			err = self.helper.system.address(self.luid, address, true)
 		}
 		if err != nil {

@@ -150,6 +150,10 @@ func urTunHelperCall(sid string, open bool, settings *urTunSettings) (*urTunHelp
 		}
 		return nil, nil, fmt.Errorf("Windows opened no tunnel: %w", windows.Errno(welcome.Errno))
 	}
+	if open && welcome.Build < tunhelper.OldestBuild {
+		packets.Close()
+		return nil, nil, errUrTunHelperOld
+	}
 	pipe.SetReadDeadline(time.Time{})
 	return packets, welcome, nil
 }

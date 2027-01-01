@@ -62,6 +62,10 @@ type testTunInterface struct {
 	resolverSets int
 	conflicts    []netip.Prefix
 	closeCount   int
+	// the network's own ranges, those that the last routes went on with, and whether others have other routes in them since
+	own        []netip.Prefix
+	routesOwn  []netip.Prefix
+	ownChanged bool
 	// whether the default route rides the device, and each SetExits asked
 	exits     bool
 	exitsSets []bool
@@ -135,9 +139,24 @@ func (self *testTunInterface) SetRoutes(routes []netip.Prefix) ([]netip.Prefix, 
 	conflicts := slices.DeleteFunc(slices.Clone(routes), func(route netip.Prefix) bool { return !slices.Contains(self.conflicts, route) })
 	self.routes = slices.DeleteFunc(slices.Clone(routes), func(route netip.Prefix) bool { return slices.Contains(conflicts, route) })
 	self.routeSets += 1
+	self.routesOwn = self.own
 	self.stateLock.Unlock()
 	self.announce("routes")
 	return conflicts, nil
+}
+
+func (self *testTunInterface) SetOwn(ranges []netip.Prefix) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.own = slices.Clone(ranges)
+}
+
+func (self *testTunInterface) OwnChanged() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	changed := self.ownChanged
+	self.ownChanged = false
+	return changed
 }
 
 func (self *testTunInterface) SetResolver(resolver netip.Addr, zones []string) (string, error) {
@@ -197,7 +216,11 @@ type testTunSystem struct {
 	stateLock sync.Mutex
 	opened    []string
 	local     []netip.Addr
+	owns      [][]netip.Prefix
+	loss      urTunLocalLoss
 	excludes  [][]netip.Addr
+	// runs once, as soon as a read has its answer
+	duringRead func()
 	// the watch's changed, once WatchLocal runs
 	changed chan func()
 }
@@ -229,11 +252,20 @@ func (self *testTunSystem) RoutedElsewhere(name string, prefix netip.Prefix) (st
 	return self.holder, nil
 }
 
-func (self *testTunSystem) LocalAddresses(name string, exclude []netip.Addr) ([]netip.Addr, error) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.excludes = append(self.excludes, slices.Clone(exclude))
-	return slices.Clone(self.local), nil
+func (self *testTunSystem) LocalAddresses(name string, own []netip.Prefix, exclude []netip.Addr) ([]netip.Addr, urTunLocalLoss, error) {
+	local, loss, during := func() ([]netip.Addr, urTunLocalLoss, func()) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.excludes = append(self.excludes, slices.Clone(exclude))
+		self.owns = append(self.owns, slices.Clone(own))
+		during := self.duringRead
+		self.duringRead = nil
+		return slices.Clone(self.local), self.loss, during
+	}()
+	if during != nil {
+		during()
+	}
+	return local, loss, nil
 }
 
 func (self *testTunSystem) WatchLocal(ctx context.Context, changed func()) error {
@@ -623,13 +655,17 @@ func TestTunSyncsAddressesRoutesAndNames(t *testing.T) {
 	tun, system, tunBridge, _, _ := startTestUrTun(t)
 	iface := system.iface
 	iface.stateLock.Lock()
-	addresses, routes, resolver, zones := iface.addresses, iface.routes, iface.resolver, iface.zones
+	addresses, routes, resolver, zones, own := iface.addresses, iface.routes, iface.resolver, iface.zones, iface.routesOwn
 	iface.stateLock.Unlock()
 	if !slices.Equal(addresses, []netip.Addr{netip.MustParseAddr("100.70.9.9")}) {
 		t.Fatalf("addresses %v", addresses)
 	}
 	if !slices.Equal(routes, tunBridge.Routes()) {
 		t.Fatalf("routes %v", routes)
+	}
+	// the interface knows which of them are the network's own
+	if !slices.Equal(own, []netip.Prefix{netip.MustParsePrefix("100.70.0.0/16")}) {
+		t.Fatalf("the network's own ranges are %v", own)
 	}
 	// the name zones and, since owner decision 778, the block's reverse zone (§12.9.1)
 	if resolver != netip.MustParseAddr("100.70.0.53") || !slices.Equal(zones, []string{"net.example", "70.100.in-addr.arpa"}) {
@@ -665,10 +701,14 @@ func TestTunFeedsLocalAddressesLeavingOutItsResolvers(t *testing.T) {
 		t.Fatalf("local sets %v", localSets)
 	}
 	system.stateLock.Lock()
-	excluded := slices.Clone(system.excludes)
+	excluded, owns := slices.Clone(system.excludes), slices.Clone(system.owns)
 	system.stateLock.Unlock()
 	if len(excluded) == 0 || !slices.Contains(excluded[0], netip.MustParseAddr("100.70.0.53")) {
 		t.Fatalf("excluded %v", excluded)
+	}
+	// and the platform hears which ranges are the network's own
+	if !slices.Contains(owns[0], netip.MustParsePrefix("100.70.0.0/16")) {
+		t.Fatalf("the network's own ranges %v", owns)
 	}
 	var changed func()
 	select {
@@ -688,6 +728,114 @@ func TestTunFeedsLocalAddressesLeavingOutItsResolvers(t *testing.T) {
 		netip.MustParseAddr("198.51.100.1")}) {
 		t.Fatalf("second set %v", localSets[1])
 	}
+}
+
+// A network that the computer joins while its addresses are read may be in that read without its router, or not at all. The
+// watch has heard of it by then, so the next read has both.
+func TestTunReadsAgainWhatComesDuringARead(t *testing.T) {
+	_, system, tunBridge, _, _ := startTestUrTun(t)
+	var changed func()
+	select {
+	case changed = <-system.changed:
+	case <-time.After(urTestTimeout):
+		t.Fatal("no watch")
+	}
+	// the start syncs twice, and each sync asks for a read of its own: none of them may be the one that finds the network
+	for syncCount := 0; syncCount < 2; {
+		select {
+		case event := <-system.iface.events:
+			if event == "synced" {
+				syncCount += 1
+			}
+		case <-time.After(urTestTimeout):
+			t.Fatal("no second sync")
+		}
+	}
+	joined := []netip.Addr{netip.MustParseAddr("192.0.2.10"), netip.MustParseAddr("203.0.113.1"), netip.MustParseAddr("203.0.113.5")}
+	asked := make(chan struct{})
+	func() {
+		system.stateLock.Lock()
+		defer system.stateLock.Unlock()
+		system.duringRead = func() {
+			<-asked
+			system.setLocal(joined)
+			changed()
+		}
+	}()
+	changed()
+	close(asked)
+	waitTunEvents(t, tunBridge.events, "the network that came during the read", func() bool {
+		localSets, _ := tunBridge.lastLocal()
+		return slices.Equal(localSets[len(localSets)-1], joined)
+	})
+}
+
+// ur tun says what the computer's own network loses, as it comes up and in its status, and only while the tunnel has the
+// addresses.
+func TestTunSaysWhatTheLocalNetworkLoses(t *testing.T) {
+	tun, system, tunBridge, _, _ := startTestUrTun(t)
+	if notes := tun.status().Notes; len(notes) != 0 {
+		t.Fatalf("notes %q", notes)
+	}
+	setRoutes := func(routes ...string) {
+		tunBridge.stateLock.Lock()
+		defer tunBridge.stateLock.Unlock()
+		tunBridge.routes = nil
+		for _, route := range routes {
+			tunBridge.routes = append(tunBridge.routes, netip.MustParsePrefix(route))
+		}
+	}
+	for _, c := range []struct {
+		name   string
+		loss   urTunLocalLoss
+		routes []string
+		want   string
+	}{
+		{"a DNS server", urTunLocalLoss{resolvers: []netip.Addr{netip.MustParseAddr("10.20.9.9")}}, []string{"10.20.0.0/16"}, "  note       This computer's DNS server, 10.20.9.9, has an address of your own network"},
+		{"a router", urTunLocalLoss{router: netip.MustParseAddr("10.20.0.53")}, []string{"10.20.0.0/16"}, "  note       This local network's router, 10.20.0.53, has an address of your own network"},
+		{"no route for it", urTunLocalLoss{resolvers: []netip.Addr{netip.MustParseAddr("10.20.9.9")}}, []string{"10.20.3.0/24"}, ""},
+	} {
+		system.stateLock.Lock()
+		system.loss = c.loss
+		system.stateLock.Unlock()
+		setRoutes(c.routes...)
+		if err := tun.sync(); err != nil {
+			t.Fatal(err)
+		}
+		tun.readLocal()
+		cli, stdout, _ := newTestUrCli("/nonexistent/socket")
+		printUrTunStatus(cli, tun.status())
+		if printed := stdout.String(); !strings.Contains(printed, c.want) || c.want == "" && strings.Contains(printed, "note") {
+			t.Errorf("%s:\n%s", c.name, printed)
+		}
+	}
+}
+
+// A network that hands out more routes at a renewal leaves the computer's addresses as they were. The next look at them has
+// the tun ask for its routes again all the same.
+func TestTunSyncsAgainOnceANetworkHandsOutMore(t *testing.T) {
+	_, system, _, _, _ := startTestUrTun(t)
+	var changed func()
+	select {
+	case changed = <-system.changed:
+	case <-time.After(urTestTimeout):
+		t.Fatal("no watch")
+	}
+	iface := system.iface
+	routeSets := func() (int, bool) {
+		iface.stateLock.Lock()
+		defer iface.stateLock.Unlock()
+		return iface.routeSets, iface.ownChanged
+	}
+	before, _ := routeSets()
+	iface.stateLock.Lock()
+	iface.ownChanged = true
+	iface.stateLock.Unlock()
+	changed()
+	waitTunEvents(t, iface.events, "the routes to be asked for again", func() bool {
+		count, waits := routeSets()
+		return before < count && !waits
+	})
 }
 
 // ur tun down's path: the device's configuration and the device go, the replies stop reaching it, the bridge's local

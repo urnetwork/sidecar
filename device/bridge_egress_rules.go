@@ -530,6 +530,13 @@ func bridgePublicUnicast(addr netip.Addr) bool {
 	return true
 }
 
+// Whether addr is no single host's: a multicast group's, or that of every host of the link. An exit takes answers from the
+// address alone that a packet went to, so none of these hosts would be heard.
+func bridgeManyHosts(addr netip.Addr) bool {
+	addr = addr.Unmap()
+	return addr.IsMulticast() || addr == netip.AddrFrom4([4]byte{255, 255, 255, 255})
+}
+
 // Rule 5's addresses.
 func bridgeRuleFiveAddress(addr netip.Addr) bool {
 	return addr.IsLoopback() || addr.IsLinkLocalUnicast() || addr.IsMulticast() || addr.IsUnspecified()
@@ -1061,7 +1068,7 @@ func (self *bridgePolicyState) resolve(
 		return deny
 	}
 	// rule 4
-	if allowAll {
+	if allowAll && !bridgeManyHosts(addr) {
 		return admit(connect.EgressVerdictPass, netip.AddrPort{}, []byte{BridgeRuleAllowAll}, nil, BridgeReachKindRoute)
 	}
 	// rule 5

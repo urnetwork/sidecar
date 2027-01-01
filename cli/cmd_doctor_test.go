@@ -50,7 +50,7 @@ func testUrDoctor(t *testing.T) (*urDoctor, *bytes.Buffer, *[]string) {
 	host.euid = func() int { return 501 }
 	host.executable = func() (string, error) { return target, nil }
 	host.stateDirectory = func(*urCli) (string, error) { return filepath.Join(home, "update"), nil }
-	host.lookPath = func(name string) (string, error) { return "", os.ErrNotExist }
+	host.tool = func(name string) (string, error) { return "", os.ErrNotExist }
 	host.run = func(ctx context.Context, command []string) ([]byte, error) {
 		calls = append(calls, strings.Join(command, " "))
 		if command[0] == "ssh" {
@@ -902,7 +902,7 @@ func TestDoctorNamesEachUr(t *testing.T) {
 		return ""
 	}
 	vendor, tools := "", []string{}
-	u.host.lookPath = func(name string) (string, error) {
+	u.host.tool = func(name string) (string, error) {
 		if slices.Contains(tools, name) {
 			return "/usr/bin/" + name, nil
 		}

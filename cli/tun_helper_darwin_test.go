@@ -60,6 +60,7 @@ func TestTunHelperAsksForAllThatIsWanted(t *testing.T) {
 	if err := iface.SetAddresses([]netip.Addr{address}); err != nil {
 		t.Fatal(err)
 	}
+	iface.SetOwn(testPrefixes("100.70.0.0/16"))
 	if left, err := iface.SetRoutes(testPrefixes("100.70.0.0/16")); len(left) != 0 || err != nil {
 		t.Fatalf("left %v, %v", left, err)
 	}
@@ -73,6 +74,7 @@ func TestTunHelperAsksForAllThatIsWanted(t *testing.T) {
 	want := &tunhelper.Set{
 		Addresses: []netip.Addr{address, netip.MustParseAddr("fd12::1")},
 		Routes:    testPrefixes("100.70.0.0/16", "fd12:0:0:1::/96"),
+		Own:       testPrefixes("100.70.0.0/16", "fd12:0:0:1::/96"),
 		Zones:     []string{"plum.ur.network", "70.100.in-addr.arpa"},
 		Resolver:  resolver,
 	}
@@ -273,6 +275,25 @@ func TestTunHelperTakesNoUrThatIsNotOurs(t *testing.T) {
 	opened, err := testTunHelperSystem(newTestDarwinWorld(t), helper).Open("ur-test", connect.DefaultTunnelMtu)
 	if opened != nil || !errors.Is(err, errUrTunHelperNotOurs) || !strings.Contains(err.Error(), "run its own ur tun helper install") {
 		t.Fatalf("%v %v", opened, err)
+	}
+}
+
+// The root cause of a tunnel that would have ended at its first set, with nobody told why: an earlier helper knows none of
+// the fields that this ur has. A later one knows them all.
+func TestTunHelperTooOldOpensNoTunnel(t *testing.T) {
+	for build, want := range map[int]error{tunhelper.OldestBuild - 1: errUrTunHelperOld, tunhelper.Build: nil, tunhelper.Build + 1: nil} {
+		helper := newTestTunHelper(t)
+		helper.build = build
+		opened, err := testTunHelperSystem(newTestDarwinWorld(t), helper).Open("ur-test", connect.DefaultTunnelMtu)
+		if !errors.Is(err, want) || (opened == nil) != (want != nil) {
+			t.Fatalf("build %d: %v %v", build, opened, err)
+		}
+		if want != nil && !strings.HasSuffix(err.Error(), "Run: ur tun helper install") {
+			t.Errorf("build %d: %v", build, err)
+		}
+		if opened != nil {
+			opened.Close()
+		}
 	}
 }
 

@@ -311,3 +311,17 @@ func parseRoute(message *routing.RouteMessage) (heldRoute, bool) {
 	}
 	return parsed, true
 }
+
+// A tunnel is an interface with one other end. The loopback one is neither a network's nor a tunnel.
+func (self *darwinKernel) links() ([]int, []int, error) {
+	networks, tunnels := []int{}, []int{}
+	interfaces, err := net.Interfaces()
+	for _, link := range interfaces {
+		if link.Flags&net.FlagPointToPoint != 0 {
+			tunnels = append(tunnels, link.Index)
+		} else if link.Flags&net.FlagLoopback == 0 {
+			networks = append(networks, link.Index)
+		}
+	}
+	return networks, tunnels, err
+}

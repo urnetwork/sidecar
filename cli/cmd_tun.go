@@ -515,7 +515,7 @@ func printUrTunStatus(cli *urCli, status *urTunStatus) {
 		cli.printf("             %s\n", route)
 	}
 	if 0 < status.RouteConflictCount {
-		cli.printf("  conflicts  %d routes another interface holds at the same prefix, left to it\n", status.RouteConflictCount)
+		cli.printf("  conflicts  %d routes another interface holds, whole or in part, left to it\n", status.RouteConflictCount)
 	}
 	switch {
 	case status.Resolver == "":
@@ -546,6 +546,9 @@ func printUrTunDefault(cli *urCli, status *urTunStatus) {
 		// the lock (QD-1053): the network holds default egress on, whatever the choice above
 		cli.printf("  required   default egress stays on: network %s requires it of its devices, and ur tun "+
 			"--default-egress=off waits for its admin, owner or sponsor to lift that\n", status.NetworkId)
+	}
+	for _, note := range status.Notes {
+		cli.printf("  note       %s\n", note)
 	}
 	exits := status.EgressMode == urTunEgressModeName(bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS)
 	label := "default"

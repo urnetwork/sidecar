@@ -18,6 +18,10 @@
 # step, which also runs when you press Ctrl-C, takes everything off again. After a crash in the middle, the same script
 # with the word undo behind it does that alone.
 set -eu
+# the system's own programs, and Go by its folder: no other runs as root, or gets the password
+go=$(go env GOROOT 2> /dev/null || true)
+PATH=/usr/bin:/bin:/usr/sbin:/sbin${go:+:$go/bin}
+export PATH
 case "${1:-}" in "" | internet | undo) ;; *) echo "It takes internet, undo or nothing."; exit 2 ;; esac
 [ "$(uname)" = Darwin ] || { echo "This is for a Mac."; exit 1; }
 [ "$(id -u)" != 0 ] || { echo "Run it as yourself. It asks sudo for the steps that need root."; exit 1; }
