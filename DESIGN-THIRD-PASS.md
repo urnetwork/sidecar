@@ -1957,7 +1957,7 @@ DESIGN-COMPUTE.md §34.6 with D-PAR-2 (calls that wait), §29.10 (schedules), §
 
 > CO-297, asked whether Claude Code, Codex, Grok and Antigravity should need a press for every mail: "one mail approval per session" (2026-12-30). A press for every mail was the recommendation.
 
-**Status.** Decided. Written on a branch.
+**Status.** Decided and built, in the core and in every app (2027-01-01).
 
 ### Summary
 
@@ -1976,12 +1976,12 @@ DESIGN-COMPUTE.md §34.6 with D-PAR-2 (calls that wait), §29.10 (schedules), §
 - **MCP and the shell are one way:** `mail_send` and `ur mail send` go by the same yes.
 - **Agents whose launch named `mail_send`,** which were started for mail, keep the rules that they have.
 
-### Where it stands (2026-12-31)
+### Where it stands (2027-01-01)
 
 | Part | State |
 |---|---|
-| Our own agents, connected harnesses, and `ur mail send` in a script | on a branch |
-| The card in the apps | to be built |
+| Our own agents, connected harnesses, and `ur mail send` in a script | built |
+| The card in the apps | built for Android, iPhone, Mac, Windows, Linux and ur.io (D-UI-182) |
 
 ### Where it goes
 
