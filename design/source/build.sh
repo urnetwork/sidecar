@@ -34,5 +34,6 @@ python3 -I defer10.py "$src" "$src/asm" "$(dirname "$out")/DESIGN-DEFER.md" > v7
 	exit 1
 }
 python3 -I validate10.py "$src" "$src/asm" "$out" "$root/design/design-research" "$src/asm/v7/validate.json" > v7/validate_stdout.txt
+python3 -I design_links.py "$root" "$out"
 echo "built $out and $(dirname "$out")/DESIGN-DEFER.md"
 echo "validation: $src/asm/v7/validate.json (summary in asm/v7/validate_stdout.txt)"
