@@ -1,3 +1,4 @@
+// The calculator reads one statement at a time, keeping only the tokens it needs.
 package bash
 
 import (
@@ -248,11 +249,21 @@ func (self *bcParser) close() {
 	self.lines, self.closer = nil, nil
 }
 
-// Reads on in the same file until the text is enough for what is looked for.
-func (self *bcParser) fill(enough func() bool) {
+// Read to a token boundary. A clean end keeps any unfinished token, while
+// an error invalidates it and every offset the caller held into it.
+func (self *bcParser) fill(enough func() bool) bool {
+	var text strings.Builder
 	for self.lines != nil && !enough() {
+		if self.machine.ctx.Err() != nil {
+			self.close()
+			self.ended = true
+			return false
+		}
 		line, ended, err := self.lines.next()
-		if err == nil && self.machine.call.Settings.HoldByteCount < int64(len(self.text)+len(line)) {
+		if ended {
+			line = append(line, '\n')
+		}
+		if err == nil && self.machine.call.Settings.HoldByteCount < int64(len(self.text))+int64(len(line)) {
 			err = errHoldLimit
 		}
 		if err != nil {
@@ -265,12 +276,15 @@ func (self *bcParser) fill(enough func() bool) {
 				self.names, self.text, self.ended, self.status = nil, "", true, 1
 			}
 			self.close()
-			return
+			return err == io.EOF
 		}
-		if self.text += string(line); ended {
-			self.text += "\n"
+		if text.Len() == 0 {
+			text.WriteString(self.text)
 		}
+		text.Write(line)
+		self.text = text.String()
 	}
+	return true
 }
 
 func isBcDigit(c byte) bool { return '0' <= c && c <= '9' || 'A' <= c && c <= 'Z' }
@@ -279,7 +293,9 @@ func isBcDigit(c byte) bool { return '0' <= c && c <= '9' || 'A' <= c && c <= 'Z
 func (self *bcParser) digits() string {
 	out := strings.Builder{}
 	for {
-		self.fill(func() bool { return self.text != "" })
+		if !self.fill(func() bool { return self.text != "" }) {
+			return ""
+		}
 		switch {
 		case self.text != "" && isBcDigit(self.text[0]):
 			out.WriteByte(self.text[0])
@@ -304,7 +320,9 @@ func (self *bcParser) number() string {
 		return own.number()
 	}
 	for {
-		self.fill(func() bool { return self.text != "" })
+		if !self.fill(func() bool { return self.text != "" }) {
+			return ""
+		}
 		if trimmed := strings.TrimLeft(self.text, " \t\n"); trimmed == self.text || self.lines == nil {
 			self.text = trimmed
 			break
@@ -326,7 +344,10 @@ func (self *bcParser) number() string {
 
 func (self *bcParser) read(ctx context.Context) bcWord {
 	for ctx.Err() == nil {
-		if self.fill(func() bool { return self.text != "" }); self.text == "" {
+		if !self.fill(func() bool { return self.text != "" }) {
+			return bcWord{kind: bcEnd}
+		}
+		if self.text == "" {
 			if self.ended || !self.open(ctx) {
 				return bcWord{kind: bcEnd}
 			}
@@ -334,7 +355,14 @@ func (self *bcParser) read(ctx context.Context) bcWord {
 		}
 		c := self.text[0]
 		if c == '"' {
-			self.fill(func() bool { return strings.IndexByte(self.text[1:], '"') >= 0 })
+			start := 1
+			if !self.fill(func() bool {
+				found := strings.IndexByte(self.text[start:], '"') >= 0
+				start = len(self.text)
+				return found
+			}) {
+				return bcWord{kind: bcEnd}
+			}
 		}
 		for _, sign := range []string{"&&", "||", "++", "--", "+=", "-=", "*=", "/=", "%=", "^=", "==", "<=", ">=", "!=", "/*", "\\\n"} {
 			if !strings.HasPrefix(self.text, sign) {
@@ -345,12 +373,23 @@ func (self *bcParser) read(ctx context.Context) bcWord {
 			case "\\\n":
 				self.line += 1
 			case "/*":
-				self.fill(func() bool { return strings.Contains(self.text, "*/") })
-				note, rest, closed := strings.Cut(self.text, "*/")
-				self.line += strings.Count(note, "\n")
-				if self.text = rest; !closed {
-					self.machine.out.Flush()
-					fmt.Fprintln(self.machine.call.Stderr, "EOF encountered in a comment.")
+				// A newline cannot be part of the closing delimiter. Discard each
+				// complete line before asking for another.
+				for {
+					note, rest, closed := strings.Cut(self.text, "*/")
+					self.line += strings.Count(note, "\n")
+					self.text = rest
+					if closed {
+						break
+					}
+					if !self.fill(func() bool { return self.text != "" }) {
+						return bcWord{kind: bcEnd}
+					}
+					if self.text == "" {
+						self.machine.out.Flush()
+						fmt.Fprintln(self.machine.call.Stderr, "EOF encountered in a comment.")
+						break
+					}
 				}
 			case "++", "--":
 				return bcWord{kind: bcCount, text: sign[:1]}
@@ -414,7 +453,14 @@ func (self *bcParser) read(ctx context.Context) bcWord {
 			}
 			return bcWord{kind: bcNumber, text: whole}
 		case c == '.':
-			self.fill(func() bool { return strings.TrimLeft(self.text[1:], "\\\n") != "" })
+			start := 1
+			if !self.fill(func() bool {
+				found := strings.TrimLeft(self.text[start:], "\\\n") != ""
+				start = len(self.text)
+				return found
+			}) {
+				return bcWord{kind: bcEnd}
+			}
 			after := strings.TrimLeft(self.text[1:], "\\\n")
 			if after == "" || !isBcDigit(after[0]) {
 				self.text = self.text[1:]
@@ -1381,7 +1427,9 @@ func (self *bcParser) calls(name string) (flags int, err error) {
 
 // Takes [] where that is what follows.
 func (self *bcParser) arrayFollows() bool {
-	self.fill(func() bool { return strings.TrimLeft(self.text, " \t") != "" })
+	if !self.fill(func() bool { return strings.TrimLeft(self.text, " \t") != "" }) {
+		return false
+	}
 	rest := strings.TrimLeft(self.text, " \t")
 	if !strings.HasPrefix(rest, "]") {
 		return false
