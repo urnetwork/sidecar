@@ -536,6 +536,14 @@ func (self *sealedFileWriter) commitFile() error {
 	return err
 }
 
+// The backend bytes after a successful commit, including framing, even
+// after the sealing buffers have returned to their pool.
+func (self *sealedFileWriter) committedByteCount() int64 {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.seal.storedByteCount
+}
+
 // Drops the file unless Commit swapped it in, its seal's buffers given back. Safe to call again.
 func (self *sealedFileWriter) Close() error {
 	self.stateLock.Lock()

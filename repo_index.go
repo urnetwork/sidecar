@@ -108,6 +108,9 @@ type repoIndexArgs struct {
 // One repo's index work.
 type repoIndexRepo struct {
 	journal *IndexJournal
+	// The last caller queued for this repo. A nonempty queue keeps the
+	// repo alive while the store is being opened or written.
+	tail chan struct{}
 	// When the journal's units go out next, zero while it holds none, and when they last did.
 	dueAt    time.Time
 	pushedAt time.Time
@@ -170,18 +173,49 @@ func (self *repoIndexHost) Run(ctx context.Context) {
 	}
 }
 
-// One repo's state, made at its first use.
-func (self *repoIndexHost) repoWithLock(repoId Id) (*repoIndexRepo, error) {
-	if repo := self.repos[repoId]; repo != nil {
-		return repo, nil
+// Queue work in arrival order on one repo. The shared lock protects the
+// map and the schedule. No journal read, append or wait runs under it.
+func (self *repoIndexHost) withRepo(repoId Id, use func(repo *repoIndexRepo, opened bool) error) error {
+	done := make(chan struct{})
+	repo, previous := func() (*repoIndexRepo, chan struct{}) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		repo := self.repos[repoId]
+		if repo == nil {
+			repo = &repoIndexRepo{drops: indexNewDropBackfill(nil), lookAt: self.startedAt.Add(max(0, self.settings.StartWait))}
+			self.repos[repoId] = repo
+		}
+		previous := repo.tail
+		repo.tail = done
+		return repo, previous
+	}()
+	defer func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if repo.tail == done {
+			repo.tail = nil
+			if repo.journal == nil {
+				delete(self.repos, repoId)
+			}
+		}
+		close(done)
+	}()
+	if previous != nil {
+		<-previous
 	}
-	journal, err := newIndexJournal(self.args.client.args.Store, repoId, self.args.search, DefaultIndexFormatSettings())
-	if err != nil {
-		return nil, err
+	opened := repo.journal == nil
+	if opened {
+		journal, err := newIndexJournal(self.args.client.args.Store, repoId, self.args.search, DefaultIndexFormatSettings())
+		if err != nil {
+			return err
+		}
+		func() {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			repo.journal = journal
+		}()
 	}
-	repo := &repoIndexRepo{journal: journal, drops: indexNewDropBackfill(nil), lookAt: self.startedAt.Add(max(0, self.settings.StartWait))}
-	self.repos[repoId] = repo
-	return repo, nil
+	return use(repo, opened)
 }
 
 // Takes in the repos this device writes, those whose journal an earlier process left units in as due, and answers
@@ -191,25 +225,32 @@ func (self *repoIndexHost) begin() bool {
 	if !read {
 		return false
 	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
 	for _, repoId := range repoIds {
-		held := self.repos[repoId] != nil
-		repo, err := self.repoWithLock(repoId)
+		known := func() bool {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			return self.repos[repoId] != nil
+		}()
+		if known {
+			continue
+		}
+		err := self.withRepo(repoId, func(repo *repoIndexRepo, opened bool) error {
+			if opened && repo.journal.pending() {
+				self.stateLock.Lock()
+				defer self.stateLock.Unlock()
+				repo.dueAt = self.args.clock.Now()
+			}
+			return nil
+		})
 		if err != nil {
 			self.args.log.Infof("[index]repo %s's journal does not open: %s", repoId, err)
-			continue
-		}
-		if held {
-			continue
-		}
-		if units, err := repo.journal.units(); err == nil && len(units) != 0 {
-			repo.dueAt = self.args.clock.Now()
 		}
 	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
 	// a repo this device writes no more
 	for repoId, repo := range self.repos {
-		if !slices.Contains(repoIds, repoId) && repo.dueAt.IsZero() {
+		if !slices.Contains(repoIds, repoId) && repo.dueAt.IsZero() && repo.tail == nil {
 			delete(self.repos, repoId)
 		}
 	}
@@ -281,26 +322,31 @@ func (self *repoIndexHost) journal(ctx context.Context, push *evsGitPublished) e
 			self.args.committed(write)
 		}
 	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	repo, err := self.repoWithLock(push.repoId)
-	if err != nil {
-		return err
-	}
-	if err := repo.journal.Committed(unit); err != nil {
-		return err
-	}
-	if repo.dueAt.IsZero() {
-		repo.dueAt = self.args.clock.Now()
-		if after := repo.pushedAt.Add(self.args.search.CompanionInterval); !repo.pushedAt.IsZero() && repo.dueAt.Before(after) {
-			repo.dueAt = after
+	return self.appendJournal(push.repoId, unit)
+}
+
+// Schedule a commit after the file reaches the journal. An interrupted
+// write may have made it to disk and must get a chance to drain too.
+func (self *repoIndexHost) appendJournal(repoId Id, unit *indexJournalUnit) error {
+	return self.withRepo(repoId, func(repo *repoIndexRepo, opened bool) error {
+		err := repo.journal.Committed(unit)
+		if err != nil && !repo.journal.pending() {
+			return err
 		}
-	}
-	select {
-	case self.wake <- struct{}{}:
-	default:
-	}
-	return nil
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if repo.dueAt.IsZero() {
+			repo.dueAt = self.args.clock.Now()
+			if after := repo.pushedAt.Add(self.args.search.CompanionInterval); !repo.pushedAt.IsZero() && repo.dueAt.Before(after) {
+				repo.dueAt = after
+			}
+		}
+		select {
+		case self.wake <- struct{}{}:
+		default:
+		}
+		return err
+	})
 }
 
 // The documents of a git push from the texts this device just committed, each at the version the push gave its path, with
@@ -512,18 +558,30 @@ func (self *repoIndexHost) Flush(ctx context.Context) error {
 		return err
 	}
 	defer release()
-	owed := func() []Id {
+	// Include appends already queued when this flush began. A later
+	// publication can use the next flush or its scheduled push.
+	owed := func() map[Id]chan struct{} {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		owed := []Id{}
+		owed := map[Id]chan struct{}{}
 		for repoId, repo := range self.repos {
-			if !repo.dueAt.IsZero() {
-				owed = append(owed, repoId)
+			if !repo.dueAt.IsZero() || repo.tail != nil {
+				owed[repoId] = repo.tail
 			}
 		}
 		return owed
 	}()
-	for _, repoId := range owed {
+	for repoId, tail := range owed {
+		if tail != nil {
+			select {
+			case <-tail:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			if self.nextOf(repoId, false).IsZero() {
+				continue
+			}
+		}
 		self.settle(ctx, repoId)
 	}
 	return ctx.Err()
@@ -538,20 +596,23 @@ func (self *repoIndexHost) settle(ctx context.Context, repoId Id) {
 	} else if err != nil && ctx.Err() == nil {
 		self.args.log.Infof("[index]repo %s's index files wait: %s", repoId, err)
 	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	repo := self.repos[repoId]
-	if repo == nil {
-		return
-	}
-	now := self.args.clock.Now()
-	repo.dueAt = now.Add(wait)
-	if err != nil {
-		return
-	}
-	repo.pushedAt = now
-	if units, err := repo.journal.units(); err == nil && len(units) == 0 {
-		repo.dueAt = time.Time{}
+	// Order the empty check with a concurrent append so a late commit
+	// always has a scheduled push.
+	if updateErr := self.withRepo(repoId, func(repo *repoIndexRepo, opened bool) error {
+		pending := err != nil || repo.journal.pending()
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		now := self.args.clock.Now()
+		repo.dueAt = now.Add(wait)
+		if err == nil {
+			repo.pushedAt = now
+			if !pending {
+				repo.dueAt = time.Time{}
+			}
+		}
+		return nil
+	}); updateErr != nil {
+		self.args.log.Infof("[index]the journal could not be read after the push: %s", updateErr)
 	}
 }
 
@@ -645,15 +706,11 @@ func (self *repoIndexHost) upkeep(ctx context.Context, repoId Id) error {
 	for _, refId := range refIds {
 		contents = append(contents, build.content(refId))
 	}
-	drops, err := func() (*indexDropBackfill, error) {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		repo, err := self.repoWithLock(repoId)
-		if err != nil {
-			return nil, err
-		}
-		return repo.drops, nil
-	}()
+	var drops *indexDropBackfill
+	err = self.withRepo(repoId, func(repo *repoIndexRepo, opened bool) error {
+		drops = repo.drops
+		return nil
+	})
 	if err != nil {
 		return err
 	}
