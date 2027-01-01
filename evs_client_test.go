@@ -37,6 +37,10 @@ func (self *evsTestTransport) RoundTrip(request *http.Request) (*http.Response, 
 	return recorder.Result(), nil
 }
 
+// The one wait that never ends on evsTestClock: between two rounds of a loop that goes on by itself, which would never
+// stand still there.
+const evsTestRoundWait = 10*time.Minute + time.Nanosecond
+
 // A clock whose waits end at once and whose deadlines never fire, recording each wait, so a retry needs no sleep.
 type evsTestClock struct {
 	// more waits than any test takes: past it a retry waits for a time that only advance brings, and would never end
@@ -71,7 +75,9 @@ func (self *evsTestClock) After(timeout time.Duration) <-chan time.Time {
 	}
 	self.waits = append(self.waits, timeout)
 	fired := make(chan time.Time, 1)
-	fired <- self.now
+	if timeout != evsTestRoundWait {
+		fired <- self.now
+	}
 	return fired
 }
 

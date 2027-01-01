@@ -382,12 +382,12 @@ func TestMemberSearchReadsTheMailTableAgain(t *testing.T) {
 	if err := source.syncMail(t.Context(), notesId); err != nil || join.fresh() {
 		t.Fatalf("a round of another repo read the mail table: %v", err)
 	}
-	if err := source.syncMail(t.Context(), mailboxId); err != nil || source.heldMail(mailboxId) == nil || !index.readable() {
+	if err := source.syncMail(t.Context(), mailboxId); err != nil || source.heldMail(t.Context(), mailboxId) == nil || !index.readable() {
 		t.Fatalf("the mailbox's round did not read the mail table: %v", err)
 	}
 	// a message lands: what the round answers must not refuse it
 	join.Invalidate()
-	if source.heldMail(mailboxId) != nil || !index.readable() {
+	if source.heldMail(t.Context(), mailboxId) != nil || !index.readable() {
 		t.Fatal("a landed message ended the round of its mailbox's index")
 	}
 
@@ -398,12 +398,12 @@ func TestMemberSearchReadsTheMailTableAgain(t *testing.T) {
 		t.Fatal("a search of another repo read the mail table")
 	}
 	search.refreshMail(ctx, []Id{notesId, mailboxId})
-	if source.heldMail(mailboxId) == nil {
+	if source.heldMail(t.Context(), mailboxId) == nil {
 		t.Fatal("a search that names the mailbox did not wait for its table")
 	}
 	join.Invalidate()
 	search.refreshMail(ctx, nil)
-	if source.heldMail(mailboxId) == nil {
+	if source.heldMail(t.Context(), mailboxId) == nil {
 		t.Fatal("a search of everything did not wait for the mail table")
 	}
 	// a read that has waited for the store as long as a search may holds no later search of everything up
@@ -414,7 +414,7 @@ func TestMemberSearchReadsTheMailTableAgain(t *testing.T) {
 		source.host.mailSynced, source.host.mailSyncStartedAt = make(chan struct{}), search.clock.Now().Add(-time.Minute)
 	}()
 	search.refreshMail(withSearchSyncWait(t.Context(), search.clock, time.Second), nil)
-	if source.heldMail(mailboxId) != nil {
+	if source.heldMail(t.Context(), mailboxId) != nil {
 		t.Fatal("the mail table was read while another read of it ran")
 	}
 }

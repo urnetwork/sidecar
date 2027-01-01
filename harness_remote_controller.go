@@ -64,6 +64,9 @@ func (self *Sidecar) ManageRemoteHarness(ctx context.Context, name string) (*Har
 		return nil, ErrHarnessRpcRefused
 	}
 	if session, requested, err := self.requestedDeviceManagement(ctx, nil, name); requested {
+		if err != nil {
+			self.notOpened(name, "no link", err)
+		}
 		return session, err
 	}
 	return self.openRemoteHarness(ctx, name, Id{})

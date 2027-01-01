@@ -9,6 +9,8 @@ package sidecar
 import (
 	"context"
 	"net"
+	"strconv"
+	"strings"
 
 	"golang.org/x/crypto/ssh"
 	"google.golang.org/protobuf/proto"
@@ -229,6 +231,34 @@ func (self *sshDeviceIdentity) openAttachChannel(ctx context.Context, conn net.C
 	return args, nil
 }
 
+// A device's version line up to the position of the configuration it signs in under, which follows in decimal. SSH takes
+// what comes after the first space as a comment (RFC 4253 4.2), so a host of an earlier release reads past it.
+const sshConfigVersionLine = "SSH-2.0-Go config "
+
+// The version line of a sign-in at target. It names the newest configuration this device checked, for a host that has
+// not heard of it yet (SshDeviceEndpoint.checkSignIn). A paired device keeps a log of its own, in which a position of
+// this one's says nothing, and gets the ssh package's line.
+func (self *sshDeviceIdentity) versionLine(target Id) string {
+	if self.registry == nil || self.registry.client == nil {
+		return ""
+	}
+	state := self.registry.client.State()
+	if state == nil || configRowPaired(state.SidecarRow(target)) {
+		return ""
+	}
+	return sshConfigVersionLine + strconv.FormatUint(state.n, 10)
+}
+
+// The position that a version line names, 0 for none.
+func sshConfigNamed(line []byte) uint64 {
+	text, _ := strings.CutPrefix(string(line), sshConfigVersionLine)
+	named, err := strconv.ParseUint(text, 10, 64)
+	if err != nil {
+		return 0
+	}
+	return named
+}
+
 // Signs in over conn as user, once the peer proved the key that the configuration has for grant's target, and has an
 // enclave prove where evidence binds a session (challenge). It takes no channel from the peer. The caller closes conn.
 func (self *sshDeviceIdentity) login(ctx context.Context, conn net.Conn, user string, grant *sshDeviceGrant, verifier *EnclaveVerifier) (ssh.Conn, error) {
@@ -236,6 +266,7 @@ func (self *sshDeviceIdentity) login(ctx context.Context, conn net.Conn, user st
 	var hostKey ssh.PublicKey
 	config := &ssh.ClientConfig{
 		User: user, Auth: []ssh.AuthMethod{ssh.PublicKeys(self.signer)},
+		ClientVersion:     self.versionLine(deviceId),
 		HostKeyAlgorithms: []string{ssh.KeyAlgoED25519},
 		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
 			// Judge the key under the newest configuration this device was told of.

@@ -352,6 +352,7 @@ func (self *RestorePoint) waitScan(ctx context.Context) error {
 	if done == nil {
 		return nil
 	}
+	testHookBarrier("restore.scan.wait", self.runId.String())
 	return waitFollower(ctx, done)
 }
 

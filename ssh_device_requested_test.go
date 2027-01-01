@@ -7,8 +7,11 @@ import (
 	"context"
 	"crypto/ed25519"
 	"errors"
+	"math"
 	"net"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -89,6 +92,111 @@ func TestSshRequestedHarnessOnlyManagement(t *testing.T) {
 	<-done
 	if len(world.receipts) != 2 {
 		t.Fatalf("receipts = %d", len(world.receipts))
+	}
+}
+
+// BOT-5. The device that files its grant knows of it before the one it is for. So that one, signed in to, first takes in
+// the configuration that the caller signed in under, and opens. Where that doesn't come within the config wait it
+// refuses, and one that knows as much as the caller refuses at once: here the grant was taken back there.
+func TestSshRequestedHarnessOnItsWay(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		// what the desktop has as the other member signs in, and what comes while it waits, each past the grant's or before it
+		behind, comes, opens bool
+	}{
+		{name: "the grant comes", behind: true, comes: true, opens: true},
+		{name: "nothing comes", behind: true},
+		{name: "the grant was taken back"},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			world := newTestSshDevices(t)
+			sign := testSshOtherMember(t, world)
+			prior, at := world.local.registry.current()
+			granted, _ := testHarnessActivated(t, world.net, world.desktop.sidecarId, time.UnixMilli(at))
+			granted.n = prior.n + 1
+			caller := newTestSshConfigClient(t, world.net)
+			log := world.net.newReader()
+			log.state.Store(granted)
+			caller.configLog.Store(log)
+			world.local.registry = NewSshKeyRegistry(caller)
+			if !c.behind {
+				over := configCopyState(prior)
+				over.n = granted.n + 1
+				world.net.log.state.Store(over)
+			}
+			client := world.server.local.registry.client
+			client.position = NewMonitorValue(world.net.log.State().n)
+			client.stopped = NewMonitorValue[*ConfigForkError](nil)
+			lines := []string{}
+			world.server.target.log = &testToldLog{told: func(line string) { lines = append(lines, line) }}
+
+			ctx, conn, done := world.connect(t)
+			begun := time.Now()
+			type answer struct {
+				args *HarnessRemoteSessionArgs
+				err  error
+			}
+			answered := make(chan answer, 1)
+			go func() {
+				args, err := world.local.openSession(ctx, conn, world.desktop.sidecarId, Id{}, sign)
+				answered <- answer{args: args, err: err}
+			}()
+			synctest.Wait()
+			if c.behind {
+				select {
+				case got := <-answered:
+					t.Fatalf("%s: the desktop answered under a configuration older than the caller's: %v, %q", c.name, got.err, lines)
+				default:
+				}
+			}
+			if c.comes {
+				world.net.log.state.Store(granted)
+				client.position.Set(granted.n)
+			}
+			got := <-answered
+			bound := time.Duration(0)
+			if c.behind && !c.comes {
+				bound = world.server.local.settings.ConfigWaitTimeout
+			}
+			if took := time.Since(begun); took != bound {
+				t.Errorf("%s: the answer took %s, want %s", c.name, took, bound)
+			}
+			if !c.opens {
+				<-done
+				if got.err == nil || !strings.Contains(got.err.Error(), sshUnauthenticatedText) || len(world.receipts) != 0 {
+					t.Errorf("%s: %v, %d receipts", c.name, got.err, len(world.receipts))
+				}
+				if len(lines) != 1 || !strings.Contains(lines[0], world.local.device.String()+" is refused here") || strings.Contains(lines[0], "did not come") != c.behind {
+					t.Errorf("%s: the desktop's log says %q", c.name, lines)
+				}
+				return
+			}
+			if got.err != nil {
+				t.Fatalf("%s: %v, %q", c.name, got.err, lines)
+			}
+			session, err := newHarnessRemoteEndpoint(ctx, got.args, HarnessRpcCaller, HarnessRpcModeManage)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rows, err := session.listAgents(ctx); err != nil || len(rows) != 1 || rows[0].Id != world.agent.id || len(lines) != 0 {
+				t.Errorf("%s: %+v, %v, %q", c.name, rows, err, lines)
+			}
+			session.Close()
+			<-done
+		})
+	}
+}
+
+// A version line names a position in one form alone, and any other line none.
+func TestSshConfigNamed(t *testing.T) {
+	for line, want := range map[string]uint64{
+		sshConfigVersionLine + "57": 57, sshConfigVersionLine + "18446744073709551615": math.MaxUint64,
+		sshConfigVersionLine + "18446744073709551616": 0, sshConfigVersionLine + "-1": 0, sshConfigVersionLine: 0,
+		"SSH-2.0-Go": 0, "SSH-2.0-OpenSSH_9.9": 0, "": 0,
+	} {
+		if named := sshConfigNamed([]byte(line)); named != want {
+			t.Errorf("%q names %d", line, named)
+		}
 	}
 }
 
