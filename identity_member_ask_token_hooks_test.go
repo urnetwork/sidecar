@@ -17,9 +17,11 @@ import (
 // the new identity by then and not have installed its token yet: the ask waits for that too, and api has the join when
 // it ends. Before, the ask found no token, and the join went a minute later.
 func TestAJoinRightAfterTheEnrollmentWaitsForTheToken(t *testing.T) {
-	t.Run("with a sign-in", func(t *testing.T) { testAJoinWaitsForTheToken(t, false) })
-	t.Run("as the enrolled member", func(t *testing.T) { testAJoinWaitsForTheToken(t, true) })
+	testAJoinWaitsForTheToken(t, false)
 }
+
+// The same of a join the device asks for as the member it is enrolled for.
+func TestAJoinAsTheEnrolledMemberWaitsForTheToken(t *testing.T) { testAJoinWaitsForTheToken(t, true) }
 
 func testAJoinWaitsForTheToken(t *testing.T, asBound bool) {
 	t.Helper()
