@@ -322,7 +322,11 @@ func TestPackIndexLargeOffsets(t *testing.T) {
 	if err := gitWritePackIndex(index, rows, [sha1.Size]byte{}); err != nil {
 		t.Fatal(err)
 	}
-	shown := gitStockInput(t, t.TempDir(), index.String(), "show-index")
+	shown := ""
+	if runtime.GOOS != "windows" {
+		// git for Windows crashes (0xc0000005) as it shows an index of such offsets
+		shown = gitStockInput(t, t.TempDir(), index.String(), "show-index")
+	}
 	header := append([]byte("PACK"), 0, 0, 0, 2, 0, 0, 0, byte(len(rows)))
 	pack, err := newGitPack("pack-large", &gitPackTestFile{Reader: bytes.NewReader(index.Bytes())},
 		&gitPackTestFile{Reader: bytes.NewReader(header), size: 6 << 32})
@@ -338,7 +342,7 @@ func TestPackIndexLargeOffsets(t *testing.T) {
 		if read, err := pack.offsetAt(reader, at); err != nil || read != offset {
 			t.Errorf("%s: offset %d, %v, want %d", oid, read, err, offset)
 		}
-		if !strings.Contains(shown, fmt.Sprintf("%d %s", offset, oid)) {
+		if runtime.GOOS != "windows" && !strings.Contains(shown, fmt.Sprintf("%d %s", offset, oid)) {
 			t.Errorf("stock git reads no %d %s in\n%s", offset, oid, shown)
 		}
 	}

@@ -77,10 +77,11 @@ func testLentOwnCount(t *testing.T, run func(dir string, args ...string) string,
 func TestEvsLentCloneRunsNoMonitor(t *testing.T) {
 	mount, _, clone, run := newTestLentClone(t)
 	marker, program := filepath.Join(t.TempDir(), "ran"), filepath.Join(t.TempDir(), "program")
-	if err := os.WriteFile(program, []byte("#!/bin/sh\necho ran >> '"+marker+"'\nexit 1\n"), 0o755); err != nil {
+	if err := os.WriteFile(program, []byte("#!/bin/sh\necho ran >> '"+filepath.ToSlash(marker)+"'\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	run(clone, "config", "core.fsmonitor", program)
+	// git hands it to a shell, to which a backslash isn't part of a name
+	run(clone, "config", "core.fsmonitor", filepath.ToSlash(program))
 	if lending, err := mount.LendStore(context.Background(), clone); err != nil || !lending.Lent {
 		t.Fatalf("it came to %+v, %v", lending, err)
 	}

@@ -162,7 +162,8 @@ func TestMailSentPictureRefusals(t *testing.T) {
 	short := *settings
 	short.MaxByteCount = len(small) - 1
 	slow := *settings
-	slow.Duration = time.Nanosecond
+	// past before it begins: a clock may stand for milliseconds
+	slow.Duration = -time.Nanosecond
 	for name, c := range map[string]struct {
 		data     []byte
 		settings *MailSentPictureSettings

@@ -12,6 +12,8 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -182,8 +184,16 @@ func TestIgnoreCorpus(t *testing.T) {
 		gitPath = found
 	}
 	regenerate := os.Getenv("SIDECAR_REGENERATE_GIT_VECTORS") == "1"
-	if regenerate && gitPath == "" {
-		t.Fatal("regenerating the corpus's answers needs stock git")
+	if regenerate && (gitPath == "" || runtime.GOOS == "windows") {
+		t.Fatal("regenerating the corpus's answers needs stock git, and a disk that takes its every name")
+	}
+	if runtime.GOOS == "windows" {
+		// its disks take no file of such a name
+		corpus.paths = slices.DeleteFunc(corpus.paths, func(name string) bool {
+			return strings.ContainsAny(name, `*?<>|":\`) || slices.ContainsFunc(strings.Split(name, "/"), func(part string) bool {
+				return strings.TrimRight(part, ". ") != part
+			})
+		})
 	}
 	dir := corpus.materialize(t, gitPath)
 	fileSystem, closeFileSystem, err := NewGitOsFileSystem(dir, nil)
