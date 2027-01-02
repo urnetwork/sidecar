@@ -416,6 +416,8 @@ func TestComputerKeepsThePersonsUnits(t *testing.T) {
 import os, socket, sys
 held = [socket.socket(fileno=3 + i) for i in range(int(os.environ.get("LISTEN_FDS", "0")))]
 assert not held or int(os.environ["LISTEN_PID"]) == os.getpid()
+with open(os.path.expanduser("~/variables"), "w") as file:
+    file.write(" ".join(os.environ.get(name, "-") for name in ("HTTPS_PROXY", "NO_PROXY")))
 with open(os.path.expanduser("~/started"), "a") as file:
     file.write(" ".join([str(os.getpid()), os.environ.get("LISTEN_FDNAMES", "-"), *[str(s.getsockname()[1]) for s in held], *sys.argv[1:]]) + "\n")
 os.mkfifo(os.path.expanduser("~/fifo-%d" % os.getpid()))
@@ -426,6 +428,7 @@ sys.exit(int(open(os.path.expanduser("~/fifo-%d" % os.getpid())).read()))
 		"/home/dana/.config/systemd/user/served@default.service": "[Service]\nType=simple\nExecStart=\"/usr/local/bin/served\" \"--instance\" \"default one\"\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\n",
 		"/home/dana/.config/systemd/user/served@default.socket":  "[Socket]\nListenStream=127.0.0.1:18090\nListenStream=[::1]:18090\nFileDescriptorName=gateway\n\n[Install]\nWantedBy=sockets.target\n",
 		"/home/dana/.config/systemd/user/broken.service":         "[Service]\nExecStart=/nowhere\n",
+		"/etc/environment":                                       "# the computer's own\nHTTPS_PROXY=http://127.0.0.1:3128\nNO_PROXY=\"ur.example\"\n",
 	} {
 		if err := on.WriteFile(name, []byte(data), 0o755); err != nil {
 			t.Fatal(err)
@@ -441,10 +444,14 @@ sys.exit(int(open(os.path.expanduser("~/fifo-%d" % os.getpid())).read()))
 		return strings.Split(strings.TrimSpace(result.Stdout), "\n")
 	}
 	shell(t, on, 3, "systemctl --user is-active --quiet served@default.service")
-	shell(t, on, 0, "systemctl --user daemon-reload && systemctl --user enable --now served@default && systemctl --user is-active served@default")
+	shell(t, on, 0, "systemctl --user daemon-reload && HTTPS_PROXY=http://127.0.0.1:9 systemctl --user enable --now served@default && systemctl --user is-active served@default")
 	first := strings.Fields(started(1)[0])
 	if !slices.Equal(first[1:], []string{"-", "--instance", "default", "one"}) || !on.Exists("/home/dana/.config/systemd/user/default.target.wants/served@default.service") {
 		t.Fatalf("got %q", first)
+	}
+	// a unit has the computer's variables, whatever those of its starter say
+	if data, err := on.ReadFile("/home/dana/variables"); err != nil || string(data) != "http://127.0.0.1:3128 ur.example" {
+		t.Fatalf("the unit has %q and %v", data, err)
 	}
 	// a failure starts it again, and its own good end does not
 	shell(t, on, 0, "kill -9 "+first[0])

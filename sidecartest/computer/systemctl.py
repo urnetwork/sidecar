@@ -6,6 +6,8 @@ import fcntl, os, shlex, signal, socket, sys
 
 FOLDER = os.path.expanduser(os.path.join(os.environ.get("XDG_CONFIG_HOME") or "~/.config", "systemd/user"))
 STATE = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}", "units")
+# The computer's own variables, which systemd has from its start and gives each unit (its 99-environment.conf).
+VARIABLES = "/etc/environment"
 
 
 def fail(words, status=1):
@@ -52,6 +54,15 @@ def active(unit):
     return held is None
 
 
+def variables():
+    """What the computer's own file of variables says, nothing where there is none."""
+    if not os.path.exists(VARIABLES):
+        return {}
+    with open(VARIABLES) as file:
+        pairs = [line.strip().split("=", 1) for line in file if "=" in line and line.strip()[0] != "#"]
+    return {key: " ".join(shlex.split(value)) for key, value in pairs}
+
+
 def listen(unit):
     """The sockets a socket unit holds, bound here for its service."""
     pairs = read(unit)
@@ -77,7 +88,7 @@ def keep(unit, held, ready):
     pairs = read(unit)
     values = dict(pairs)
     command = shlex.split(values.get("ExecStart", ""))
-    environment = dict(os.environ)
+    environment = dict(os.environ) | variables()
     for key, value in pairs:
         if key == "Environment":
             environment.update(pair.split("=", 1) for pair in shlex.split(value))

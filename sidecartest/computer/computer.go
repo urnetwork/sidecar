@@ -17,7 +17,8 @@
 //	root     what sudo starts, and nothing else, may write anywhere. sudo here is a script with a policy (Sudo): a
 //	         password on the terminal, none, or a refusal.
 //	terminal OpenTerminal starts a program at a terminal a test reads and types at.
-//	units    with Units, systemctl --user and loginctl really start, keep and stop the person's units.
+//	units    with Units, systemctl --user and loginctl really start, keep and stop the person's units. A unit has the
+//	         variables of /etc/environment, as systemd gives them, and those of its own file.
 //	log      Execs holds every program started, by whom, from where and with what; Writes every path a program asked to
 //	         change, and as whom. So a test holds that no ur ran as root and that sudo ran only the steps a preview named.
 //	faults   OnExec stops a program just before it starts and asks the test: go on, kill everything as a power cut does,

@@ -231,6 +231,26 @@ var fakeReleaseReplacements = []*fakeReleaseReplacement{
 	{"daemon_socket_unix.go", regexp.MustCompile(`(?m)^(\treturn daemonSocketPathFor\(instance, )runtime\.GOOS,`), `${1}ComputetestGoos(runtime.GOOS),`},
 	{"cli/cmd_update.go", regexp.MustCompile(`(?m)^(\t\tgoos: +)runtime\.GOOS,$`), `${1}sidecar.ComputetestGoos(runtime.GOOS),`},
 	{"cli/unit_linux.go", regexp.MustCompile(`(?m)^(\t\tgoos: +)"linux",$`), `${1}sidecar.ComputetestGoos("linux"),`},
+	{"cli/unit_linux.go", regexp.MustCompile(`(?m)^package cli$`), "package cli\n\nimport \"os/exec\""},
+	{"cli/unit_linux.go", regexp.MustCompile(`(?m)^(\t\thome: +)home,$`), "${1}home,\n\t\tnativeHostRegistry: computetestRegistry{},"},
+	{"cli/unit_linux.go", regexp.MustCompile(`(?m)^// The gateway's sockets systemd passed this daemon, none`), `// The registry of a test's computer laid out as a Windows account, through its stand-in for reg.exe.
+type computetestRegistry struct{}
+
+func (computetestRegistry) setDefault(path string, value string) error {
+	return exec.Command("/Windows/System32/reg", "add", "HKCU\\"+path, "/ve", "/t", "REG_SZ", "/d", value, "/f").Run()
+}
+
+func (computetestRegistry) remove(path string) error {
+	return exec.Command("/Windows/System32/reg", "delete", "HKCU\\"+path, "/f").Run()
+}
+
+// The gateway's sockets systemd passed this daemon, none`},
+	{"cli/system_tools.go", regexp.MustCompile(`(?m)^package cli$`), "package cli\n\nimport \"github.com/urnetwork/sidecar\""},
+	{"cli/system_tools.go", regexp.MustCompile(`(?m)^(\tnames: urSystemToolNames\[)runtime\.GOOS\]`), `${1}sidecar.ComputetestGoos(runtime.GOOS)]`},
+	{"cli/system_tools_unix.go", regexp.MustCompile(`(?m)^package cli$`), "package cli\n\nimport \"github.com/urnetwork/sidecar\""},
+	{"cli/system_tools_unix.go", regexp.MustCompile(`(?m)^func urSystemToolFolders\(\) \[\]string \{ return urSystemToolFoldersOf\(runtime\.GOOS\) \}$`),
+		"func urSystemToolFolders() []string {\n\tif sidecar.ComputetestGoos(runtime.GOOS) == \"windows\" {\n\t\treturn []string{\"/Windows/System32\"}\n\t}\n" +
+			"\treturn urSystemToolFoldersOf(sidecar.ComputetestGoos(runtime.GOOS))\n}"},
 	{"settings_mcp.go", regexp.MustCompile(`(?m)^(\t+InstallHarnesses:\s+)(\[\]string\{.*\}),$`), `${1}computetestHarnesses(${2}),`},
 	{"cli/cmd_install_find.go", regexp.MustCompile(`(?m)^(\tsettings := &urInstallSettings\{system: )runtime\.GOOS,`),
 		`${1}sidecar.ComputetestGoos(runtime.GOOS), grokTui: sidecar.ComputetestRelease().GrokTui,`},
