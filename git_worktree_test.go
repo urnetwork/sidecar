@@ -552,6 +552,59 @@ func TestCheckoutFollowsTheTree(t *testing.T) {
 	}
 }
 
+// A directory of this host that keeps no executable bit and makes no links, as FAT and Windows without links do.
+type gitTestPlainFileSystem struct {
+	GitFileSystem
+}
+
+func (self *gitTestPlainFileSystem) Create(name string, perm fs.FileMode, exclusive bool) (GitFile, error) {
+	return self.GitFileSystem.Create(name, perm&^0o111, exclusive)
+}
+
+func (self *gitTestPlainFileSystem) Chmod(string, fs.FileMode) error {
+	return nil
+}
+
+func (self *gitTestPlainFileSystem) Symlink(string, string) error {
+	return errors.ErrUnsupported
+}
+
+// Stock git calls nothing changed in a worktree whose file system keeps no executable bit and makes no links, though
+// stock git dropped both from the config this git wrote.
+func TestWorktreeWithoutExecBitIsCleanInStockGit(t *testing.T) {
+	gitPath, dir := gitTestStockGit(t), t.TempDir()
+	host, closeHost, err := NewGitOsFileSystem(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeHost()
+	fileSystem := &gitTestPlainFileSystem{GitFileSystem: host}
+	repository := gitTestInit(t, fileSystem)
+	tree := gitTestTree(t, repository.Objects(), []gitTestFile{
+		{path: "bin/run.sh", mode: EvsGitModeExecutable, content: "#!/bin/sh\necho run\n"},
+		{path: "link", mode: EvsGitModeSymlink, content: "bin/run.sh"},
+	})
+	if err := repository.Refs().Set(GitBranchPrefix+"main", gitTestCommit(t, repository.Objects(), tree, nil, "first")); err != nil {
+		t.Fatal(err)
+	}
+	gitTestCheckout(t, repository, &GitCheckoutArgs{Tree: tree})
+	status := func(step string) {
+		t.Helper()
+		if out, err := gitTestRunGit(t, gitPath, dir, nil, "status", "--porcelain"); err != nil || out != "" {
+			t.Errorf("%s: git status: %v: %q", step, err, out)
+		}
+		gitCheckConfigClean(t, gitPath, dir, step)
+	}
+	status("made")
+	for _, key := range []string{"core.filemode", "core.symlinks"} {
+		gitTestRunGit(t, gitPath, dir, nil, "config", "--unset", key)
+	}
+	if _, err := OpenGitRepository(context.Background(), &GitOpenArgs{FileSystem: fileSystem, Settings: DefaultGitSettings()}); err != nil {
+		t.Fatal(err)
+	}
+	status("opened again")
+}
+
 // A full worktree this git makes opens in stock git: fsck --strict is clean, status is clean, and the index lists the
 // same entries (D-GIT-1).
 func TestWorktreeOpensInStockGit(t *testing.T) {
