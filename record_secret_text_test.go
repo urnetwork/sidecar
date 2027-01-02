@@ -13,12 +13,12 @@ import (
 
 // Texts as an answer of ours has them, with a place for a value at %s and none that is secret without it.
 var testSecretTexts = []struct{ name, text string }{
-	{"a line", "changed /evs/shed/list.md: 1 line changed\n  2 + \"rope %s oars\"\n  3   \"paint\""},
-	{"a quoted line of JSON", "changed /evs/shed/config.json: 1 line changed\n  2 - \"  \\\"color\\\": \\\"red\\\",\"\n  2 + \"  \\\"color\\\": \\\"%s\\\",\"\nit is version 3 now"},
-	{"a call with a regular expression", "To add it: grep -qxF -e '- oil %s' /evs/shed/a.md || sed -i '/^# Shed \\[\\(old\\)*\\]\\.$/a\\- oil' /evs/shed/a.md\nThen look"},
-	{"a Windows path", "it isn't there: C:\\users\\new\\table %s and D:\\temp\\x64"},
-	{"an open mark", "sed: the last \\ is missing in 's/a\\/b' %s \\"},
-	{"other letters", "Größe \\u00fc: \"%s\", then 日本 and \\x41"},
+	{name: "a line", text: "changed /evs/shed/list.md: 1 line changed\n  2 + \"rope %s oars\"\n  3   \"paint\""},
+	{name: "a quoted line of JSON", text: "changed /evs/shed/config.json: 1 line changed\n  2 - \"  \\\"color\\\": \\\"red\\\",\"\n  2 + \"  \\\"color\\\": \\\"%s\\\",\"\nit is version 3 now"},
+	{name: "a call with a regular expression", text: "To add it: grep -qxF -e '- oil %s' /evs/shed/a.md || sed -i '/^# Shed \\[\\(old\\)*\\]\\.$/a\\- oil' /evs/shed/a.md\nThen look"},
+	{name: "a Windows path", text: "it isn't there: C:\\users\\new\\table %s and D:\\temp\\x64"},
+	{name: "an open mark", text: "sed: the last \\ is missing in 's/a\\/b' %s \\"},
+	{name: "other letters", text: "Größe \\u00fc: \"%s\", then 日本 and \\x41"},
 }
 
 // Every way to write value that a reader undoes, and how many readers it takes.
