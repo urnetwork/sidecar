@@ -521,7 +521,11 @@ func (self *EvsRepo) resolveRefId(ctx context.Context, refName []byte, refId *Id
 	if err != nil {
 		return Id{}, err
 	}
-	return EvsRefId(refKey, refName)
+	resolved, err := EvsRefId(refKey, refName)
+	if err == nil && bytes.Equal(refName, EvsMainRefName) {
+		self.client.noteMainRef(self.repoId, resolved)
+	}
+	return resolved, err
 }
 
 // A path's token path in epoch, from its raw names and K_path of that epoch: the root's is empty in every epoch.

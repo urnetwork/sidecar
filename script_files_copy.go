@@ -36,6 +36,8 @@ const ScriptUncopied = "uncopied"
 
 const (
 	scriptGitName = ".git"
+	// Below a device's state, the copies of each network, of each caller.
+	scriptCopiesName = "scripts"
 	// Beside a history's export: the repo's version it was made at (script_copies_export.go).
 	scriptHistoryName = "ur-version"
 	// Whose copies those of the person's own scripts are, and those of an agent whose run isn't known.
@@ -77,8 +79,26 @@ func (self *scriptFiles) openCopy(ctx context.Context, repoId Id) (*os.Root, err
 
 // Whether git writes the repo, so a script's changes go to a working copy.
 func (self *scriptFiles) isGit(repoId Id) bool {
-	remote := self.network.EvsRepoRemotes(scriptKinds(self.network, repoId))[repoId]
-	return remote.RefMode == scriptRefModeGit
+	return self.isGitOf(repoId, self.network.EvsRepoRemotes(scriptKinds(self.network, repoId))[repoId].RefMode)
+}
+
+// Whether git writes a repo of that mode. "" is one whose mode isn't known now, and not one of files: a clone that stands says
+// it then, and what is changed in it is read from there.
+func (self *scriptFiles) isGitOf(repoId Id, mode string) bool {
+	return mode == scriptRefModeGit || mode == "" && self.hasClone(repoId)
+}
+
+// Whether a repo's folder is a clone, which only one that git writes has, and not the export of a history.
+func (self *scriptFiles) hasClone(repoId Id) bool {
+	if self.copies == "" {
+		return false
+	}
+	git := filepath.Join(self.copies, repoId.String(), scriptGitName)
+	if _, err := os.Lstat(filepath.Join(git, "HEAD")); err != nil {
+		return false
+	}
+	_, err := os.Lstat(filepath.Join(git, scriptHistoryName))
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 // Whether a path is .git or below it.
@@ -89,10 +109,23 @@ func scriptIsGitPath(name string) bool {
 // The copy a place is read from: a git repo's for all of its files, and any repo's for what is in .git. nil where evs
 // itself is read.
 func (self *scriptFiles) copyFor(ctx context.Context, place *ScriptPlace) (*os.Root, error) {
-	if place.Ref != "" || !scriptIsGitPath(place.Path) && !self.isGit(place.RepoId) {
+	switch {
+	case place.Ref != "":
+		return nil, nil
+	case scriptIsGitPath(place.Path):
+		return self.openCopy(ctx, place.RepoId)
+	case self.isGit(place.RepoId):
+		return self.openClone(ctx, place.RepoId)
+	}
+	return nil, nil
+}
+
+// openCopy of a clone alone: an export can stand there still, from when the repo's mode wasn't known.
+func (self *scriptFiles) openClone(ctx context.Context, repoId Id) (*os.Root, error) {
+	if !self.hasClone(repoId) {
 		return nil, nil
 	}
-	return self.openCopy(ctx, place.RepoId)
+	return self.openCopy(ctx, repoId)
 }
 
 // The made up files of .git before there is a copy, nil for another name.
@@ -207,9 +240,28 @@ func scriptCopySave(copied *os.Root, changes []*ScriptChange) (*ScriptSaveReply,
 	refuse := func(kind string, name string) *ScriptSaveReply {
 		return &ScriptSaveReply{Refusal: &ScriptRefusal{Kind: kind, Path: name}}
 	}
+	// what kept a change from being made, nil for what isn't a refusal
+	refusalOf := func(change *ScriptChange, err error) *ScriptSaveReply {
+		switch refusal := scriptCopyRefusal(err); {
+		case errors.Is(err, errScriptGit):
+			return &ScriptSaveReply{Refusal: &ScriptRefusal{Kind: ScriptDenied, Path: change.Path, Text: errScriptGit.Error()}}
+		case errors.Is(err, errScriptMoved):
+			return refuse(ScriptChanged, change.Path)
+		case refusal != nil:
+			refusal.Path = change.Path
+			return &ScriptSaveReply{Refusal: refusal}
+		}
+		return nil
+	}
+	gits := scriptCopyGits(copied)
 	for _, change := range changes {
-		if scriptIsGitPath(change.Path) {
-			return &ScriptSaveReply{Refusal: &ScriptRefusal{Kind: ScriptDenied, Path: change.Path, Text: errScriptGit.Error()}}, nil
+		// all are looked at before one is made, and each is followed again as it is made
+		place, err := scriptCopyFollow(copied, gits, change.Path, !change.Remove && !change.Folder, false)
+		if errors.Is(err, errScriptGit) {
+			return refusalOf(change, err), nil
+		}
+		if err == nil {
+			place.Close()
 		}
 		if change.Folder {
 			continue
@@ -228,32 +280,35 @@ func scriptCopySave(copied *os.Root, changes []*ScriptChange) (*ScriptSaveReply,
 	}
 	reply, folders := &ScriptSaveReply{Copied: true}, []string{}
 	for _, change := range changes {
-		name := scriptCopyName(change.Path)
 		if change.Folder {
-			folders = append(folders, name)
+			folders = append(folders, change.Path)
 			reply.Versions = append(reply.Versions, &ScriptVersion{})
 			continue
 		}
 		if change.Remove {
-			if err := copied.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			if err := scriptCopyRemoveAt(copied, gits, change.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				if errors.Is(err, errScriptGit) || errors.Is(err, errScriptMoved) {
+					return refusalOf(change, err), nil
+				}
 				return nil, err
 			}
-			removeEmptyFolders(copied, path.Dir(change.Path))
+			removeEmptyFolders(copied, gits, path.Dir(change.Path))
 			reply.Versions = append(reply.Versions, &ScriptVersion{})
 			continue
 		}
-		if err := copied.MkdirAll(scriptCopyName(path.Dir(change.Path)), 0o755); err != nil {
-			return nil, err
-		}
-		if err := copied.WriteFile(name, change.Content, 0o644); err != nil {
-			if refusal := scriptCopyRefusal(err); refusal != nil {
-				refusal.Path = change.Path
-				return &ScriptSaveReply{Refusal: refusal}, nil
+		place, err := scriptCopyFollow(copied, gits, change.Path, true, true)
+		if err != nil {
+			if refusal := refusalOf(change, err); refusal != nil {
+				return refusal, nil
 			}
 			return nil, err
 		}
-		info, err := copied.Stat(name)
+		info, err := place.write(change.Content)
+		place.Close()
 		if err != nil {
+			if refusal := refusalOf(change, err); refusal != nil {
+				return refusal, nil
+			}
 			return nil, err
 		}
 		reply.Versions = append(reply.Versions, scriptCopyVersion(info))
@@ -261,19 +316,9 @@ func scriptCopySave(copied *os.Root, changes []*ScriptChange) (*ScriptSaveReply,
 	slices.Sort(folders)
 	for _, name := range slices.Backward(folders) {
 		// the last file of most took them along
-		if err := copied.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := scriptCopyRemoveAt(copied, gits, name); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, err
 		}
 	}
 	return reply, nil
-}
-
-// A folder whose last file went goes too, as git has it.
-func removeEmptyFolders(copied *os.Root, name string) {
-	for name != "." && name != "/" {
-		if copied.Remove(scriptCopyName(name)) != nil {
-			return
-		}
-		name = path.Dir(name)
-	}
 }

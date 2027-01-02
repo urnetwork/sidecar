@@ -219,6 +219,9 @@ func (self *builtinCall) exit() error {
 		words = words[1:]
 	}
 	status := self.handler.LastExitStatus
+	if running := exitTrapOf(self.ctx, self.handler); running != nil {
+		status = running.before
+	}
 	if 0 < len(words) {
 		number, ok := wholeNumber(words[0])
 		if !ok {
@@ -240,7 +243,7 @@ func (self *builtinCall) end(status int) error {
 		self.trapStatus.Store(int32(status) + 1)
 	} else if self.handler.Env.Get(shellTrapName+"EXIT").String() != "" {
 		self.setStatus(self.ctx, status)
-		if ended, ok := self.runExitTrap(self.ctx, self.handler); ok {
+		if ended, ok := self.runExitTrap(self.ctx, self.handler, status); ok {
 			status = ended
 		}
 	}
@@ -1554,7 +1557,7 @@ func (self *builtinCall) signal(name string, number int) error {
 	}
 	if number != 9 && !self.inTrap.Load() {
 		self.setStatus(self.ctx, 128+number)
-		self.runExitTrap(self.ctx, self.handler)
+		self.runExitTrap(self.ctx, self.handler, 128+number)
 	}
 	self.killed.Store(int32(128 + number))
 	self.quietly(self.ctx, "unset "+shellTrapName+"EXIT")

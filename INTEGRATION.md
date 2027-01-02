@@ -11950,7 +11950,9 @@ and `ur install --dry-run` change nothing either.
 
 uninstall.sh asks once whether to delete ur's data, defaulting to No and naming each instance's size with its store
 apart; `--purge` signs the device out of its networks, then deletes `<state>` and the key store's item; a store held
-only on this device is deleted only after owner decision 816's typed confirmation, which no flag skips.
+only on this device is deleted only after owner decision 816's typed confirmation, which no flag skips. A working copy of
+a repository that git made in `<state>`, with a commit, a stash or a file that is nowhere else, stops `--purge` before it
+asks or removes anything; only `--delete-working-copies` lets it go.
 
 **Who:** sam (Community, laptop, phone). On `island` the laptop's own island is the store in use. On `store` a desktop is
 the store indexer that holds the network store, and the laptop had an island with a repo before it joined that store,
@@ -11965,11 +11967,16 @@ which brought the repo along (owner decision 1593).
    afterwards.
 3. On `store`, sam runs uninstall.sh on the desktop with `--purge` and no terminal: `ur uninstall-daemon` refuses until
    the store moves, naming `ur storage migrate`; the instance is kept whole and named, and the binary still goes.
+4. On `island`, sam had committed in a repository in `ur bash` and not pushed. `ur uninstall-daemon --purge` names that
+   working copy with "commits that aren't pushed" and stops: nothing is asked, the daemon runs on and the commit is there.
+   With `--delete-working-copies` it goes on as in step 2.
 
 **Holds**
 
 - No store is deleted without its typed confirmation, whatever the flags.
 - Without a terminal and without `--purge`, data is kept.
+- No commit, stash, changed file or file that git leaves out by itself is deleted with `<state>` unless a flag says so by
+  name.
 
 **Also:** The person answers y to the data question at a terminal: it is as `--purge`.
 

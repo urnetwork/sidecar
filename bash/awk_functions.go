@@ -307,7 +307,7 @@ func (self *awkState) functions() map[string]any {
 	return map[string]any{
 		"systime": func() float64 { return float64(now().Unix()) },
 		"strftime": func(layout string, more ...string) string {
-			when := now()
+			when, zone := now(), time.UTC
 			if layout == "" {
 				layout = "%a %b %e %H:%M:%S %Z %Y"
 			}
@@ -315,7 +315,6 @@ func (self *awkState) functions() map[string]any {
 				seconds, _ := strconv.ParseFloat(more[0], 64)
 				when = time.Unix(int64(seconds), 0)
 			}
-			zone := time.UTC
 			if len(more) < 2 || more[1] == "" || more[1] == "0" {
 				zone = call.zone()
 			}

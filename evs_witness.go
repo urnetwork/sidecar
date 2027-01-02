@@ -156,6 +156,9 @@ func (self *EvsClient) CatchUpRef(ctx context.Context, through *protocol.RefHead
 	head := &EvsVerifiedHead{
 		RepoId: repoId, RefId: refId, Version: raised.Version, Chain: raised.Chain, FromVersion: fromVersion, Statements: walked,
 	}
+	if mode := head.signedMode(); mode != nil {
+		raised.RefMode = mode.mode
+	}
 	if evsCacheDestroyed != nil {
 		evsCacheDestroyed(self, head)
 	}

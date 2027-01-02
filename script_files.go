@@ -258,7 +258,7 @@ func (self *scriptFiles) repos() *ScriptReposReply {
 	for repoId, remote := range self.network.EvsRepoRemotes(kinds) {
 		for _, repo := range reply.Repos {
 			if repo.RepoId == repoId {
-				repo.Git = remote.RefMode == scriptRefModeGit
+				repo.Git = self.isGitOf(repoId, remote.RefMode)
 			}
 		}
 	}
@@ -482,8 +482,15 @@ func (self *scriptFiles) save(ctx context.Context, params *ScriptSaveParams) (*S
 	if refusal != nil || err != nil {
 		return &ScriptSaveReply{Refusal: refusal}, err
 	}
-	if self.isGit(params.RepoId) {
-		copied, err := self.openCopy(ctx, params.RepoId)
+	isGit, err := self.isGitAsked(ctx, params.RepoId)
+	if errors.Is(err, errHarnessModeUnknown) {
+		return &ScriptSaveReply{Refusal: &ScriptRefusal{Kind: ScriptDenied, Text: err.Error()}}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if isGit {
+		copied, err := self.openClone(ctx, params.RepoId)
 		if err != nil {
 			return nil, err
 		}

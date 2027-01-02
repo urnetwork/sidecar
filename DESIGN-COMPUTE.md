@@ -17315,8 +17315,8 @@ ur uninstall [<binary>…] [--all] [--yes] [--dry-run] [--project]
           no name: the installs the seals hold, as a checklist (38.13)
 ur doctor [--yes] [--dry-run]
           the computer's install and each instance's setup, checked and fixed (38.16)
-uninstall.sh [--dry-run] [--yes] [--purge]           macOS and Linux (38.14)
-uninstall.ps1 [-DryRun] [-Yes] [-Purge]              Windows
+uninstall.sh [--dry-run] [--yes] [--purge [--delete-working-copies]]   macOS and Linux (38.14)
+uninstall.ps1 [-DryRun] [-Yes] [-Purge [-DeleteWorkingCopies]]         Windows
 ```
 
 `--instance <i>`, which `ur` takes anywhere, names the instance; without it each command acts on the default instance, and `ur doctor` and the scripts on every instance the computer has.
@@ -17722,6 +17722,10 @@ ask       once, on /dev/tty, after the removal's own question: "Also delete ur's
           anything but y, keeps it; not asked where `ur` won't run, since the data then stays (38.14)
 --purge   answers yes: for each instance `ur uninstall-daemon --purge` signs the device out of each network,
           which revokes its client and `sidecar_id`, then deletes `<state>` and the key store's item
+copies    a working copy that a script made for git (§61.2) can hold commits, stashes, changes and files of
+          this device that are nowhere else. `--purge` names each such copy and stops before it asks or
+          removes anything; it goes on only with `--delete-working-copies`, which the scripts take too, as
+          `-DeleteWorkingCopies` on Windows, and hand on. Without it that instance is kept whole and named
 store     a store held only on this device is deleted only after owner decision 816's confirmation on
           /dev/tty, its size named and `ur storage export` offered; no flag skips it, so without a terminal
           that instance is kept whole and named, and the others go on
@@ -26849,7 +26853,9 @@ All before the first release.
 | Git writes it, such as `plum` | its main branch as it is now, until a script changes a file there or runs git. From then on a working copy on this device: one for the person, and one for each agent's run | everything our git does. `git commit` and `git push` publish. Until then nobody else has the change, and `ur bash` says so once |
 | any other, such as `notes` | as it is now, always | what reads: `log`, `diff`, `show`, `status`, `blame`. Each save is a commit (§11.12's export), so there is nothing to commit, and git says that |
 
-- **A folder is removed only where all of it is an export** (2026-12-31). A working copy can hold commits and changes that are nowhere else, and which of the two rows a repository is in isn't always known. So the history is made again only over an export that holds nothing else: as many objects as it was made with, no ref of another name, and no file whose content isn't in it. Over anything else the command changes nothing and names the folder. An export is made beside its place and moved there whole.
+- **A folder is removed only where all of it is an export** (2026-12-31). A working copy can hold commits and changes that are nowhere else, and which of the two rows a repository is in isn't always known. So the history is made again only over an export that holds nothing else: as many objects as it was made with, no ref of another name, and no file whose content isn't in it. Over anything else the command changes nothing and names the folder. An export is made beside its place and moved there whole. One call at a time has a copy's folder. What is to go is moved out of its place first and looked at once more there: where something came in meanwhile, it goes back.
+- **Whether git writes a repository is kept with its pin** (2026-12-31). The head's signed statement says it, and a device kept only the pin of it: after each start the answer was unknown until somebody pushed again. The mode and whether the head is main's are on the disk beside the pin now. A pin from before has its one statement asked for once more, and it is taken only if it is the one that was pinned. What needs the mode waits for that. Where it can't be known, as without a network, the command changes nothing and says so; unknown is never taken for a repository of files.
+- **What git leaves out is work too** (2026-12-31). A copy that nobody used for two weeks went once it held no commit, stash, changed or new file of its own, and with it went a file that a rule leaves out, as a .env with this device's keys. A file that is left out by itself keeps its copy now. What stands in a folder that is left out whole, as what a build made, doesn't.
 - **Names stay here.** A path is turned into the repository's id on the device, so no server sees a name (I-13).
 - **One network at a time,** the session's own, or the one `--network` names.
 - **A script starts** in its session's repository, such as `/evs/plum`, where it has one, otherwise in `/tmp`.

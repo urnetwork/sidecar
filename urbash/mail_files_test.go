@@ -74,7 +74,7 @@ func TestMailIsAFolderForEachThread(t *testing.T) {
 	} {
 		mail, evs := &fakeMail{}, newFakeEvs()
 		stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
-		_, err := Run(t.Context(), &Args{Evs: evs, Mail: mail, Temporary: bash.NewMemoryFiles(bash.DefaultSettings(), time.Now), Now: time.Now, Stdout: stdout, Stderr: stderr}, one.script)
+		_, err := Run(t.Context(), &Args{Evs: evs, Mail: mail, Zone: time.UTC, Temporary: bash.NewMemoryFiles(bash.DefaultSettings(), time.Now), Now: time.Now, Stdout: stdout, Stderr: stderr}, one.script)
 		if err != nil || stdout.String() != one.stdout || stderr.String() != one.stderr || mail.readCount != one.reads || len(evs.pushes) != 0 {
 			t.Errorf("%s\n got %q\nwant %q\nsaid %q\nwant %q\nread %d, want %d, pushed %q, %v", one.script, stdout, one.stdout, stderr, one.stderr, mail.readCount, one.reads, evs.pushes, err)
 		}

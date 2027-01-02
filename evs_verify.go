@@ -242,6 +242,10 @@ type EvsVerifiedHead struct {
 	walkChains [][sha256.Size]byte
 	// and its DROPs, for the cache (evs_mirror_cache_destroyed.go)
 	walkDrops []*EvsVerifiedStatement
+	// and the mode that its last statement signs (evs_signed_mode.go)
+	walkMode *evsHeldRefMode
+	// Its ref is the repository's main, by a key of the read.
+	isMain bool
 	// The walk starts at its reader's own verified state, a copy's, a mirror's, a mount's or a replay's, not at a pin
 	// of this store's: a start above the pin that nothing the store holds places raises as Raise raises one
 	ownStart bool
@@ -1318,12 +1322,17 @@ func (self *EvsVerifier) alarmFork(repoId Id, refId Id, pin *EvsPin, version uin
 // its end where that stands above it, and below the pin raises nothing.
 func (self *EvsVerifier) Pin(verified *EvsVerifiedHead) error {
 	now := self.client.clock.Now()
+	verified.isMain = verified.isMain || self.client.isMainHead(verified, nil)
 	pin := &EvsPin{
 		RepoId:   verified.RepoId,
 		RefId:    verified.RefId,
 		Version:  verified.Version,
 		Chain:    verified.Chain,
 		PinnedAt: now,
+		IsMain:   verified.isMain,
+	}
+	if mode := verified.signedMode(); mode != nil {
+		pin.RefMode = mode.mode
 	}
 	if groupId, err := IdFromBytes(verified.Head.GetGroupId()); err == nil {
 		pin.GroupId = groupId

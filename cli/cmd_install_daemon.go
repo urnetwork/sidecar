@@ -23,6 +23,11 @@
 // which would delete a store this device holds, an island or the network store, first names each such store and its
 // size, offers `ur storage export`, and deletes nothing until the person confirms the loss on /dev/tty; a no, or a
 // network whose storage cannot be read, stops it with everything kept.
+//
+// The working copies of repositories that scripts made (script_files_copy.go) are in the state too, and one can hold
+// commits, stashes, changes and files of this device that are nowhere else. --purge names each such copy and stops before
+// it asks or removes anything, and once more before it deletes the state, for what came meanwhile. It goes on only with
+// --delete-working-copies.
 
 package cli
 
@@ -51,7 +56,7 @@ func init() {
 	})
 	registerUrCommand(&urCommand{
 		name:    "uninstall-daemon",
-		usage:   "  ur uninstall-daemon [--purge]",
+		usage:   "  ur uninstall-daemon [--purge [--delete-working-copies]]",
 		summary: "stop and remove the daemon's unit; --purge also logs out and deletes state",
 		run:     runUrUninstallDaemon,
 	})
@@ -103,6 +108,7 @@ func (self *urCli) nativeHostPlan(env *unitEnv, executable string) (*nativeHostP
 
 func runUrUninstallDaemon(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	purge, _ := options.Bool("--purge")
+	deleteCopies, _ := options.Bool("--delete-working-copies")
 	env, err := cli.unitEnv()
 	if err != nil {
 		return err
@@ -113,6 +119,13 @@ func runUrUninstallDaemon(ctx context.Context, cli *urCli, options docopt.Opts) 
 	}
 	if purge {
 		if err := refusePurgeInApp(ctx, cli); err != nil {
+			return err
+		}
+		stateDirectory, err := cli.stateDirectory(cli.instance)
+		if err != nil {
+			return err
+		}
+		if err := refuseWorkingCopiesLoss(ctx, cli, stateDirectory, deleteCopies); err != nil {
 			return err
 		}
 	}
@@ -214,6 +227,11 @@ func runUrUninstallDaemon(ctx context.Context, cli *urCli, options docopt.Opts) 
 			return fmt.Errorf("uninstall stopped: a daemon of instance %s still runs, so its state stays in %s: end its process, then run this again (%w)", cli.instance, stateDirectory, err)
 		}
 		if lock != nil {
+			// no daemon runs now, so no script changes a copy after this
+			if err := refuseWorkingCopiesLoss(ctx, cli, stateDirectory, deleteCopies); err != nil {
+				lock.Close()
+				return err
+			}
 			if err := deleteKeyStoreItems(cli, stateDirectory); err != nil {
 				lock.Close()
 				return err
@@ -748,6 +766,30 @@ func unmovedStoreJoin(ctx context.Context, cli *urCli, network *urNetworkStatus)
 		return "ur storage join", nil
 	}
 	return "", nil
+}
+
+// Names the working copies of repositories in the state that hold work that is nowhere else, and refuses the purge that would
+// delete them, unless isAsked says that they may go. Nothing is asked: a yes to a question about the whole state isn't one to
+// the loss of a commit.
+func refuseWorkingCopiesLoss(ctx context.Context, cli *urCli, stateDirectory string, isAsked bool) error {
+	if isAsked {
+		return nil
+	}
+	copies, err := sidecar.ScriptCopiesAlone(ctx, stateDirectory)
+	if err != nil {
+		return fmt.Errorf("uninstall stopped: the working copies of repositories in %s could not be read: %w", stateDirectory, err)
+	}
+	if len(copies) == 0 {
+		return nil
+	}
+	for _, copied := range copies {
+		cli.printf("%s holds what is nowhere else: %s\n", copied.Directory, strings.Join(copied.Held, ", "))
+	}
+	what, them := "a working copy that holds", "it"
+	if 1 < len(copies) {
+		what, them = fmt.Sprintf("%d working copies that hold", len(copies)), "them"
+	}
+	return fmt.Errorf("uninstall stopped: --purge would delete %s work that is nowhere else. Push it or copy it out first. To delete %s too: ur --instance=%s uninstall-daemon --purge --delete-working-copies", what, them, cli.instance)
 }
 
 // The stores this device holds, an island or the network store, which --purge would delete: each named with its size

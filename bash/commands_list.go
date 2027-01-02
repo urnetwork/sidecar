@@ -32,8 +32,6 @@ type lister struct {
 	out  *bufio.Writer
 	// How long ago "recent" ends.
 	now time.Time
-	// Nil until a time is shown: asking for the network's zone may print a note.
-	zone *time.Location
 
 	form       string
 	style      string
@@ -840,10 +838,7 @@ func (self *lister) writeLong(ctx context.Context, row *listed, widths *listWidt
 	}
 	mode, names, person, size, when := "?????????? ", "?", self.person(), "?", "?"
 	if row.info != nil {
-		if self.zone == nil {
-			self.zone = self.call.zone()
-		}
-		changed := row.info.ModTime().In(self.zone)
+		changed := row.info.ModTime().In(self.call.zone())
 		layout := self.oldLayout
 		if self.now.Add(-monthsAgo).Before(changed) && !self.now.Before(changed) {
 			layout = self.recentLayout

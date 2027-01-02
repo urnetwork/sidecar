@@ -1129,6 +1129,15 @@ func (self *threadScan) worktreeFindings(repository string, worktree *threadWork
 // A worktree's status through the bundled git's own, over the read-only view: its state and habits as .git/ur holds
 // them where the bundled git made the repository, else this device's.
 func threadWorktreeStatus(ctx context.Context, view GitFileSystem, settings *GitSettings) (*GitStatus, error) {
+	repository, err := threadWorktreeRepository(view, settings)
+	if err != nil {
+		return nil, err
+	}
+	return repository.Status(ctx)
+}
+
+// The bundled git's repository over a worktree's read-only view.
+func threadWorktreeRepository(view GitFileSystem, settings *GitSettings) (*GitRepository, error) {
 	state := &gitRepositoryState{Version: gitRepositoryStateVersion}
 	content, err := gitReadFile(view, gitStateName, settings.StateFileByteCount)
 	switch {
@@ -1151,7 +1160,7 @@ func threadWorktreeStatus(ctx context.Context, view GitFileSystem, settings *Git
 	}
 	repository := &GitRepository{fileSystem: view, settings: settings, state: state}
 	repository.wire(habits)
-	return repository.Status(ctx)
+	return repository, nil
 }
 
 // At most PathMaxCount paths, each cut to its bound.

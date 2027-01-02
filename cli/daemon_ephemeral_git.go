@@ -6,6 +6,7 @@ package cli
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 )
@@ -17,13 +18,13 @@ const urEphemeralGitDirectoryPrefix = "ephemeral-git-"
 // A new directory under stateDirectory, which only this user reads, and what removes it with all it holds. One that a
 // killed ephemeral daemon of the instance left goes first.
 func openUrEphemeralGitDirectory(stateDirectory string) (string, func() error, error) {
-	left, err := filepath.Glob(filepath.Join(stateDirectory, urEphemeralGitDirectoryPrefix+"*"))
+	left, err := fs.Glob(os.DirFS(stateDirectory), urEphemeralGitDirectoryPrefix+"*")
 	if err != nil {
 		return "", nil, err
 	}
 	errs := []error{}
-	for _, directory := range left {
-		errs = append(errs, os.RemoveAll(directory))
+	for _, name := range left {
+		errs = append(errs, os.RemoveAll(filepath.Join(stateDirectory, name)))
 	}
 	if err := errors.Join(errs...); err != nil {
 		return "", nil, err

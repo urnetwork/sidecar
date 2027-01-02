@@ -9,6 +9,9 @@ Options:
   --purge  also sign out of every network here and delete everything that ur
       keeps on this computer, its keys too. It names what has no other copy and
       asks you first. If a network can't be reached, nothing is deleted
+  --delete-working-copies  with --purge: also delete the copies of repositories
+      that ur made for git, with commits, stashes and files that are only there.
+      Without it, --purge names each such copy and stops before it does anything
 
 Examples:
   ur uninstall-daemon

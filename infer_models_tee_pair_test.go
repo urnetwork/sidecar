@@ -7,14 +7,16 @@
 package sidecar
 
 import (
+	"bufio"
 	"context"
+	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sync/atomic"
 	"syscall"
 	"testing"
-	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -123,28 +125,33 @@ func TestInferCatalogTeeDaemonForUr(t *testing.T) {
 		t.Fatal("missing models.list")
 	}
 
-	// Only the runner coordinates the two halves. No private rpc
-	// method enters the agent's production method classification.
-	ready := filepath.Join(dir, "ready")
-	if err := os.Mkdir(ready, 0o700); err != nil {
+	// The client half names each step that it has finished on one connection, and goes on once this half
+	// has answered it. Its socket listens before ready appears. No private rpc method enters the agent's
+	// production method classification.
+	listener, err := net.Listen("unix", filepath.Join(dir, "steps"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	poll := time.NewTicker(10 * time.Millisecond)
-	defer poll.Stop()
+	defer listener.Close()
+	if err := os.Mkdir(filepath.Join(dir, "ready"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	deadline, _ := ctx.Deadline()
+	if err := listener.(*net.UnixListener).SetDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	client, err := listener.Accept()
+	if err != nil {
+		t.Fatalf("waiting for the client half, %v", err)
+	}
+	defer client.Close()
+	if err := client.SetDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	steps := bufio.NewReader(client)
 	for i, want := range []string{"withdraw", "complete"} {
-		for {
-			info, err := os.Lstat(filepath.Join(ready, want))
-			if err == nil && info.Mode() == os.ModeDir|0o700 {
-				break
-			}
-			if !os.IsNotExist(err) {
-				t.Fatalf("invalid %s marker, %v", want, err)
-			}
-			select {
-			case <-poll.C:
-			case <-ctx.Done():
-				t.Fatalf("waiting for %s, %v", want, ctx.Err())
-			}
+		if step, err := steps.ReadString('\n'); err != nil || step != want+"\n" {
+			t.Fatalf("waiting for %s, got %q, %v", want, step, err)
 		}
 		// One text view and two json views per step. The unhosted
 		// network must never arrive.
@@ -154,7 +161,7 @@ func TestInferCatalogTeeDaemonForUr(t *testing.T) {
 		if want == "withdraw" {
 			offer(6, false)
 		}
-		if err := os.Mkdir(filepath.Join(ready, want+"-done"), 0o700); err != nil {
+		if _, err := io.WriteString(client, want+"-done\n"); err != nil {
 			t.Fatal(err)
 		}
 	}

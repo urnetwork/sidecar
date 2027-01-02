@@ -25,6 +25,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -393,16 +394,17 @@ func (self *harnessDesignTool) Execute(ctx context.Context, callId string, args 
 }
 
 // err as the model may read it. One that names files or repositories of the network is checked for secrets as a result is,
-// and says only what kind of refusal it is where one is found or the check can't be made.
+// and says what was taken out of it, or that no more than its kind is shown.
 func harnessDesignCheckedError(network harnessDesignNetwork, err error) error {
 	said := (*ToolArgumentError)(nil)
 	if !errors.As(err, &said) {
 		return err
 	}
-	if matches, matcherErr := network.ResultMatcher(); matcherErr != nil || matches([]byte(err.Error())) {
-		return said.refusal
+	text, note := harnessTextWithoutSecrets(network, err.Error())
+	if note == "" {
+		return err
 	}
-	return err
+	return refusalSaying(said.refusal, cmp.Or(text, said.refusal.Error())+" ("+note+")")
 }
 
 // The Harness's clock's now, for §8's checks.

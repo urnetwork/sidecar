@@ -6,8 +6,11 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -15,7 +18,6 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -45,29 +47,24 @@ func TestUrModelsReadsSignedTeeCatalog(t *testing.T) {
 	defer cancel()
 	network, other := sidecar.Id{0x71}, sidecar.Id{0x72}
 	cwd := func() (string, error) { return dir, nil }
+	deadline, _ := ctx.Deadline()
+	server, err := (&net.Dialer{Deadline: deadline}).Dial("unix", filepath.Join(dir, "steps"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	if err := server.SetDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	answers := bufio.NewReader(server)
 	step := func(name string) {
 		t.Helper()
 		// Signal only after all three command line invocations have returned.
-		// A fresh private directory prevents stale acknowledgements.
-		path := filepath.Join(dir, "ready", name)
-		if err := os.Mkdir(path, 0o700); err != nil {
+		if _, err := io.WriteString(server, name+"\n"); err != nil {
 			t.Fatal(err)
 		}
-		poll := time.NewTicker(10 * time.Millisecond)
-		defer poll.Stop()
-		for {
-			info, err := os.Lstat(path + "-done")
-			if err == nil && info.Mode() == os.ModeDir|0o700 {
-				return
-			}
-			if !os.IsNotExist(err) {
-				t.Fatalf("invalid %s answer, %v", name, err)
-			}
-			select {
-			case <-poll.C:
-			case <-ctx.Done():
-				t.Fatalf("waiting for %s, %v", name, ctx.Err())
-			}
+		if answer, err := answers.ReadString('\n'); err != nil || answer != name+"-done\n" {
+			t.Fatalf("waiting for %s, got %q, %v", name, answer, err)
 		}
 	}
 	read := func(options ...string) string {
