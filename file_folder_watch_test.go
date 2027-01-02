@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
+	"time"
 )
 
 // Overflows and unrelated directories widen one coalesced repair to the
@@ -192,6 +194,67 @@ func TestFileFindFolderRestart(t *testing.T) {
 	}
 }
 
+// Points the link to another directory, in one step where the system renames a link over a link to a directory, which
+// Windows does not.
+func retargetTestLink(t *testing.T, link string, directory string) {
+	t.Helper()
+	if err := os.Symlink(directory, link+"-new"); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" {
+		if err := os.Remove(link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Rename(link+"-new", link); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A folder stays its person's to rename and to delete while it is watched. Windows refuses both while a program has the
+// folder open, which the watch had for as long as it ran.
+func TestFileFindFolderIsItsPersonsToMove(t *testing.T) {
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	core, _ := newTestRemoteHarnessRoster(t)
+	if core.ctx == nil {
+		core.ctx = t.Context()
+	}
+	for name, act := range map[string]func(work string) error{
+		"renamed": func(work string) error { return os.Rename(work, work+"-moved") },
+		"deleted": os.RemoveAll,
+	} {
+		work := filepath.Join(home, name)
+		if err := os.Mkdir(work, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(work, "notes.md"), []byte("notes"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := core.WatchFilePaths(work, home, nil); err != nil {
+			t.Fatal(err)
+		}
+		// the first scan, which has the folder open, may still be at it
+		end := time.Now().Add(20 * time.Second)
+		for core.FileFolderIds(work) == nil {
+			if end.Before(time.Now()) {
+				t.Fatalf("the folder to be %s was never scanned", name)
+			}
+			time.Sleep(time.Millisecond)
+		}
+		err := act(work)
+		for err != nil && time.Now().Before(end) {
+			time.Sleep(time.Millisecond)
+			err = act(work)
+		}
+		if err != nil {
+			t.Errorf("a watched folder can't be %s: %v", name, err)
+		}
+	}
+}
+
 // A second registration by an alias shares the canonical watch. Moving
 // its parent may revoke a lookup but must never move or redirect removal.
 func TestFileFindFolderParentAlias(t *testing.T) {
@@ -242,12 +305,7 @@ func TestFileFindFolderParentAlias(t *testing.T) {
 	if core.FileFolderIds(first)["notes.md"] != id {
 		t.Fatal("canonical spelling lost its file id")
 	}
-	if err := os.Symlink(filepath.Dir(second), link+"-new"); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(link+"-new", link); err != nil {
-		t.Fatal(err)
-	}
+	retargetTestLink(t, link, filepath.Dir(second))
 	if core.FileFolderIds(alias) != nil {
 		t.Error("changed parent redirected the query")
 	}
@@ -371,16 +429,12 @@ func TestFileFindFolderAdmissionPin(t *testing.T) {
 		t.Fatal(err)
 	}
 	source := filepath.Join(via, "work")
+	// as the check does (mcp/ingest_links.go)
 	expected, err := os.Lstat(source)
-	if err != nil {
+	if err != nil || !PinFileInfo(expected) {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(filepath.Dir(second), via+"-new"); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(via+"-new", via); err != nil {
-		t.Fatal(err)
-	}
+	retargetTestLink(t, via, filepath.Dir(second))
 	current, err := os.Lstat(source)
 	if err != nil {
 		t.Fatal(err)
