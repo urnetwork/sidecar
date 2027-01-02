@@ -36,9 +36,16 @@ const (
 	logMaxByteCount = 1024 * 1024
 	// How long Windows is told that a stop may take.
 	stopTimeout = 15 * time.Second
+
+	// In an exit code: what failed came before the first step.
+	noStep = 0x7fff
 )
 
 func main() {
+	if err := windowsLibrariesOnly(); err != nil {
+		fmt.Fprintln(os.Stderr, "the tunnel helper stops here, since it can't hold Windows to its own libraries:", err)
+		os.Exit(exitCode(noStep, err))
+	}
 	log.SetOutput(io.Discard)
 	mode, args := "", os.Args[1:]
 	if 0 < len(args) {
@@ -57,6 +64,12 @@ func main() {
 	}
 	fmt.Fprintln(os.Stderr, "ur starts this program: see ur tun helper")
 	os.Exit(1)
+}
+
+// From then on a library comes from Windows' own folder. Go's start takes its few from there by itself, and wintun.dll is
+// asked for beside this program. What Windows reads before the program's first line, ur-tun-helper.manifest settles.
+func windowsLibrariesOnly() error {
+	return windows.SetDefaultDllDirectories(windows.LOAD_LIBRARY_SEARCH_SYSTEM32)
 }
 
 // Runs as the service of the person sid.
