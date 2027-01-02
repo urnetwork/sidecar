@@ -98,7 +98,7 @@ func newTestUrComputeStand() *testUrComputeStand {
 		}},
 		sidecar.DaemonMethodComputeTiers:    {&sidecar.ComputeTiers{NetworkId: &network, Plans: plans, MayBuy: true, SalesOpen: true, CreditOpen: true, NetworkPlan: "team", PriceList: json.RawMessage(`{"catalog_version":42,"models":[{"model":"test","context_window":262144,"max_output":131072}]}`)}},
 		sidecar.DaemonMethodComputePaygo:    {&sidecar.ComputePaygo{State: "on", BlockNanoUsd: 5_000_000_000, PeriodBlocksNanoUsd: 15_000_000_000}},
-		sidecar.DaemonMethodComputeInvoice:  {&sidecar.ComputeInvoice{Asset: "btc", Quantity: 2, IntentId: "synthetic", Network: "Bitcoin", NetworkWarning: "Bitcoin only", Address: "example", Amount: "0.01", ExpiresAt: time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC)}},
+		sidecar.DaemonMethodComputeInvoice:  {&sidecar.ComputeInvoice{Asset: "btc", Quantity: 2, IntentId: "synthetic", Network: "Bitcoin", NetworkWarning: "Bitcoin only", Address: "example", Amount: "0.01", ExpiresAt: time.Now().Add(24 * time.Hour)}},
 		sidecar.DaemonMethodComputeCheckout: {&sidecar.ComputeCheckout{Url: "https://checkout.example/c/test", ExpireTime: time.Date(2026, 11, 25, 13, 0, 0, 0, time.UTC)}},
 		sidecar.DaemonMethodComputeRedeem:   {&sidecar.ComputeRedemption{LotId: lotId, CreditNanoUsd: 5 * urComputeNanoUsdPerUsd, ExpireTime: time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)}},
 		sidecar.DaemonMethodComputeRefund:   {&sidecar.ComputeRefund{LotId: lotId, RefundedNanoUsd: 7 * urComputeNanoUsdPerUsd}},
