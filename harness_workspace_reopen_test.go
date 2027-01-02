@@ -418,6 +418,7 @@ func TestHarnessLeftoverWorkspaces(t *testing.T) {
 	if err := repository.Close(); err != nil {
 		t.Fatal(err)
 	}
+	device.release()
 	stores := filepath.Join(device.root, "stores")
 	objects := func() int {
 		return len(strings.Fields(gitStock(t, filepath.Join(stores, gitHostStoreName("code.example/acme/app")+".git"), "rev-list", "--all", "--objects")))

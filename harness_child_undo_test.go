@@ -26,7 +26,7 @@ func TestHarnessLaterChildUndoesUnfinishedWork(t *testing.T) {
 		t.Cleanup(func() { world.clock.Advance(time.Second) })
 		parent := world.agent(t, &HarnessAgentSpec{Name: "lead"}).(*harnessAgent)
 		if sample.enclave {
-			parent.workspace.container = &testHarnessEnclaveFiles{root: parent.workspace.root, live: true, before: func() {}}
+			parent.workspace.container = &testHarnessEnclaveFiles{root: parent.workspace.root, lock: parent.workspace.lock, live: true, before: func() {}}
 		}
 		start := world.clock.Now()
 		parent.startDeadline(&harnessInput{requested: start, text: "in 60 minutes", origin: HarnessPersonOrigin()})
