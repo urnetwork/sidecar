@@ -151,7 +151,7 @@ func TestOnlyTheProgramsOwnManifestCounts(t *testing.T) {
 	names := []string{"bcryptprimitives.dll", "powrprof.dll"}
 	for _, hasManifest := range []bool{false, true} {
 		program := besideProgram(t, hasManifest, names...)
-		manifest := `<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0"><assemblyIdentity type="win32" name="beside" version="1.0.0.0"/>`
+		manifest := `<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0"><assemblyIdentity type="win32" name="beside" version="10.0.0.0"/>`
 		for _, name := range names {
 			manifest += `<file name="` + name + `"/>`
 		}
