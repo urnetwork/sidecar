@@ -165,7 +165,7 @@ func (self *Ingest) watchFolderWithLock(run *ingestRun) {
 		return
 	}
 	info, err := os.Lstat(point.cwd)
-	if err != nil || !info.IsDir() || !filepath.IsAbs(point.cwd) || filepath.Clean(point.cwd) != point.cwd {
+	if err != nil || !info.IsDir() || !sidecar.PinFileInfo(info) || !filepath.IsAbs(point.cwd) || filepath.Clean(point.cwd) != point.cwd {
 		return
 	}
 	root, err := filepath.EvalSymlinks(point.root)
