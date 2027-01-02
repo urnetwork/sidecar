@@ -9,6 +9,8 @@ package check
 
 import (
 	"bytes"
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -33,8 +35,12 @@ const (
 // What the build writes.
 var designDocumentNames = []string{"DESIGN.md", "DESIGN-DEFER.md"}
 
+// The document whose register totals alone the build writes.
+const designTotalsName = "DESIGN-COMPUTE.md"
+
 // Lays out in directory what the build reads: a copy of design/source, since the build keeps its intermediate
-// files there, and links to the rest of design/ and to the documents beside it, but for the two it writes.
+// files there, a copy of the document whose totals it writes, and links to the rest of design/ and to everything
+// beside it, which the documents' links lead to, but for the two documents it writes.
 func layDesignBuild(topDirectory string, directory string) error {
 	sourcePath := filepath.Join(designDirectoryName, designSourceName)
 	if err := os.CopyFS(filepath.Join(directory, sourcePath), os.DirFS(filepath.Join(topDirectory, sourcePath))); err != nil {
@@ -54,8 +60,18 @@ func layDesignBuild(topDirectory string, directory string) error {
 		return err
 	}
 	for _, entry := range entries {
-		if filepath.Ext(entry.Name()) == ".md" && !slices.Contains(designDocumentNames, entry.Name()) {
-			names = append(names, entry.Name())
+		switch name := entry.Name(); {
+		case name == ".git" || name == designDirectoryName || slices.Contains(designDocumentNames, name):
+		case name == designTotalsName:
+			content, err := os.ReadFile(filepath.Join(topDirectory, name))
+			if err != nil {
+				return err
+			}
+			if err := os.WriteFile(filepath.Join(directory, name), content, 0o600); err != nil {
+				return err
+			}
+		default:
+			names = append(names, name)
 		}
 	}
 	for _, name := range names {
@@ -86,8 +102,11 @@ func designBuildFindings(topDirectory string, directory string) []string {
 		return []string{findingf("%s fails: %v\n%s", designBuildPath, err, output)}
 	}
 	findings := []string{}
-	for _, name := range designDocumentNames {
+	for _, name := range append(slices.Clone(designDocumentNames), designTotalsName) {
 		committed, err := os.ReadFile(filepath.Join(topDirectory, name))
+		if name == designTotalsName && errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
 		if err != nil {
 			findings = append(findings, findingf("reading the committed document: %v; %s writes it", err, designBuildPath))
 			continue
