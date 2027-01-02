@@ -115,10 +115,11 @@ func (self *storageAppTestRepo) files(t *testing.T, folder string) []string {
 	t.Helper()
 	files := []string{}
 	err := filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil || entry.IsDir() {
+		if err != nil || entry.IsDir() || runtime.GOOS == "windows" && entry.Name() == "lock" {
+			// Windows lets nobody read the lock file of a store that is open, which says nothing
 			return ignoreStorageAppTestGone(err)
 		}
-		body, err := os.ReadFile(path)
+		body, err := sidecar.ReadRemovableTestFile(path)
 		if err != nil {
 			return ignoreStorageAppTestGone(err)
 		}

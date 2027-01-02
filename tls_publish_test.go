@@ -115,7 +115,7 @@ func newTlsPublishTestBackend(t *testing.T) *tlsPublishTestBackend {
 		networkId:  testNetworkId,
 		sidecarId:  tlsCertTestId("a publishing sidecar"),
 		current:    time.Date(2026, time.March, 4, 5, 6, 7, 0, time.UTC),
-		directory:  t.TempDir(),
+		directory:  privateTestDirectory(t),
 		approvalId: tlsCertTestId("a publish approval"),
 		grantId:    grantId[:],
 		clients:    []string{"laptop", "phone"},
@@ -625,10 +625,7 @@ func TestTlsPublishTcpShapes(t *testing.T) {
 	if result.ClientCertificateFile == "" {
 		t.Fatalf("a raw link's result names no client-certificate file")
 	}
-	info, err := os.Stat(result.ClientCertificateFile)
-	if err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("the client-certificate file: %v, %v", info, err)
-	}
+	checkTestPrivateFile(t, result.ClientCertificateFile)
 	encoded, err := os.ReadFile(result.ClientCertificateFile)
 	if err != nil {
 		t.Fatal(err)
@@ -764,9 +761,7 @@ func TestTlsPublishRawLinkFileLastsAsLongAsItsCertificate(t *testing.T) {
 	if got, end := tlsPublishClientCertificatePin(lastFile); !bytes.Equal(got, lastPin) || !backend.current.Before(end) {
 		t.Errorf("the file does not hold the pinned key under a certificate that runs to %s", end)
 	}
-	if info, err := os.Stat(last.ClientCertificateFile); err != nil || info.Mode().Perm() != 0o600 {
-		t.Errorf("the new client-certificate file: %v, %v", info, err)
-	}
+	checkTestPrivateFile(t, last.ClientCertificateFile)
 }
 
 // A client-certificate file that a crash cut short never refuses its endpoint's next publish: it holds no key a guest

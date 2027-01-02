@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -165,13 +166,21 @@ func TestASignOutCantTakeAStoreItCantRead(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if c.unlisted {
+		allow := func() {}
+		if tree := filepath.Join(directory, storeTreeName); c.unlisted && runtime.GOOS == "windows" {
+			// Windows says of a file in the directory's place that nothing is there
+			if err := os.Mkdir(tree, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			allow = denyTestDirectory(t, tree)
+		} else if c.unlisted {
 			// a file in the directory's place
-			if err := os.WriteFile(filepath.Join(directory, storeTreeName), nil, 0o600); err != nil {
+			if err := os.WriteFile(tree, nil, 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}
 		held, err := component.logoutStorage(t.Context(), testNetworkId)
+		allow()
 		if err != nil || held.State != c.want {
 			t.Errorf("%s: %+v, %v, want %s", c.name, held, err, c.want)
 		}

@@ -17,6 +17,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -938,7 +939,8 @@ func storageExportTestDamage(t *testing.T, directory string, body []byte, inHead
 	t.Helper()
 	damaged := 0
 	if err := filepath.WalkDir(directory, func(path string, entry os.DirEntry, err error) error {
-		if err != nil || !entry.Type().IsRegular() {
+		if err != nil || !entry.Type().IsRegular() || runtime.GOOS == "windows" && entry.Name() == "lock" {
+			// Windows lets nobody read the lock file of a store that is open, which says nothing
 			return err
 		}
 		content, err := os.ReadFile(path)

@@ -763,6 +763,10 @@ func TestOpeningAnInstanceSweepsTempFiles(t *testing.T) {
 	if _, err := left.Write([]byte("left by a kill")); err != nil {
 		t.Fatal(err)
 	}
+	// a kill closes what was open
+	if err := left.(*osStoreFile).file.Close(); err != nil {
+		t.Fatal(err)
+	}
 	newInstanceOn(t, backend, newFakeKeyStore())
 	remaining, err := os.ReadDir(filepath.Join(directory, osBackendTempDirectoryName))
 	if err != nil {

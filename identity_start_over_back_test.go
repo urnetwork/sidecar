@@ -1055,10 +1055,7 @@ func TestAnAdmissionTakesNothingWhileTheStorageHereDoesNotRead(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(directory, 0); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.Chmod(directory, 0o700) })
+	allow := denyTestDirectory(t, directory)
 	if there, err := world.instance.storeIsAt(world.api.networkId, Id{}); there || !errors.Is(err, ErrSidecarStoreFailed) {
 		t.Fatalf("a directory that doesn't read is there: %t, %v", there, err)
 	}
@@ -1069,9 +1066,7 @@ func TestAnAdmissionTakesNothingWhileTheStorageHereDoesNotRead(t *testing.T) {
 	if record, _ := world.sidecar.networkRecordOf(world.api.networkId); record.StorePlaceId != (Id{}) || !world.instance.keepsForAdmission(world.api.networkId) {
 		t.Fatalf("a place was chosen without reading: %+v", record)
 	}
-	if err := os.Chmod(directory, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	allow()
 	world.sidecar.dropAdmittedStartOver(world.api.networkId)
 	world.requireRetained(t)
 	if record, _ := world.sidecar.networkRecordOf(world.api.networkId); record.StorePlaceId != newSidecarId || world.instance.keepsForAdmission(world.api.networkId) {
