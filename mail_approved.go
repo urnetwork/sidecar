@@ -9,7 +9,8 @@
 //	         MailRecipientApproval{alias, recipient, decision, action} (QD-1094): the stored Signed of one
 //	         ApprovalDecision on channel device or presence and the stored CanonicalAction of kind mail_send it approved,
 //	         which lists the recipient. The send's effect writes one a recipient once the gate passed it on such a
-//	         decision, created only if absent; a harness decision sends its one message and makes no record
+//	         decision, created only if absent; a harness decision sends its one message and makes no record, and nor does a
+//	         yes to an agent's mail whose card didn't say that it approves the recipients (owner decision 1750)
 //	verify   each use re-verifies the record under this device's current P (the binding's SpendState): the decision's
 //	         signatures under the keys its channel names, a presence decision's identity signature first and its
 //	         countersignature beside it (D-MCP-43), its verdict approve, its payload the action's, its pin on P's
@@ -147,6 +148,10 @@ func (self *MailApprovedRecipients) Record(ctx context.Context, alias string, re
 	if err != nil || stored.Action.GetKind() != uint32(SidecarActionMail) || stored.Action.GetScope() || stored.Action.GetAlias() != alias || len(recipients) == 0 {
 		// A template spends a bounded number of uses in its run. Only a decision on a full message can stand for a pair.
 		self.client.log.Infof("[mail]a send's action approves no recipient from now on: %v", err)
+		return
+	}
+	if !agentMailKeepsRecipients(stored.Action) {
+		self.client.log.Infof("[mail]an agent's mail was approved for that one message, so it approves no recipient from now on")
 		return
 	}
 	payload := stored.PayloadSha256()
@@ -304,6 +309,9 @@ func mailRecipientApprovalVerify(record *protocol.MailRecipientApproval, alias s
 	if SidecarActionKind(action.Action.GetKind()) != SidecarActionMail || action.Action.GetScope() || action.Action.GetAlias() != alias ||
 		!slices.Contains(action.Action.GetRecipients(), recipient) {
 		return refused("an action that does not send to the pair")
+	}
+	if !agentMailKeepsRecipients(action.Action) {
+		return refused("an agent's mail approved for that one message")
 	}
 	body := decision.Decision
 	channel := protocol.ApprovalChannel(body.GetChannel())

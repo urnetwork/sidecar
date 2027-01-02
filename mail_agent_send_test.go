@@ -309,3 +309,96 @@ func TestPageAgentMailScope(t *testing.T) {
 		}
 	}
 }
+
+// A yes from another device to a mail whose card says so approves who is
+// new on it: the next mail to them offers the session, and with that given
+// the one after goes. Taken off the list, they are asked for again.
+func TestAgentMailKeepsApprovedRecipients(t *testing.T) {
+	ctx := t.Context()
+	client, approvals := testAgentMailWorld(t)
+	recipient := "new@outside.example"
+	draftOf := func(subject string) *MailSendArgs {
+		draft := testMailTemplateDraft(approvals, 0, subject, recipient)
+		draft.ConnectedHarness = true
+		return draft
+	}
+	asks := func(subject string, keeps bool) *StoredApprovalRequest {
+		t.Helper()
+		sent, err := client.Send(ctx, draftOf(subject))
+		if sent != nil {
+			t.Fatalf("%s went without a decision", subject)
+		}
+		request := approvals.pendingRequest(err)
+		action := request.Action.Action
+		if said := strings.Contains(RenderApprovalRequest(request).Text(), strings.TrimSpace(agentMailKeepsLine)); said != keeps ||
+			agentMailKeepsRecipients(action) != keeps || agentMailSessionOffered(action) == keeps {
+			t.Fatalf("the card of %s says %q", subject, action.GetPreview())
+		}
+		return request
+	}
+	queued := func(subject string) {
+		t.Helper()
+		sent, err := client.Send(ctx, draftOf(subject))
+		if err != nil || len(sent.Recipients) != 1 || sent.Recipients[0].Outcome != MailSendQueued {
+			t.Fatalf("%s: %+v, %v", subject, sent, err)
+		}
+	}
+	approved := func() bool {
+		return client.ApprovedRecipients().ApprovedAll(ctx, testMailSendFrom, []string{recipient})
+	}
+	first := asks("First", true)
+	approvals.phoneApproves(first)
+	if approved() {
+		t.Fatal("approved before the mail went")
+	}
+	queued("First")
+	if !approved() {
+		t.Fatal("the yes was not kept")
+	}
+	// the same mail again is the one that went, whatever its card would say now
+	if sent, err := client.Send(ctx, draftOf("First")); err != nil || !sent.replayed {
+		t.Fatalf("the same mail again: %+v, %v", sent, err)
+	}
+	testPhoneApprovesMailSession(t, approvals, asks("Second", false))
+	queued("Second")
+	queued("Third")
+	if removed, err := client.ApprovedRecipients().Remove(ctx, testMailSendFrom, recipient); err != nil || !removed {
+		t.Fatalf("remove: %t, %v", removed, err)
+	}
+	asks("Fourth", true)
+}
+
+// What leaves nothing behind: the asking computer's own unlock, and a yes
+// to a card that covered its one message, which makes no record later either.
+func TestAgentMailKeepsNoOtherYes(t *testing.T) {
+	ctx := t.Context()
+	recipient := "new@outside.example"
+	for _, reason := range []string{"unlock", "one message"} {
+		client, approvals := testAgentMailWorld(t)
+		draft := testMailTemplateDraft(approvals, 0, "Once", recipient)
+		draft.ConnectedHarness = true
+		_, err := client.Send(ctx, draft)
+		request := approvals.pendingRequest(err)
+		action, decision := request.Action, []byte(nil)
+		switch reason {
+		case "unlock":
+			decision = approvals.decision(request, approvals.spend.laptop, ApprovalChannelUnlock, protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE, 1)
+		case "one message":
+			alone := proto.Clone(action.Action).(*protocol.CanonicalAction)
+			alone.Preview = strings.Replace(alone.GetPreview(), agentMailKeepsLine, "", 1)
+			if action, err = NewCanonicalAction(alone); err != nil {
+				t.Fatal(err)
+			}
+			request = &StoredApprovalRequest{Request: request.Request, Action: action}
+			decision = approvals.approve(request)
+		}
+		client.ApprovedRecipients().Record(ctx, testMailSendFrom, []string{recipient}, [][]byte{decision}, action.Bytes)
+		if client.ApprovedRecipients().ApprovedAll(ctx, testMailSendFrom, []string{recipient}) {
+			t.Errorf("%s approved the recipient from now on", reason)
+		}
+		record := &protocol.MailRecipientApproval{Alias: testMailSendFrom, Recipient: recipient, Decision: decision, Action: action.Bytes}
+		if err := mailRecipientApprovalVerify(record, testMailSendFrom, recipient, approvals.states, approvals.spend.laptop, client.clock.Now()); !errors.Is(err, ErrMailRecipientApproval) {
+			t.Errorf("a record made of %s: %v", reason, err)
+		}
+	}
+}

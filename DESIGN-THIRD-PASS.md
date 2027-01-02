@@ -1,6 +1,6 @@
 # Design addendum: changes for the third pass
 
-This file holds design changes that land after [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md)'s entries. It follows that file's rules ("How to read an entry", "Folding an entry in"), with the test gate "third pass".
+This file holds design changes that land after [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md)'s entries. It follows that file's rules ("How to read an entry", "Folding an entry in"), with the test gate "third pass". What comes after the first release is in [DESIGN-POST.md](DESIGN-POST.md).
 
 **Entries 1 and 2 are folded, and their text here no longer governs the build.** The owner asked on 2026-12-23: "Please update the design documents with all ammendemnts and changes". The design is DESIGN-COMPUTE.md §52 and §53, as it was built. What stays here is the evidence behind it: what was measured, what the reviews found, and the sources.
 
@@ -1965,7 +1965,7 @@ DESIGN-COMPUTE.md §34.6 with D-PAR-2 (calls that wait), §29.10 (schedules), §
 |---|---|
 | an agent of ours, on any model | for every mail |
 | a connected harness, such as Claude Code | for the first mail of a session. After that, mail to members of the network and to approved recipients goes without a press |
-| a connected harness, to somebody new | each time |
+| a connected harness, to somebody new | the first time. The card says that the yes also approves them for later mail |
 | a connected harness, once its session has read a stranger's words | each time |
 
 **The card shows the whole mail:** the sender, To, Cc and Bcc apart, the subject, the full text, and each attachment by name and size. What is sent is what was shown, to the byte. A mail too long for the card isn't asked about; the text can go along as a file.
@@ -1973,6 +1973,7 @@ DESIGN-COMPUTE.md §34.6 with D-PAR-2 (calls that wait), §29.10 (schedules), §
 - **Nothing goes out without the press.** Until then the mail is a draft of the person's. It stays there after "Not now", and where nobody answers. The agent says that it wasn't sent.
 - **One card at a time** for each agent.
 - **Where the first yes of a session covers its later mail,** the card says so before it is pressed, and "Send only this one" stands beside "Send". A session that is started again, or gone on with, asks again. The person can take the yes back on any of their devices.
+- **Who is new on the mail is remembered** ([owner decision 1750](DESIGN.md#od-1750), 2027-01-02). The card says so before it is pressed. It counts from a device other than the agent's or with a presence key. The unlock of the agent's own computer covers the one message, and so does a yes to mail that goes through a paired device. The person can take somebody off the list.
 - **MCP and the shell are one way:** `mail_send` and `ur mail send` go by the same yes.
 - **Agents whose launch named `mail_send`,** which were started for mail, keep the rules that they have.
 

@@ -208,7 +208,7 @@ func (self *harnessSendDraft) plan(ctx context.Context, call *HarnessCall, draft
 		}
 	}
 	if draft.agentAsksEach && draft.agentSend == nil {
-		if _, err := origin.client.prepareAgentMail(ctx, plan, draft); err != nil {
+		if _, err := origin.client.prepareAgentMail(ctx, plan, draft, true); err != nil {
 			return harnessMailOrigin{}, nil, nil, err
 		}
 	}

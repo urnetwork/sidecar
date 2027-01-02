@@ -472,7 +472,7 @@ func (self *mailSendEffect) Run(ctx context.Context, effectKey []byte) ([]byte, 
 	if draft != nil && draft.agentSend != nil && (len(result.Delivered()) != 0 || len(result.EffectKey) != 0) {
 		draft.agentSend.done(ctx, self.client)
 	}
-	if spend, ok := ApprovalSpendFromContext(ctx); ok && !self.content.asksEach {
+	if spend, ok := ApprovalSpendFromContext(ctx); ok && (!self.content.asksEach || draft != nil && draft.agentSend != nil) {
 		queued := []string{}
 		for _, recipient := range result.Recipients {
 			// a same-network deposit waiting for its Community holder is no internet recipient (WaitingFor)

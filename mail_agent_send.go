@@ -26,7 +26,9 @@ type mailAgentSend struct {
 	session   Id
 	sessionOf func(Id) (Id, error)
 	offer     bool
-	contents  [][]byte
+	// The card says that a yes approves the mail's recipients outside the network from now on.
+	keeps    bool
+	contents [][]byte
 }
 
 // Match a pending card of this session, including one requested through
@@ -63,6 +65,9 @@ func (self *mailAgentSend) action(args *MailSendArgs, plan *mailSendPlan, settin
 		preview.WriteString(agentMailSessionHeading)
 	} else {
 		preview.WriteString(agentMailOnceHeading)
+		if self.keeps {
+			preview.WriteString(agentMailKeepsLine)
+		}
 	}
 	fmt.Fprintf(&preview, "From: %s\nTo: %s\nCc: %s\nBcc: %s\nSubject: %s\n", plan.fromAddress,
 		strings.Join(args.To, ", "), strings.Join(args.Cc, ", "), strings.Join(args.Bcc, ", "), args.Subject)
@@ -162,7 +167,9 @@ func (self *mailAgentSend) done(ctx context.Context, client *MailClient) {
 // Consult the same requester ledger for the shell and mcp. Only a clean
 // connected run addressing members or already approved recipients may
 // carry the first decision forward. The agent never chooses that scope.
-func (self *MailClient) prepareAgentMail(ctx context.Context, plan *mailSendPlan, args *MailSendArgs) (bool, error) {
+// records says that a yes to this send writes its recipients' records, as a
+// send through another device doesn't, so that no card promises them there.
+func (self *MailClient) prepareAgentMail(ctx context.Context, plan *mailSendPlan, args *MailSendArgs, records bool) (bool, error) {
 	binding := plan.binding
 	runId := Id{}
 	if args.Action.RunId != nil {
@@ -194,6 +201,9 @@ func (self *MailClient) prepareAgentMail(ctx context.Context, plan *mailSendPlan
 		}
 		mail.session, mail.sessionOf = session, binding.agentMailSession
 	}
+	outside := plan.outsideRecipients()
+	approved := len(outside) == 0 || self.ApprovedRecipients().ApprovedAll(ctx, plan.fromAddress, outside)
+	mail.keeps = records && !approved
 	previous := false
 	ask := true
 	if binding.agentMailInbox != nil {
@@ -201,18 +211,19 @@ func (self *MailClient) prepareAgentMail(ctx context.Context, plan *mailSendPlan
 		if err != nil || inbox == nil || inbox.ensureLoaded() != nil {
 			return false, ErrSidecarGateDenied
 		}
-		outside := plan.outsideRecipients()
 		mail.offer = args.ConnectedHarness && !args.agentAsksEach && binding.RunTainted != nil &&
 			!binding.RunTainted(runId) && !binding.RunTainted(mail.session) &&
 			ctx.Value(approvalScheduleContextKey{}) == nil &&
-			(len(outside) == 0 || self.ApprovedRecipients().ApprovedAll(ctx, plan.fromAddress, outside) && !self.sendTakenBack(ctx, plan, args))
+			approved && (len(outside) == 0 || !self.sendTakenBack(ctx, plan, args))
 		// A retry of this very action must recover the original spend,
 		// denial or pending request, even after a later decision.
 		for _, request := range inbox.requestsOf(SidecarActionMail) {
 			action := request.Action.Action
 			if recordIdOf(request.Request.GetRunId()) == runId && agentMailAction(action) && bytes.Equal(action.GetBodySha256(), digest[:]) {
 				previous = true
-				mail.offer = mail.offer && agentMailSessionOffered(action)
+				if !agentMailSessionOffered(action) {
+					mail.offer, mail.keeps = false, agentMailKeepsRecipients(action)
+				}
 				break
 			}
 		}

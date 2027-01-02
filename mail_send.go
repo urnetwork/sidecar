@@ -331,7 +331,8 @@ type mailSendContent struct {
 	// has answered (MailClient.SubmitMessage); nil for a draft.
 	raw BlobSource
 	// The person decides on this very mail, whatever they approved before, and their yes approves its recipients for no
-	// other: a spam report (mail_spam_report.go), whose recipient the message named.
+	// other: a spam report (mail_spam_report.go), whose recipient the message named. An agent's mail asks too, and its yes
+	// approves the recipients where its card said so (agentMailKeepsRecipients).
 	asksEach bool
 }
 
@@ -610,7 +611,7 @@ func (self *MailClient) sendPlanned(ctx context.Context, plan *mailSendPlan, con
 			// A waiting send could go out after the session's approval ends.
 			return nil, ErrMailSendUnavailable
 		}
-		ask, err := self.prepareAgentMail(ctx, plan, draft)
+		ask, err := self.prepareAgentMail(ctx, plan, draft, true)
 		if err != nil {
 			return nil, err
 		}

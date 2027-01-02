@@ -557,7 +557,7 @@ func (self *mailRemoteCall) gatedSend(ctx context.Context, binding *MailBinding,
 	plan := &mailSendPlan{binding: binding, row: row, fromAddress: from.LocalPart + "@" + fromDomain, recipients: recipients}
 	effect.recipients, effect.outside = plan.recipients, plan.outsideRecipients()
 	if args.ConnectedHarness || args.agentAsksEach {
-		ask, err := self.client.prepareAgentMail(ctx, plan, args)
+		ask, err := self.client.prepareAgentMail(ctx, plan, args, false)
 		if err != nil {
 			return nil, err
 		}

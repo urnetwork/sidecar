@@ -401,7 +401,7 @@ The other decisions of that day belong to the thing that they change: the Androi
 
 **What the last readings of the code left** holds the release where it is about marking an agent's runs across networks (owner decision 1346) or about the privacy tiers (owner decision 1360).
 
-**After the first release** (owner decision 1333): a chain of the policy's signed records, a faster reading of long logs, and devices without a full copy that follow what a store dropped. The last has to be there before any store drops anything. An agent's request for input on ur.io doesn't hold the release either.
+**After the first release** (owner decision 1333): a chain of the policy's signed records, and a faster reading of long logs. Devices without a full copy that follow what a store dropped were the third part. They are built (§11.11), since deleting is on from release day (owner decision 1585). An agent's request for input on ur.io doesn't hold the release either. What comes next is in [DESIGN-POST.md](DESIGN-POST.md).
 
 **ur.io's pages.** The owner approved four texts for the privacy page on 2026-12-25: where Burner and Bot keep things, which goes online with them (owner decision 1318); what others see of a mail sent from ur.io, which goes online with that sending (owner decision 1324); what we can read of a network whose storage is with us (owner decision 1367); and deleted Burner addresses, which goes online on the day that feature does (owner decision 1370). The products page's "What is compute?" says that compute pays for storage beyond what the plan includes, once people can use the included storage (owner decision 1372). The page keeps its sample network, which is the owner's, made on 2026-12-24 (owner decisions 1325, 1351).
 
