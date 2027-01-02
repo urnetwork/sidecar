@@ -29,7 +29,7 @@ Each part begins once the one before it is done. Where part 2 waits for a device
 - **Bolt has never run on a PC's graphics chip.** If it or Qwen shows a fault there, a file may have to be converted again. That would be the one reason to touch the model files.
 - **A browser tab has no local models in the first version.**
 
-**What to do in part 1, in this order.** The commands, the files with their SHA-256, and every branch are in `$WORK/ur-engine-platforms/HANDOFF.md`.
+**What to do in part 1, in this order.** The commands, the files with their SHA-256, and every branch are in the four notes named under [Where things are](#where-things-are).
 
 1. **Linux x86-64:** the first answers of Gemma E2B and Qwen 2B on the library that is built.
 2. **Build what is left** from `5d02efce`: Linux arm64, Android, and Macs with an Apple chip. Then all four models on the Mac's graphics chip once more.
@@ -37,13 +37,17 @@ Each part begins once the one before it is done. Where part 2 waits for a device
 4. **Processors without AVX2:** the checks are written and haven't run. Until then the fork says "proof pending" for that patch.
 5. **Measure the memory again for `ur`'s model list.** The numbers on `feature/engine-window-next` are far too low and mustn't go out: for Gemma E2B on a processor with room for 8,192 tokens they say 1,550 MiB, and `ur` needs 3,683 without the packed file.
 6. **Real models through `ur` itself,** on the processor and on the chip.
-7. **Into the apps:** put each library in, set its checksum in the app's build, join the branches, run the apps' tests.
-8. **Real devices:** a Windows PC and a Linux PC with a graphics chip, an iPhone, an Android phone and an Intel Mac. Nothing ships for a system before it has answered on a real one.
+7. **Into the apps:** put each library in, set its checksum in the app's build, join the branches, run the apps' tests. **Begin with Macs with an Apple chip:** Bolt is offered there only once the release names our library. Then add each system to Qwen's and Bolt's entries in `infer_manifest.json`, as soon as they have answered there.
+8. **Real devices:** a Windows PC and a Linux PC with a graphics chip, an iPhone, an Android phone, an Intel Mac, and a small Mac (a plain M1 with 16 GB). Nothing ships for a system before it has answered on a real one. On the small Mac, Bolt's first word could take about 20 s (computed), and our limit is 15.
+9. **The setting for earlier thoughts** (TH1) through the whole gate, and the nine practice tasks on our own engine.
 
 **Known faults, all open:**
 
 - Qwen 2B needs about 490 MiB more when it reads the packed file than when it makes it, on the Intel Mac's library. No answer is wrong.
 - With Metal in place of WebGPU, Bolt takes 9 to 49 seconds to answer after a change of conversation, against 0.09. So Macs stay on WebGPU.
+- After a cancel, the same conversation can't go on. Go on with a copy made before it.
+- A change between two of Bolt's conversations takes 0.3 to 1.3 GB more for a moment.
+- On Windows, each engine on a graphics chip may keep two files open until its process ends (read in the source, never counted).
 - Google's own library is a way back for Gemma alone. With it, copied conversations go wrong for Qwen and Bolt.
 
 **What needs the owner's yes:** the release page with the finished libraries, every signature, and any run on the owner's devices.
@@ -54,7 +58,7 @@ Each part begins once the one before it is done. Where part 2 waits for a device
 
 | Device | Why |
 |---|---|
-| Phones and tablets | Bolt's file has 6.6 GB, and it took 7.8 GB of memory on a Mac |
+| Phones and tablets | Bolt's file has 6.6 GB, and it takes 7 to 8 GB of memory on a Mac |
 | Macs with an Intel chip | The engine doesn't use their graphics chip, and a processor alone is too slow for Bolt |
 | Computers with less than 16 GB, or without a graphics chip | The same two reasons |
 
@@ -71,7 +75,7 @@ That is only until part 2 is done.
 
 | You | We |
 |---|---|
-| The fork [urnetwork/litert-lm](https://github.com/urnetwork/litert-lm): what goes on its branch, and its gate | The model list, and the files in `config/all` |
+| The fork [urnetwork/litert-lm](https://github.com/urnetwork/litert-lm): its changes, and the proof of each one | Pushing to its public branch. The model list, and the files in `config/all` |
 | The library on each system: building it, trying it, and bringing it into the apps | The download of the models, in the api and in `ur` |
 | Several sessions at once on real models (P0) | The Harness and its tools, and how well each model does its tasks with them |
 | 16 or 32 bits for Bolt on small Macs | Whether `ur` passes a model's earlier thoughts on |
@@ -87,6 +91,7 @@ The work lies on the build Mac. `$WORK` is its shared work folder. You get the p
 
 | What | Where |
 |---|---|
+| **Notes with every command, branch and checksum** | `$WORK/ur-engine-platforms/HANDOFF.md`: the library on each system. `$WORK/ur-engine-fork/HANDOFF.md`: the fork, and how a change gets onto its public branch. `$WORK/ur-model-list/HANDOFF.md`: from the model list to the answer. `$WORK/ur-web-engine/HANDOFF.md`: the browser |
 | The fork | [urnetwork/litert-lm](https://github.com/urnetwork/litert-lm), branch `ur/v0.21.0`, public since 2027-01-01. `PATCHES.md` there explains each of its patches |
 | The gate: proves a change with its test | `ur/gate.sh` in the fork. Its head explains the format of a note in `ur/patches/` |
 | Timing of single kernels, as an example | `ur/external/cache_products_times.cc` in the fork |
@@ -154,8 +159,8 @@ Bolt is planned to ship with its thinking on, because it does far more of our pr
 
 | Order | What | State | Part |
 |---|---|---|---|
-| 1 | **Earlier thoughts: none, task or all** (TH1) | Written, on branch `ur/pass-thinking` in `$WORK/ur-engine-fork/waits`. Not public. The whole gate is still to run | 1 |
-| 2 | **Guess ahead only while it thinks** (TH2) | Right guesses are counted: 3.1 to 4.0 tokens a round. One timed answer on a quiet Mac is missing | 3 |
+| 1 | **Earlier thoughts: none, task or all** (TH1) | Written, on branch `ur/pass-thinking` (`c34f74c2`) in `$WORK/ur-engine-fork/LiteRT-LM`. Not public. Its own tests pass. The whole gate is still to run, and no real model has run with it | 1 |
+| 2 | **Guess ahead in thoughts and last messages** (TH2), not in tool calls | Counted: 3.38 tokens a round in thoughts, so about 1.13 times as fast today and 1.88 times with S1 and S2. One timed pair in 32 bits on a quiet Mac is missing | 3 |
 | 3 | **Check several words at once faster** (S1, S2) | Not started. Only worth it if TH2 looks good | 3 |
 | 4 | **Faster output layer for Bolt** (S3) | Not started | 3 |
 | 5 | **Less idle time between tokens** (S6, then S7) | Not started | 3 |
@@ -165,7 +170,7 @@ Bolt is planned to ship with its thinking on, because it does far more of our pr
 
 - **A limit on thinking (TH5) is done:** it saves 1% and would cut into runs that come out right. Leave it off.
 - **The default is "none":** Bolt's thoughts leave the conversation after each answer. The model list decides this for each model, not the engine.
-- **The scripts and counts** are in `$WORK/ur-tools/scratch/thinking-engine`: `thinking_turns.py` (the runner), `timed.sh` (the timed run) and `count.log` (the right guesses). `timed16.log` comes from a very busy Mac, so don't use its times.
+- **The scripts and counts** are in `$WORK/ur-tools/scratch/thinking-engine`: `timed.sh` (the timed run), `count.json` (every round that was counted) and `split.py` (makes the table). Don't use the times in `timed16.log`: that drafter guesses nothing right in 16 bits, and the Mac was very busy.
 
 ## Your first steps in part 3
 
@@ -176,7 +181,7 @@ Bolt is planned to ship with its thinking on, because it does far more of our pr
 | 3 | **P4:** count how often two of our agents write at the same time | No | Whether several sessions in one step matter to anybody |
 | 4 | **S4:** log which matrix forms the chip offers in 16 bits, and what the rule answers | One start | Why reading in 16 bits misses the fast kernel |
 | 5 | **Repeat the kernel times** on a quiet Mac, three times each | About a minute a run | Whether the numbers behind S1 to S4 hold |
-| 6 | **TH2:** time one answer with thinking, with and without guessing | Yes, on a quiet Mac | Whether guessing pays while Bolt thinks |
+| 6 | **TH2:** time one answer with thinking, with and without guessing, in 32 bits (`timed.sh`) | Yes, on a quiet Mac | Whether guessing pays while Bolt thinks |
 | 7 | **S1, then S2:** attention and weight products for 2 to 8 words | Yes | Whether guessing ahead and shared steps can pay at all |
 
 S1 and S2 decide the most. If a check of 8 words stays at 2.5 times one word, drop or postpone what depends on it.
@@ -207,7 +212,8 @@ Read the documents of WebGPU, Dawn and WGSL for what a kernel may use. Much of w
 
 ## Working side by side
 
-- Work on branches of your own. We bring each kept item onto `ur/v0.21.0` once the gate has proven it. That branch only grows: no commit on it changes any more.
+- Work on branches of your own. Once the gate has proven an item, name its full hash to us, and we push it to `ur/v0.21.0`. That branch only grows: no commit on it changes any more.
+- The fork's public `README.md` still says that nothing is built for Linux, Windows and Intel Macs. Correct it in your first commit there.
 - One branch for each item, with one commit that can be taken out again.
 - Each commit has a test that fails without it and passes with it, by [connect's CODESTYLE.md](https://github.com/urnetwork/connect/blob/main/CODESTYLE.md). For a speed item, the test counts what is saved.
 - On the build Mac the graphics chip has one user at a time, and our release runs go first. Ask before you measure. A Mac of your own is better, and also shows whether a gain holds on another chip.
