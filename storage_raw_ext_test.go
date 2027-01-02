@@ -15,6 +15,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -184,7 +185,7 @@ func storageRawTestDamage(t *testing.T, directory string, body string) {
 	t.Helper()
 	damaged := 0
 	if err := filepath.WalkDir(directory, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil || !entry.Type().IsRegular() {
+		if err != nil || !entry.Type().IsRegular() || runtime.GOOS == "windows" && entry.Name() == "lock" {
 			return err
 		}
 		content, err := os.ReadFile(path)
