@@ -22,6 +22,7 @@ func testCloudNvmeDisk(path string, model string, offset int, text string) *encl
 
 // Each of the guest's two names finds its own disk wherever the machine lists it, in both forms AWS gives.
 func TestEnclaveCloudDiskByName(t *testing.T) {
+	skipEnclaveDisksOnWindows(t)
 	google := []*enclaveCloudNvmeDisk{
 		testCloudNvmeDisk("/dev/nvme0n3", enclaveCloudGcpDiskModel, 384, `{"device_name":"ur-scratch","disk_type":"PERSISTENT"}`),
 		testCloudNvmeDisk("/dev/nvme0n1", enclaveCloudGcpDiskModel, 384, `{"device_name":"persistent-disk-0","disk_type":"PERSISTENT"}`),

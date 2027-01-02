@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -161,6 +162,9 @@ func TestEnclaveImageDefinitionLint(t *testing.T) {
 
 // TestEnclaveImageStagedPolicyRefusesWidening runs the packaging check over directory fixtures only.
 func TestEnclaveImageStagedPolicyRefusesWidening(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("an enclave's image is built and checked on Linux")
+	}
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("the image verifier requires Python 3")
 	}
@@ -431,6 +435,9 @@ func testEnclaveImageGzip(t *testing.T, data []byte) []byte {
 
 // TestEnclaveImageVerifiesBootUKIFromDisk uses synthetic package and PE data with fake disk and archive tools.
 func TestEnclaveImageVerifiesBootUKIFromDisk(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("an enclave's image is built and checked on Linux")
+	}
 	python, err := exec.LookPath("python3")
 	if err != nil {
 		t.Skip("the image verifier requires Python 3")

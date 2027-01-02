@@ -11,10 +11,20 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 )
+
+// A workflow's step runs on the runner's Linux. Git for Windows' shell finds its own git before a test's, and turns a
+// <rev>:<path> into a list of paths.
+func skipRunnerStepOnWindows(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("a workflow's step runs on the runner's Linux")
+	}
+}
 
 // Runs a job's last step with the tools given, as a forge's runner does.
 func testTemplateStep(t *testing.T, job testTemplateJob, env []string, tools map[string]string) (string, bool) {
@@ -110,6 +120,7 @@ func TestProgramTemplateGateWorkflow(t *testing.T) {
 // makes it hold, and mutation testing keeps to the change's own lines. A tool
 // that isn't there fails, whoever set what.
 func TestProgramTemplateAdvisoryWorkflow(t *testing.T) {
+	skipRunnerStepOnWindows(t)
 	survivor := `[ "$*" = "unleash --output=mutants.json --diff=origin/main" ] || exit 64
 echo "      KILLED INCREMENT_DECREMENT at queue.go:20:3"
 echo "       LIVED CONDITIONALS_BOUNDARY at queue.go:12:7"
@@ -162,6 +173,7 @@ exit 10`
 // cargo-mutants marks its survivors itself, and a line keeps one mark however many of them it has, on a pull request and in
 // the whole run (§41.16).
 func TestProgramTemplateCargoMutantsLines(t *testing.T) {
+	skipRunnerStepOnWindows(t)
 	job := testTemplateWorkflowJobs(t, templateWorkflow(&ProgramTemplatePreview{Template: "mutation", Checks: []ProgramTemplateCheck{
 		{Tool: "cargo-mutants", Command: []string{"cargo", "mutants"}, Holds: true},
 	}}))["checks"]
@@ -250,6 +262,7 @@ chmod +x node_modules/.bin/vitest`
 // A check that only a change has anything for runs on a pull request alone, with its base's branch: the public API held
 // against it, Cosmic Ray over the changed lines, and 60 seconds of fuzzing for each target of a package it touches.
 func TestProgramTemplatePullOnlyWorkflow(t *testing.T) {
+	skipRunnerStepOnWindows(t)
 	step := func(id string, base string, tools map[string]string, names ...string) (string, bool) {
 		preview := &ProgramTemplatePreview{Template: id}
 		for _, check := range releaseTemplate(id).Template.Checks {

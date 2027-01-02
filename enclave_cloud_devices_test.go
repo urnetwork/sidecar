@@ -106,6 +106,7 @@ func TestEnclaveCloudScratchRefusal(t *testing.T) {
 // The signed role and exact attachments are checked after the blank
 // probe too. No operation ever takes the scratch disk's cloud name.
 func TestEnclaveCloudDiskBinding(t *testing.T) {
+	skipEnclaveDisksOnWindows(t)
 	for _, cloud := range []string{EnclaveProviderGcp, EnclaveProviderAws} {
 		for _, name := range []string{"blank", "reattached", "revoked", "replaced", "foreign", "missing"} {
 			world := newTestCloudDevices(t, cloud)
@@ -200,6 +201,7 @@ func TestEnclaveCloudDiskFree(t *testing.T) {
 // A machine that takes over from an earlier one starts without the data disk: it makes its scratch, and binds the disk
 // that comes later once, and never one that is its own scratch.
 func TestEnclaveCloudDataDiskComesLater(t *testing.T) {
+	skipEnclaveDisksOnWindows(t)
 	for _, cloud := range []string{EnclaveProviderGcp, EnclaveProviderAws} {
 		world := newTestCloudDevices(t, cloud)
 		there, inspect := false, world.devices.inspect

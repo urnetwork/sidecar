@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -38,6 +39,9 @@ func testImportRoomFiles(t *testing.T, files map[string]string, links map[string
 // A link among the sealed files is sealed with what it leads to, from the container's own root and through other links, so a
 // turn cannot change a skill its import loads through one. What a link leads nowhere to counts once something is there.
 func TestProgramImportSealFollowsLinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("an import's container runs on Linux, and Windows keeps none of its rooted links")
+	}
 	const skills = "home/agent/.claude/skills"
 	files, folder := testImportRoomFiles(t, map[string]string{
 		"opt/pack/draw/SKILL.md": "Draw.", "opt/pack/draw/parts/more.md": "More.", "opt/pack/paint/SKILL.md": "Paint.", "opt/pack/other.md": "Other.",
@@ -116,6 +120,9 @@ func TestProgramImportSealCoversInstructions(t *testing.T) {
 
 // A link that leads where a start empties or a turn writes is refused: no later look could tell what it brought.
 func TestProgramImportSealRefusesLinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("an import's container runs on Linux, and Windows keeps none of its rooted links")
+	}
 	const name = "home/agent/.claude/commands"
 	for target, refused := range map[string]bool{
 		"/tmp/commands": true, "/var/tmp/pack": true, "/": true, "/home": true, "/home/agent": true, "/work": true, "../..": true,

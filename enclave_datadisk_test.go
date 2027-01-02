@@ -56,6 +56,7 @@ func (self *testEnclaveDataDiskRunner) tools() []string {
 // The plan names each cloud's device, mounts ext4 nodev, nosuid and noexec on <state>/store/<network_id>/ and formats
 // with the ur-store label; a relative path or a cloud of no one's is refused.
 func TestEnclaveDataDiskPlan(t *testing.T) {
+	skipEnclaveDisksOnWindows(t)
 	settings := DefaultEnclaveDataDiskSettings()
 	networkId := testConfigId("data disk network")
 	directory := EnclaveDataDiskStoreDirectory("/var/lib/ur", networkId)
@@ -95,6 +96,7 @@ func TestEnclaveDataDiskPlan(t *testing.T) {
 // disk holding anything else, a check that will not fix it, or a failed command refuses, mounting nothing; and a disk
 // mounts once.
 func TestEnclaveDataDiskReattachesAndNeverFormatsAgain(t *testing.T) {
+	skipEnclaveDisksOnWindows(t)
 	directory := EnclaveDataDiskStoreDirectory("/var/lib/ur", testConfigId("data disk network"))
 	mount := func(runner *testEnclaveDataDiskRunner) (bool, error) {
 		return NewEnclaveDataDisk(&EnclaveDataDiskArgs{Cloud: EnclaveProviderAws, StoreDirectory: directory, Runner: runner}).Mount(context.Background())

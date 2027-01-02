@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -365,10 +366,19 @@ func main() {
 }
 `
 
+// A js leg's program is one on every host, so one with no node leaves it to Linux's run.
+func skipWithoutNode(t *testing.T) {
+	t.Helper()
+	if _, err := exec.LookPath("node"); err != nil && runtime.GOOS == "windows" {
+		t.Skipf("the js legs' programs run on Linux: %v", err)
+	}
+}
+
 // The harness's exit code is how its program ended, and the leg's verdict starts from it. A run that
 // passed with a timer armed once failed here, and a run that stalled once passed. Each ending also
 // reports linear memory, which the leg's bound reads.
 func TestWorkerHarnessEndsAsItsProgramDoes(t *testing.T) {
+	skipWithoutNode(t)
 	wasmPath := buildWorkerProgram(t, workerEndingProgram)
 
 	cases := []struct {
@@ -404,6 +414,7 @@ func TestWorkerHarnessEndsAsItsProgramDoes(t *testing.T) {
 
 // A Worker test sees the same guard factor as the command that started it.
 func TestWorkerHarnessForwardsTheTestTimeFactor(t *testing.T) {
+	skipWithoutNode(t)
 	wasmPath := buildWorkerProgram(t, `package main
 
 import (
@@ -450,6 +461,7 @@ func main() {
 // the program holds over 200 MB, nearly all the garbage it made: the leg's suite out of memory, in
 // small. That half shows it is the setting the first half holds.
 func TestWorkerHarnessFinishesEachGcCycleBeforeItsProgramGoesOn(t *testing.T) {
+	skipWithoutNode(t)
 	wasmPath := buildWorkerProgram(t, workerGcProgram)
 	memoryByteCount := func(harness string) int64 {
 		t.Helper()
@@ -488,6 +500,7 @@ func TestWorkerHarnessFinishesEachGcCycleBeforeItsProgramGoesOn(t *testing.T) {
 // The suite's tests take more than an hour one after another, so many Workers share them, at most eight
 // side by side. A Worker's tests are from all over the list, since the long ones stand together in it.
 func TestHttpLegPassesInAWorker(t *testing.T) {
+	skipWithoutNode(t)
 	wasmPath := filepath.Join(t.TempDir(), "sidecar.test.wasm")
 
 	build := exec.Command("go", "test", "-c", "-tags", "sidecar_http", "-o", wasmPath, ".")
