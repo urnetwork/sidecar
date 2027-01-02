@@ -25,6 +25,14 @@ func (self *HarnessScriptWorkspace) Reserve(byteCount int64) error {
 	return nil
 }
 
+// Notes that the script has the file name open to write, until done.
+func (self *HarnessScriptWorkspace) Writing(name string) (done func()) {
+	if self.workspace == nil {
+		return func() {}
+	}
+	return self.workspace.usage.writes(name)
+}
+
 // Called once the script ended: where it changed files, the size and the names are read again before their next use.
 func (self *HarnessScriptWorkspace) changed() {
 	if self != nil && self.wrote.Load() {

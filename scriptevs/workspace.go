@@ -78,7 +78,10 @@ func (self *workspaceFiles) Open(ctx context.Context, name string, flag int) (ba
 	}
 	opened := &workspaceFile{workspace: self.workspace}
 	err := self.change(ctx, func() []string { return []string{self.landed(ctx, name)} }, func() (err error) {
-		opened.File, err = self.LocalFiles.Open(ctx, name, flag)
+		opened.done = self.workspace.Writing(self.landed(ctx, name))
+		if opened.File, err = self.LocalFiles.Open(ctx, name, flag); err != nil {
+			opened.done()
+		}
 		return err
 	})
 	if err != nil {
@@ -169,6 +172,12 @@ func (self *workspaceFiles) SetLinkTime(ctx context.Context, name string, change
 type workspaceFile struct {
 	bash.File
 	workspace *sidecar.HarnessScriptWorkspace
+	done      func()
+}
+
+func (self *workspaceFile) Close() error {
+	defer self.done()
+	return self.File.Close()
 }
 
 func (self *workspaceFile) Write(data []byte) (int, error) {

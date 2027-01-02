@@ -315,6 +315,43 @@ func TestShellWritesAreWithinTheWorkspacesLimit(t *testing.T) {
 	}
 }
 
+// What a script has written to a file it still has open counts, though Windows lists such a file with the size it had before:
+// a script that writes one file on and on ends at the workspace's limit.
+func TestShellWritesToAnOpenFileAreWithinTheWorkspacesLimit(t *testing.T) {
+	workspace, err := newHarnessWorkspace(&harnessWorkspaceArgs{Parent: t.TempDir(), CapByteCount: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer workspace.Remove()
+	script := harnessScriptWorkspace(t.Context(), workspace)
+	done := script.Writing("Long.txt")
+	file, err := os.Create(filepath.Join(script.Directory, "Long.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	for range 3 {
+		if err := script.Reserve(30); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := file.Write(make([]byte, 30)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		if err := script.Reserve(30); !errors.Is(err, ErrHarnessWorkspaceFull) {
+			t.Errorf("past the limit: %v", err)
+		}
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	done()
+	if used, err := workspace.Recount(); err != nil || used != 90 || len(workspace.usage.written()) != 0 {
+		t.Errorf("the workspace holds %d, %v", used, err)
+	}
+}
+
 // A script that went to a repository of the person's and commits there changes no other project: the workspace's one clone
 // is of another repository, and git would have taken it for the folder. From its own repository's folder the clone is meant.
 func TestShellGitCommitsInNoOtherProject(t *testing.T) {
