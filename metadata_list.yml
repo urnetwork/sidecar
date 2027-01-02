@@ -588,8 +588,8 @@
 # api-19. compute-12: the model routes serve the library's files too, and api answers with their signed statement, the same for
 # everyone, so we learn that an address asked and nothing that anybody searches for. api-19 is the count, by day and by names
 # that are public already, of a report that a person turns on. Written, and in no release.
-# v139, updated 2027-01-02 for the unfinished speed tests of a client, adds no row. connect-1 names their count in Redis and how
-# long it stays.
+# v139, updated 2027-01-02 for the unfinished speed tests of a client (connect-1), adds no row: it names their count in Redis and
+# how long it stays.
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
 # their ids so citations resolve. Public: this list ships in DESIGN.md on the public sidecar repo (owner
