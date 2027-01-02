@@ -20,7 +20,7 @@ import (
 // One act in a kept folder: a save by the device, or what a person asked for.
 type harnessKeptAct struct {
 	cancel context.CancelFunc
-	// What the folder's lock file says: on Windows nobody else can read one that is held. Nil until the act has it.
+	// What the folder's lock file says. Nil until the act has it.
 	mark *harnessFolderMark
 	// Closed once the act left the folder.
 	done chan struct{}
