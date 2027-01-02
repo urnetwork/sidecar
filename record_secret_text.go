@@ -108,6 +108,7 @@ type secretReading struct {
 	from, to []int
 }
 
+// Takes in text, whose every byte stands at from to to of the text itself.
 func (self *secretReading) add(text []byte, from int, to int) {
 	for _, one := range text {
 		self.text, self.from, self.to = append(self.text, one), append(self.from, from), append(self.to, to)

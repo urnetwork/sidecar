@@ -152,14 +152,14 @@ func (self testUrStillClock) Now() time.Time { return self.at }
 func TestAScriptAtATerminalHasTheNetworksZone(t *testing.T) {
 	cli, _, stdout, _ := testUrTimeZoneCli(t, &urTimeZoneReply{Name: "America/Chicago", IsNetworks: true})
 	clock := time.Date(2026, 12, 30, 3, 0, 0, 0, time.UTC)
-	cli.settings.ScriptClock = testUrStillClock{Clock: sidecar.RealClock{}, at: clock}
+	cli.settings.ScriptClock, cli.settings.ScriptTemporary = testUrStillClock{Clock: sidecar.RealClock{}, at: clock}, t.TempDir()
 	if code := cli.main(t.Context(), []string{"ur", "bash", "-c", "date '+%F %R %Z'; date -u +%F"}); code != urExitOk || stdout.String() != "2026-12-29 21:00 CST\n2026-12-30\n" {
 		t.Errorf("exit %d: %q", code, stdout)
 	}
 
 	// no daemon has the methods, as an older one's
 	older, out, notes := newTestUrCli(startTestUrDaemon(t, shortTestDirectory(t), nil).socketPath)
-	older.settings.ScriptClock = testUrStillClock{Clock: sidecar.RealClock{}, at: clock}
+	older.settings.ScriptClock, older.settings.ScriptTemporary = testUrStillClock{Clock: sidecar.RealClock{}, at: clock}, t.TempDir()
 	if code := older.main(t.Context(), []string{"ur", "bash", "-c", "date +%F; date +%F"}); code != urExitOk || out.String() != strings.Repeat(clock.In(timezone.DeviceLocation()).Format(time.DateOnly)+"\n", 2) || strings.Count(notes.String(), "this device's own time zone") != 1 {
 		t.Errorf("device fallback: exit %d, %q, %q", code, out, notes)
 	}

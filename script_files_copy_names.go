@@ -72,6 +72,7 @@ type scriptCopyPlace struct {
 	name   string
 }
 
+// Closes the folder.
 func (self *scriptCopyPlace) Close() error { return self.folder.Close() }
 
 // Follows a name to its folder, errScriptGit for one of git's own. With writes its last part is followed too where it is a link, and

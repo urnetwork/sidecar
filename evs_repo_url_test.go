@@ -52,9 +52,10 @@ func TestEvsRepoRemotesUseSignedMain(t *testing.T) {
 			t.Fatalf("another generation supplied a mode: %v", changed)
 		}
 		hosted.identity.Generation--
+		// what was read of the head goes, and its signed pin still tells the mode
 		reader.client.forgetRefHead(world.repoId, world.refId, 1)
-		if lost := hosted.EvsRepoRemotes(reader.client, kinds); lost[world.repoId] != before[world.repoId] {
-			t.Fatalf("a lost head supplied a mode: %v", lost)
+		if forgotten := hosted.EvsRepoRemotes(reader.client, kinds); forgotten[world.repoId] != after[world.repoId] {
+			t.Fatalf("the pin of %s main supplied no mode: %v", test.want, forgotten)
 		}
 	}
 }

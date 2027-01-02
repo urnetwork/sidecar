@@ -21,6 +21,7 @@ type harnessRepoModeNetwork interface {
 	repoMode(ctx context.Context, repoId Id) (string, error)
 }
 
+// See harnessRepoModeNetwork.
 func (self *harnessSidecarNetwork) repoMode(ctx context.Context, repoId Id) (string, error) {
 	client := self.sidecar.EvsClient()
 	if client == nil {
