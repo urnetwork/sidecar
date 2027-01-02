@@ -2,6 +2,7 @@
 
 from functools import cache
 from html import unescape
+import os
 from pathlib import Path
 import re
 import runpy
@@ -60,7 +61,8 @@ def check(root, generated):
     checked = 0
     for name, path in sorted(documents.items()):
         for number, link, fragment in links(path.read_text(encoding='utf-8')):
-            destination = (root / (link or name)).resolve()
+            # As written: a tree may be laid out as links to another.
+            destination = Path(os.path.normpath(root / (link or name)))
             # A standalone checkout need not have the other repositories.
             if not destination.is_relative_to(root):
                 relative = destination.relative_to(root.parent)
