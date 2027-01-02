@@ -24,6 +24,8 @@ type testGitHostDevice struct {
 	taintCount int
 	// the host's default branch as the last push made was told it
 	defaultRef string
+	// what lets go of each folder fileSystem opened
+	closes []func() error
 }
 
 func newTestGitHostDevice(t *testing.T, lazy bool) *testGitHostDevice {
@@ -66,8 +68,17 @@ func (self *testGitHostDevice) fileSystem(name string) GitFileSystem {
 	if err != nil {
 		self.t.Fatal(err)
 	}
-	self.t.Cleanup(func() { closeFileSystem() })
+	self.closes = append(self.closes, closeFileSystem)
+	self.t.Cleanup(self.release)
 	return fileSystem
+}
+
+// Lets go of the worktrees' folders, as a command does at its end: Windows neither moves nor removes an open one.
+func (self *testGitHostDevice) release() {
+	for _, closeFileSystem := range self.closes {
+		closeFileSystem()
+	}
+	self.closes = nil
 }
 
 // Clones into a worktree called name.
@@ -227,9 +238,11 @@ func TestGitHostFetchInto(t *testing.T) {
 	device.publish("+main:main")
 	fetch([]string{"main"}, rewritten)
 	fetch([]string{"feature"}, second)
-	if _, _, err := device.clone("beside", "feature"); err != nil {
+	beside, _, err := device.clone("beside", "feature")
+	if err != nil {
 		t.Fatal(err)
 	}
+	beside.Close()
 	if device.read("beside", "README.md") != "two\n" {
 		t.Error("another checkout")
 	}
@@ -279,18 +292,21 @@ func TestGitHostCloneFails(t *testing.T) {
 	if _, _, err := device.clone("work", "nowhere"); !errors.Is(err, ErrGitHostNoRef) {
 		t.Error(err)
 	}
-	if _, _, err := device.clone("work", ""); err != nil {
-		t.Error(err)
+	repository, _, err := device.clone("work", "")
+	if err != nil {
+		t.Fatal(err)
 	}
+	repository.Close()
 }
 
 // A repository with nothing in it clones to a branch with no commit.
 func TestGitHostCloneEmpty(t *testing.T) {
 	device := newTestGitHostDevice(t, true)
-	_, result, err := device.clone("work", "")
+	repository, result, err := device.clone("work", "")
 	if err != nil || result.Tip != nil || result.Branch != "main" {
 		t.Fatalf("%+v, %v", result, err)
 	}
+	repository.Close()
 }
 
 // What a pack may not say of itself, whatever its trailer: each refused whole, with nothing in the store after it.
@@ -387,6 +403,7 @@ func TestGitHostStoreLeavesWithItsLastWorktree(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		device.release()
 		stores := filepath.Join(device.root, "stores")
 		store := filepath.Join(stores, gitHostStoreName("code.example/acme/app")+".git")
 		// a fetch that was cut off left this
@@ -442,9 +459,11 @@ func TestGitHostStoreLeavesWithItsLastWorktree(t *testing.T) {
 		if refs := gitStock(t, store, "for-each-ref"); refs != "" {
 			t.Errorf("%s: %q", look.name, refs)
 		}
-		if _, _, err := device.clone("again", ""); err != nil {
+		again, _, err := device.clone("again", "")
+		if err != nil {
 			t.Fatal(err)
 		}
+		again.Close()
 		if device.read("again", "README.md") != "one\n" {
 			t.Errorf("%s: another checkout", look.name)
 		}
@@ -468,6 +487,7 @@ func TestGitHostStoreStaysWithAMovedWorktree(t *testing.T) {
 	if err := repository.Close(); err != nil {
 		t.Fatal(err)
 	}
+	device.release()
 	stores := filepath.Join(device.root, "stores")
 	store := filepath.Join(stores, gitHostStoreName("code.example/acme/app")+".git")
 	client := &EvsClient{args: &EvsClientArgs{GitDirectory: stores, Git: device.settings}, settings: &EvsSettings{}}
@@ -512,6 +532,7 @@ func TestGitHostStoreStaysWithAMovedWorktree(t *testing.T) {
 	if err := moved.Close(); err != nil {
 		t.Fatal(err)
 	}
+	device.release()
 	if _, directories := registered(); len(directories) != 1 || directories[0] != filepath.Join(device.root, "after", workspace, "app") {
 		t.Errorf("registered at %q", directories)
 	}

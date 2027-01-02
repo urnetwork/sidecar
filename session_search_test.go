@@ -22,11 +22,17 @@ import (
 // machine passes the usual half second, which these tests do not ask about.
 func testSessionSearchStorage(t *testing.T, record *sidecar.SidecarRecord, settings *sidecar.SessionSettings) *sidecar.SessionStorage {
 	t.Helper()
+	return testSessionSearchStorageOf(t, record, settings, nil)
+}
+
+// Of a harness read as a search begins.
+func testSessionSearchStorageOf(t *testing.T, record *sidecar.SidecarRecord, settings *sidecar.SessionSettings, harness func() *sidecar.Harness) *sidecar.SessionStorage {
+	t.Helper()
 	if settings == nil {
 		settings = sidecar.DefaultSessionSettings()
 		settings.SearchTimeout = time.Minute
 	}
-	storage, err := sidecar.NewSessionStorage(&sidecar.SessionStorageArgs{Record: record, Settings: settings})
+	storage, err := sidecar.NewSessionStorage(&sidecar.SessionStorageArgs{Record: record, Settings: settings, Harness: harness})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +202,13 @@ func TestSessionSearchRunTimeAndByteBoundsReportStoppedEarly(t *testing.T) {
 	} {
 		settings := sidecar.DefaultSessionSettings()
 		tt.tune(settings)
-		storage := testSessionSearchStorage(t, record, settings)
+		storage := testSessionSearchStorageOf(t, record, settings, func() *sidecar.Harness {
+			if settings.SearchTimeout == time.Nanosecond {
+				// Windows' clock stands still for milliseconds, and a whole search passes in less
+				time.Sleep(30 * time.Millisecond)
+			}
+			return nil
+		})
 		result, err := storage.Search(t.Context(), &sidecar.SessionSearchFilter{Query: "answer"})
 		if err != nil || len(result.Runs) != tt.want || result.Incomplete == nil || !result.Incomplete.StoppedEarly {
 			t.Fatalf("search with a %s bound: %+v, %v", tt.name, result, err)

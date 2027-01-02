@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 	"unicode/utf16"
@@ -550,12 +551,22 @@ func TestSystemProcessAncestryOfThisProcess(t *testing.T) {
 
 // The daemon reads a session's peer pid from the system, never the hello: a dialer in this process is this process.
 func TestDaemonPeerPidIsTheDialer(t *testing.T) {
-	directory, err := os.MkdirTemp("/tmp", "ur-proc-")
+	// a socket's name is short; Windows has no /tmp, and a pipe for the socket
+	parent := "/tmp"
+	if runtime.GOOS == "windows" {
+		parent = ""
+	}
+	directory, err := os.MkdirTemp(parent, "ur-proc-")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer os.RemoveAll(directory)
 	socketPath := filepath.Join(directory, "s")
+	if runtime.GOOS == "windows" {
+		if socketPath, err = DaemonSocketPath("test-" + NewId().String()[:8]); err != nil {
+			t.Fatal(err)
+		}
+	}
 	daemon, err := NewDaemon(context.Background(), &DaemonSettings{
 		Instance:       "test",
 		StateDirectory: directory,

@@ -142,6 +142,7 @@ func writeTestVolumeLog(t *testing.T, world *testEnclaveIndexerBoot, volume *enc
 // An enclave that starts again after its storage left is an ordinary device of the network: only its own disk says that it
 // has the rest, and it opens for that alone.
 func TestAnEnclaveGivesTheRestByWhatItsOwnDiskSays(t *testing.T) {
+	skipEnclaveDisksOnWindows(t)
 	for name, given := range map[string]struct{ written, moved, gives bool }{
 		"an empty disk":             {},
 		"a log that nobody took on": {written: true},
@@ -179,6 +180,7 @@ func TestAnEnclaveGivesTheRestByWhatItsOwnDiskSays(t *testing.T) {
 // A Team's storage comes into no enclave, and one that has the storage as its network becomes a Team keeps it open: its
 // log is in there too, and nobody could take it out of a store that is closed.
 func TestAnEnclaveKeepsTheStorageAsItsNetworkBecomesATeam(t *testing.T) {
+	skipEnclaveDisksOnWindows(t)
 	for _, has := range []bool{false, true} {
 		world, disk, _ := testCloudStoreHost(t, true)
 		ctx, cancel := context.WithCancel(t.Context())

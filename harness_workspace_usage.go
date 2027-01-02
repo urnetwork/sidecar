@@ -21,6 +21,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
+	"strings"
 	"sync"
 	"time"
 )
@@ -80,6 +82,34 @@ type workspaceUsage struct {
 
 	stateLock     sync.Mutex
 	usedByteCount int64
+	// How often each file stands open to be written here, by its name in lower case. A count asks these for their size:
+	// Windows' listings give the one a file had as it was last closed, none for a new one.
+	writtenNameCounts map[string]int
+}
+
+// Notes that the file name stands open to be written, until done.
+func (self *workspaceUsage) writes(name string) (done func()) {
+	name = strings.ToLower(name)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.writtenNameCounts == nil {
+		self.writtenNameCounts = map[string]int{}
+	}
+	self.writtenNameCounts[name] += 1
+	return sync.OnceFunc(func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.writtenNameCounts[name] -= 1; self.writtenNameCounts[name] == 0 {
+			delete(self.writtenNameCounts, name)
+		}
+	})
+}
+
+// The files that stand open to be written.
+func (self *workspaceUsage) written() map[string]int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return maps.Clone(self.writtenNameCounts)
 }
 
 // Takes byteCount more where the total stays within capByteCount, answering what it held before.
@@ -168,6 +198,7 @@ func (self *harnessWorkspace) countUsage(again bool) error {
 
 // The files the cap counts, walked: every regular file beneath the root, the bundled git's worktrees among them.
 func (self *harnessWorkspace) walkUsage() (int64, error) {
+	written := self.usage.written()
 	total := int64(0)
 	err := fs.WalkDir(self.walkFS(), ".", func(name string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -179,6 +210,9 @@ func (self *harnessWorkspace) walkUsage() (int64, error) {
 		}
 		if entry.Type().IsRegular() {
 			info, err := entry.Info()
+			if err == nil && 0 < written[strings.ToLower(name)] {
+				info, err = self.root.Lstat(harnessWorkspaceHostName(name))
+			}
 			if err == nil {
 				total += info.Size()
 			}

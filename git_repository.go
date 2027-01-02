@@ -342,12 +342,16 @@ func (self *GitRepository) saveState() error {
 	return self.writeConfig()
 }
 
-// The config the state and user.* render.
+// The config the habits, the state and user.* render.
 func (self *GitRepository) config() *GitConfig {
-	return &GitConfig{RemoteUrl: self.state.Remote, Branches: self.state.Branches, UserName: self.userName, UserEmail: self.userEmail}
+	habits := self.worktree.Habits()
+	return &GitConfig{
+		NoExecBit: !habits.ExecBit, NoSymlinks: !habits.Symlinks,
+		RemoteUrl: self.state.Remote, Branches: self.state.Branches, UserName: self.userName, UserEmail: self.userEmail,
+	}
 }
 
-// Renders .git/config from the state and user.*.
+// Renders .git/config from the habits, the state and user.*.
 func (self *GitRepository) writeConfig() error {
 	return gitWriteConfig(self.fileSystem, self.config())
 }

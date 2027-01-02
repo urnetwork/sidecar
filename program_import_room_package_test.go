@@ -30,6 +30,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -187,6 +188,9 @@ func (self *importRoomsTestWorld) guest() ProgramImportEnclave {
 // The harness is on the daemon's disk, checked, before the pack's setup starts, and no place in the container shows it
 // yet. What the setup put at its names, as the container's root, is gone once it is laid down; and the seal covers it.
 func TestProgramImportRoomFetchesTheHarness(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("an import's container runs on Linux, and Windows keeps none of its modes")
+	}
 	world := newImportRoomsTestWorld(t)
 	world.programs["./setup.sh"] = func(root string, spec *EnclaveContainerExec) int {
 		if len(world.publisher.asked()) != 1 {

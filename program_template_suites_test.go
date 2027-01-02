@@ -112,6 +112,7 @@ func templateTestGoCheck() ProgramTemplateCheck {
 // The gate holds a pull request that loses or skips a test the base passed, unless the base's list approves it with a
 // reason. An approval the pull request brings itself counts for nothing.
 func TestTemplateGateHoldsLostAndSkippedTests(t *testing.T) {
+	skipRunnerStepOnWindows(t)
 	base := map[string]string{"results.txt": "pass TestAdd\npass TestDrop\npass TestQuiet\nskip TestOld\n"}
 	change := map[string]string{"results.txt": "pass TestAdd\nskip TestQuiet\nskip TestOld\n"}
 	output, passed := newTemplateTestGate(t, base, change).run(t, templateTestGoCheck(), "go", templateTestGoTool, "GITHUB_BASE_REF=main")
@@ -359,6 +360,7 @@ esac`
 
 // A quarantined test's failure is a notice until its day passes, and hides no other failure.
 func TestTemplateGateReadsTheQuarantine(t *testing.T) {
+	skipRunnerStepOnWindows(t)
 	row := func(expires string) string {
 		return "[\n" + `  {"test": "acme/store.TestTimer", "owner": "dana", "reason": "waits on a timer", "expires": "` + expires + `"}` + "\n]\n"
 	}
@@ -463,6 +465,7 @@ exit 0`
 
 // The gate's own job reads the list the Harness wrote.
 func TestTemplateQuarantineReadsInTheGatesJob(t *testing.T) {
+	skipRunnerStepOnWindows(t)
 	list := &templateChangesList{files: map[string]string{templateQuarantinePath: "[]\n"}, room: 20}
 	list.quarantine([]templateFlakyTest{{tool: "Go", id: "acme/store.TestTimer"}, {tool: "Go", id: "acme/store.TestClock"}}, "dana", time.Now(), 14*24*time.Hour)
 	gate := newTemplateTestGate(t, map[string]string{"results.txt": "pass TestAdd\nfail TestTimer\nfail TestClock\n", templateQuarantinePath: list.files[templateQuarantinePath]}, nil)

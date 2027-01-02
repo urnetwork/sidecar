@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -520,7 +521,8 @@ func TestSafetyEngineHelperProcess(t *testing.T) {
 // the helper's JSON lines, a crash mid-call answering unavailable, and the next classification on a new helper.
 func TestSafetyEngineThroughTheHelperProcess(t *testing.T) {
 	files := newTestSafetyEngineFiles(t)
-	engineDirectory, modelDirectory, stateDirectory := t.TempDir(), t.TempDir(), t.TempDir()
+	// a confined helper reads these alone
+	engineDirectory, modelDirectory, stateDirectory := filepath.Dir(files.runtime.Path), filepath.Dir(files.model.Path), t.TempDir()
 	newProcess := func() (SafetyEngineProcess, error) {
 		return NewInferEngineProcess(&InferEngineProcessArgs{
 			HelperPath:      os.Args[0],

@@ -3,11 +3,15 @@
 package sidecar
 
 import (
+	"runtime"
 	"slices"
 	"testing"
 )
 
 func TestProgramEnvironmentLeavesTheAppImageOut(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("an AppImage runs on Linux alone")
+	}
 	own := []string{"PATH=/usr/bin", "HOME=/home/ada", "LD_LIBRARY_PATH=/opt/lib", "GIO_MODULE_DIR=/usr/lib/gio/modules"}
 	if environment := programEnvironment(own); !slices.Equal(environment, own) {
 		t.Errorf("outside an AppImage: %q", environment)

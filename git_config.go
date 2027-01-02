@@ -3,9 +3,10 @@
 // The worktree's .git/config (DESIGN-COMPUTE §13.7, IC-7, D-HARN-13; GIT-M13-01): nothing a git could run.
 //
 //	write   gitWriteConfig renders the whole file from the porcelain's own state (.git/ur/state) and replaces it: the
-//	        repository format (core.repositoryformatversion 0), the one remote (remote.origin.url and its fetch
-//	        refspec) and the branches' upstreams (branch.<b>.remote and merge), and user.name and user.email where the
-//	        file held them. Never a core.* command (fsmonitor, hooksPath, sshCommand, pager, editor), an alias, an
+//	        repository format (core.repositoryformatversion 0), what the file system can't keep (core.filemode and
+//	        core.symlinks false, by the habits row of git_worktree.go), the one remote (remote.origin.url and its
+//	        fetch refspec) and the branches' upstreams (branch.<b>.remote and merge), and user.name and user.email
+//	        where the file held them. Never a core.* command (fsmonitor, hooksPath, sshCommand, pager, editor), an alias, an
 //	        include, a filter, a hook or any other key: whatever else the file held is dropped by the next write, so a
 //	        person's own git that opens the worktree finds nothing planted to run
 //	read    user.name and user.email alone, which a commit's author takes (§13.4); and, to refuse and never to obey,
@@ -39,6 +40,10 @@ var (
 
 // What .git/config holds: see the file header.
 type GitConfig struct {
+	// The file system keeps no executable bit, or makes no links: unsaid, stock git calls every executable file and
+	// every link there changed.
+	NoExecBit  bool
+	NoSymlinks bool
 	// remote.origin.url, ur://<net>/<repo>; "" for none.
 	RemoteUrl string
 	// Each branch's upstream, branch.<name>.remote origin and merge, by name.
@@ -93,7 +98,7 @@ func gitConfigSubsection(full string, section string, key string) string {
 
 // The keys a config this git writes may hold, by pattern: * stands for a branch's name.
 var gitConfigKeys = []string{
-	"core.repositoryformatversion", "remote.origin.url", "remote.origin.fetch", "branch.*.remote", "branch.*.merge",
+	"core.repositoryformatversion", "core.filemode", "core.symlinks", "remote.origin.url", "remote.origin.fetch", "branch.*.remote", "branch.*.merge",
 	"user.name", "user.email",
 }
 
@@ -125,6 +130,12 @@ func gitConfigValue(value string) (string, error) {
 func gitRenderConfig(config *GitConfig) ([]byte, error) {
 	builder := &strings.Builder{}
 	builder.WriteString("[core]\n\trepositoryformatversion = 0\n")
+	if config.NoExecBit {
+		builder.WriteString("\tfilemode = false\n")
+	}
+	if config.NoSymlinks {
+		builder.WriteString("\tsymlinks = false\n")
+	}
 	if config.RemoteUrl != "" {
 		url, err := gitConfigValue(config.RemoteUrl)
 		if err != nil {

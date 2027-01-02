@@ -21,6 +21,8 @@ type testHarnessEnclaveFiles struct {
 	owner  HarnessContainer
 	before func()
 	live   bool
+	// the lock of the folder behind root, which a workspace of a container has none of
+	lock *harnessFolderLock
 }
 
 // Only the original serving container is eligible.
@@ -34,8 +36,10 @@ func (self *testHarnessEnclaveFiles) admit(ctx context.Context) error {
 	return ctx.Err()
 }
 
-// The workspace owns the test root's lifetime.
-func (self *testHarnessEnclaveFiles) Close() error { return self.root.Close() }
+// The workspace owns the test root's lifetime, and its lock's.
+func (self *testHarnessEnclaveFiles) Close() error {
+	return errors.Join(self.root.Close(), self.lock.release())
+}
 
 // Read through the confined root.
 func (self *testHarnessEnclaveFiles) openFile(name string) (*os.File, error) {
@@ -106,7 +110,7 @@ func TestHarnessEnclaveFileToolsResolveInsideRoot(t *testing.T) {
 	if err := os.Symlink(filepath.Join(t.TempDir(), "secret"), filepath.Join(workspace.HostPath(), "outside")); err != nil {
 		t.Skip(err)
 	}
-	files := &testHarnessEnclaveFiles{root: workspace.root, owner: container, live: true}
+	files := &testHarnessEnclaveFiles{root: workspace.root, lock: workspace.lock, owner: container, live: true}
 	workspace.root = nil
 	workspace.hostPath = ""
 	workspace.container = files

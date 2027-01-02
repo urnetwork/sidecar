@@ -564,7 +564,12 @@ func (self *enclaveContainerTestSystem) ConfigureNetwork(ctx context.Context, le
 
 func (self *enclaveContainerTestSystem) OpenRoot(leaderPid int) (*os.File, error) {
 	self.note("open root")
-	return os.Open(self.t.TempDir())
+	root, err := os.Open(self.t.TempDir())
+	if err == nil {
+		// of a container the test leaves running
+		self.t.Cleanup(func() { root.Close() })
+	}
+	return root, err
 }
 
 func (self *enclaveContainerTestSystem) Dup(file *os.File) (*os.File, error) {

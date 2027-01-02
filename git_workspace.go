@@ -113,16 +113,17 @@ func (self *gitWorkspaceFileSystem) takeChanged() map[string]bool {
 // See GitFileSystem.
 func (self *gitWorkspaceFileSystem) Create(name string, perm fs.FileMode, exclusive bool) (GitFile, error) {
 	self.note(name, false)
-	var file GitFile
+	file := &gitWorkspaceFile{workspace: self.workspace, done: self.workspace.usage.writes(path.Join(self.dir, name))}
 	err := self.workspace.changeFiles(func() error {
 		var err error
-		file, err = self.GitFileSystem.Create(name, perm, exclusive)
+		file.GitFile, err = self.GitFileSystem.Create(name, perm, exclusive)
 		return err
 	})
 	if err != nil {
+		file.done()
 		return nil, err
 	}
-	return &gitWorkspaceFile{GitFile: file, workspace: self.workspace}, nil
+	return file, nil
 }
 
 // See gitFileCloner.
@@ -180,6 +181,13 @@ func (self *gitWorkspaceFileSystem) Chmod(name string, mode fs.FileMode) error {
 type gitWorkspaceFile struct {
 	GitFile
 	workspace *harnessWorkspace
+	done      func()
+}
+
+// Closes the file, whose size the listing then has.
+func (self *gitWorkspaceFile) Close() error {
+	defer self.done()
+	return self.GitFile.Close()
 }
 
 // Writes p as one change of the workspace: nothing of it where the cap refuses it.

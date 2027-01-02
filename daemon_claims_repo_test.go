@@ -138,18 +138,22 @@ func TestClaimsNameAnEvsTreeByItsRepo(t *testing.T) {
 // root, and a folder may be named as a drive is.
 func TestDaemonFileUrlPathDropsTheSlashBeforeADrive(t *testing.T) {
 	for _, one := range []struct {
+		host    string
 		path    string
 		windows bool
 		want    string
 	}{
+		{host: "C:", path: "/work/notes", windows: true, want: "C:/work/notes"},
+		{host: "localhost", path: "/C:/work/notes", windows: true, want: "C:/work/notes"},
+		{host: "C:", path: "/work/notes", windows: false, want: "/work/notes"},
 		{path: "/C:/work/notes", windows: true, want: "C:/work/notes"},
 		{path: "/d:/notes", windows: true, want: "d:/notes"},
 		{path: "/work/notes", windows: true, want: "/work/notes"},
 		{path: "/C:/work/notes", windows: false, want: "/C:/work/notes"},
 		{path: "/work/notes", windows: false, want: "/work/notes"},
 	} {
-		if path := daemonFileUrlPath(one.path, one.windows); path != one.want {
-			t.Errorf("%s, windows %t: %s, want %s", one.path, one.windows, path, one.want)
+		if path := daemonFileUrlPath(one.host, one.path, one.windows); path != one.want {
+			t.Errorf("%s%s, windows %t: %s, want %s", one.host, one.path, one.windows, path, one.want)
 		}
 	}
 }

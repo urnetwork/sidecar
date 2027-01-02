@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -611,7 +612,15 @@ func TestHarnessKeptCountIsNeverNoneUnread(t *testing.T) {
 	}
 	counts("nothing left", 0, nil)
 
-	if err := errors.Join(os.Rename(starts.parent, starts.parent+".away"), os.WriteFile(starts.parent, nil, 0o600)); err != nil {
+	if err := os.Rename(starts.parent, starts.parent+".away"); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" {
+		// a file in a folder's place reads as no folder there, and a link to itself as neither
+		if err := os.Symlink(starts.parent, starts.parent); err != nil {
+			t.Skipf("no links here: %v", err)
+		}
+	} else if err := os.WriteFile(starts.parent, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	counts("a place that doesn't list", 0, ErrHarnessKeptUnread)

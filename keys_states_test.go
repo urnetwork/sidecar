@@ -10,6 +10,7 @@ import (
 	"errors"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -1668,31 +1669,39 @@ func TestSidecarInstanceNameTakesTheFlagThenTheEnvironment(t *testing.T) {
 	}
 }
 
+// A rooted path as this system's own clean one: beneath a drive on Windows.
+func testRootedPath(name string) string {
+	if runtime.GOOS == "windows" {
+		name = "C:" + name
+	}
+	return filepath.FromSlash(name)
+}
+
 // §5.9's three rows, each read on any platform.
 func TestStateDirectoryPerPlatform(t *testing.T) {
 	environment := map[string]string{
-		"XDG_STATE_HOME": "/synthetic/state",
+		"XDG_STATE_HOME": testRootedPath("/synthetic/state"),
 		"LOCALAPPDATA":   `C:\synthetic`,
 	}
 	getEnvironment := func(name string) string { return environment[name] }
 	getHome := func() (string, error) { return "/synthetic/home", nil }
 
 	directory, err := sidecarStateDirectoryFor("work", "darwin", getEnvironment, getHome)
-	if err != nil || !strings.HasSuffix(directory, "Library/Application Support/ur/work") {
+	if err != nil || !strings.HasSuffix(filepath.ToSlash(directory), "Library/Application Support/ur/work") {
 		t.Errorf("darwin: %q, %v", directory, err)
 	}
 	directory, err = sidecarStateDirectoryFor("work", "linux", getEnvironment, getHome)
-	if err != nil || !strings.HasPrefix(directory, "/synthetic/state") || !strings.HasSuffix(directory, "ur/work") {
+	if err != nil || !strings.HasPrefix(directory, testRootedPath("/synthetic/state")) || !strings.HasSuffix(filepath.ToSlash(directory), "ur/work") {
 		t.Errorf("linux: %q, %v", directory, err)
 	}
 	delete(environment, "XDG_STATE_HOME")
 	directory, err = sidecarStateDirectoryFor("work", "linux", getEnvironment, getHome)
-	if err != nil || !strings.Contains(directory, ".local/state/ur/work") {
+	if err != nil || !strings.Contains(filepath.ToSlash(directory), ".local/state/ur/work") {
 		t.Errorf("linux without XDG: %q, %v", directory, err)
 	}
 	environment["XDG_STATE_HOME"] = "relative/path"
 	directory, err = sidecarStateDirectoryFor("work", "linux", getEnvironment, getHome)
-	if err != nil || !strings.Contains(directory, ".local/state/ur/work") {
+	if err != nil || !strings.Contains(filepath.ToSlash(directory), ".local/state/ur/work") {
 		t.Errorf("linux with a relative XDG: %q, %v", directory, err)
 	}
 	environment[flatpakIdEnvironmentName] = "network.ur.Test"
@@ -1706,9 +1715,9 @@ func TestStateDirectoryPerPlatform(t *testing.T) {
 		t.Errorf("a Flatpak's name that is a path: %q, %v", directory, err)
 	}
 	environment[flatpakIdEnvironmentName] = "network.ur.Test"
-	environment["XDG_STATE_HOME"] = "/synthetic/state"
+	environment["XDG_STATE_HOME"] = testRootedPath("/synthetic/state")
 	directory, err = sidecarStateDirectoryFor("work", "linux", getEnvironment, getHome)
-	if err != nil || !strings.HasPrefix(directory, "/synthetic/state") {
+	if err != nil || !strings.HasPrefix(directory, testRootedPath("/synthetic/state")) {
 		t.Errorf("a Flatpak with XDG: %q, %v", directory, err)
 	}
 	directory, err = sidecarStateDirectoryFor("work", "windows", getEnvironment, getHome)

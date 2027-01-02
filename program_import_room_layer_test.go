@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -57,6 +58,9 @@ func testImportRoot(t *testing.T, folder string) *os.Root {
 
 // A packed layer unpacks to the same files, modes, links and times, and its digest is the archive's.
 func TestProgramImportLayer(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("an import's container runs on Linux, and Windows keeps none of its modes")
+	}
 	settings := DefaultProgramImportLayerSettings()
 	archive := &bytes.Buffer{}
 	digest, size, err := packProgramImportLayer(t.Context(), testImportLayer(t), []string{"tmp"}, settings, archive)

@@ -65,6 +65,7 @@ func TestEnclaveCloudStoreMountRefusals(t *testing.T) {
 // The mount is necessary but insufficient. A genuine current designation
 // can open the exact store. Every later request rechecks the holder.
 func TestEnclaveCloudStoreAuthority(t *testing.T) {
+	skipEnclaveDisksOnWindows(t)
 	world, disk, component := testCloudStoreHost(t, true)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()

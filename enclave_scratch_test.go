@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -37,10 +38,19 @@ func (self *testEnclaveScratchRunner) Run(ctx context.Context, argv []string, st
 	return nil
 }
 
+// An enclave's disks are its Linux guest's, and so are the paths they are named and mounted by.
+func skipEnclaveDisksOnWindows(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("an enclave's disks are its Linux guest's")
+	}
+}
+
 // The volume's commands, the dm-integrity format and open, the dm-crypt open over it, the file system and the mount,
 // with the integrity key on descriptor 3 and the crypt key on stdin alone: no key in argv, LUKS nowhere (§11.9,
 // D-ENC-4).
 func TestEnclaveScratchPlan(t *testing.T) {
+	skipEnclaveDisksOnWindows(t)
 	settings := DefaultEnclaveScratchSettings()
 	plan, err := NewEnclaveScratchPlan(settings)
 	if err != nil {
@@ -109,6 +119,7 @@ func TestEnclaveScratchPlan(t *testing.T) {
 // A step that fails ends the format there, failed, and the volume formats no more; a build with no runner refuses;
 // settings no volume can be made with refuse before anything runs.
 func TestEnclaveScratchFailsClosed(t *testing.T) {
+	skipEnclaveDisksOnWindows(t)
 	runner := &testEnclaveScratchRunner{failAt: 2}
 	volume := NewEnclaveScratchVolume(&EnclaveScratchVolumeArgs{Runner: runner})
 	if _, err := volume.Format(context.Background()); !errors.Is(err, ErrEnclaveScratchFailed) {

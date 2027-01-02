@@ -69,6 +69,7 @@ func pageWorkerOnlyTests(t *testing.T) []string {
 // page's fetch, tools, git and sign-in never reach the browser's own fetch. node keeps to its baseline compiler, since
 // optimizing a test binary of this size ends it out of memory.
 func TestPageLegPassesInAWorker(t *testing.T) {
+	skipWithoutNode(t)
 	wasmPath := filepath.Join(t.TempDir(), "sidecar.page.test.wasm")
 	build := exec.Command("go", "test", "-c", "-tags", "sidecar_page", "-o", wasmPath, ".")
 	build.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm")
