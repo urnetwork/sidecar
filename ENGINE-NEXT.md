@@ -187,8 +187,8 @@ Bolt is planned to ship with its thinking on (CO-310). In practice runs that had
 
 | Order | Item | Possible gain | State | Begin when |
 |---|---|---|---|---|
-| 1 | **TH1. Earlier thoughts: none, task or all** | Without it each step could read the conversation again, which costs seconds | One setting of a conversation with three values. It is written and its main tests pass, on a branch. The whole gate hasn't run. Google's library has only yes or no | Now. The first version needs it ([section 9](#9-what-the-first-version-needs-and-who-does-it)) |
-| 2 | **TH2. Guess ahead only while it thinks** | About 1.0 to 1.3 times faster at today's price of three steps a round. About 1.7 to 2.2 times if a round costs 1.8 (computed) | Real thoughts bring 3.1 to 4.0 tokens a round (counted, 9 answers). The time isn't known: the only timed runs were on a very busy Mac. Guessing is built, and switched off because it didn't pay for tool calls. Open: can the drafter be switched within one answer? | A quiet Mac is free. One timed answer decides |
+| 1 | **TH1. Earlier thoughts: none, task or all** | With "none" each step reads 209 tokens a second time. With "task" it reads none of them again within a task, but the context grows by about 600 tokens more at each step (counted in 170 steps of Bolt) | One setting of a conversation with three values, on a branch. Its three test programs pass, and ten deliberate breaks were all noticed. Open: the whole gate, the tests around it once more, and a run with a real model. Google's library can only keep all thoughts or cut each one | Now. The first version needs it ([section 9](#9-what-the-first-version-needs-and-who-does-it)) |
+| 2 | **TH2. Guess ahead in thoughts and last messages, not in tool calls** | In thoughts 1.13 times as fast today, and 1.88 times with S1 and S2 (computed, see below) | Guessing is built, and switched off. To switch it within one answer takes about 30 more lines, not written yet. No usable time exists: the one run on the chip was in 16 bits, where this drafter guesses nothing right, on a very busy Mac | A quiet Mac is free. One timed pair in 32 bits decides |
 | 3 | **S1 and S2. Check several words at once faster** | It makes TH2 pay | Not started | TH2's numbers look good |
 | 4 | **S3. Faster output layer for Bolt** | 13 to 19% of every written token (computed), with or without guessing | Not started. Way (a) needs no new model file | After part 1 of the handoff |
 | 5 | **S6. Less idle time between tokens** | At most 22 to 30%, together with S7. That is how long the chip waits in each of Bolt's tokens (measured, busy Mac) | Not started | The idle share is confirmed on a quiet Mac |
@@ -196,6 +196,14 @@ Bolt is planned to ship with its thinking on (CO-310). In practice runs that had
 | 7 | **TH3. Think only where it pays** | 31% fewer tokens if Bolt thinks only until its first change to a file (counted) | Not tried with the tasks. The switch is `ur`'s, so agree on it with us | Bolt's 108 practice runs are done |
 | 8 | **TH4. Keep the thoughts of a task in the conversation** | A typical run takes 58 s instead of 99 s (computed at 34 ms a token), since less is thought again | Tried in the other engine: 81 of 108 runs came out right instead of 85. Bolt holds on to a first thought that misread the request. So it ships without them | Our tools quote the person's words beside each result. Then the tasks decide again. It needs TH1 |
 | Any time | **M1. What fills Bolt's memory** | Thinking adds little: thoughts go into room that is taken from the start. With two long conversations Bolt takes 8.6 GB, and 1.4 to 2.4 GB of that has no name yet | Not started | It needs no new engine code |
+
+**What guessing brings in each part of an answer.** Ten recorded answers of Bolt, 7 guesses a round, counted on a processor. The speeds are computed: a round costs 3.0 plain steps today, and about 1.8 if S1 and S2 work.
+
+| Part | Tokens a round | Guesses right | Speed today | With S1 and S2 |
+|---|---:|---:|---:|---:|
+| Thought | 3.38 | 34% | 1.13 times | 1.88 times |
+| Tool call | 2.51 | 22% | 0.84 times | 1.39 times |
+| Last message | 4.46 | 49% | 1.49 times | 2.48 times |
 
 **Tried, and not worth it: TH5, a limit on how long it thinks.** The engine has the setting (`litert_lm_thinking_config_set_thinking_token_budget`). Counted on the 108 practice runs with thinking, a limit of 1,000 tokens a step saves 1% of the tokens and would cut into 14 of the 85 right runs. Count again if another model thinks longer.
 
