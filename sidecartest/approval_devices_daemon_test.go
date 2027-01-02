@@ -11,7 +11,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -25,13 +24,12 @@ import (
 // app holds on it, both ended when the test ends.
 func startApprovalDevicesDaemon(t *testing.T, net *Net, desktop *TestSidecar) *sidecar.DaemonClient {
 	t.Helper()
-	// a short path, since a Unix socket's name is bounded
-	directory, err := os.MkdirTemp("/tmp", "ur-approval-app-")
+	directory, err := makeShortTempDirectory("ur-approval-app-")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(directory) })
-	socketPath := filepath.Join(directory, "s")
+	socketPath := testDaemonSocketPath(directory)
 	ctx, cancel := context.WithCancel(context.Background())
 	daemon, err := sidecar.NewDaemon(ctx, &sidecar.DaemonSettings{
 		Instance:       "test",
