@@ -364,7 +364,7 @@ func TestSkillCalendarAndSearchTextsCoverTheDesign(t *testing.T) {
 			"fetch urls the person gave you or that appeared in this run's search or fetch results",
 			"a url you composed waits for the person's approval",
 			"no script runs",
-			"mcp has no fetch tool",
+			"mcp has no tool for it",
 			"`ur fetch <url>`",
 		}},
 	} {
