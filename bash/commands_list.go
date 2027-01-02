@@ -31,8 +31,7 @@ type lister struct {
 	call *Call
 	out  *bufio.Writer
 	// How long ago "recent" ends.
-	now  time.Time
-	zone *time.Location
+	now time.Time
 
 	form       string
 	style      string
@@ -121,7 +120,7 @@ func (self *Call) list(ctx context.Context, form string, style string) int {
 	if parsed == nil {
 		return status
 	}
-	lists := &lister{call: self, now: self.now(), zone: self.zone(), form: form, style: style, byteLocale: self.isByteLocale(), end: "\n", width: 80, tab: defaultTabs, marks: "none",
+	lists := &lister{call: self, now: self.now(), form: form, style: style, byteLocale: self.isByteLocale(), end: "\n", width: 80, tab: defaultTabs, marks: "none",
 		owner: true, group: true, sizes: &sizeForm{unit: 1}, blockSizes: &sizeForm{unit: 1024}, titled: true}
 	followsLinks, ok := lists.read(parsed)
 	if !ok {
@@ -839,7 +838,7 @@ func (self *lister) writeLong(ctx context.Context, row *listed, widths *listWidt
 	}
 	mode, names, person, size, when := "?????????? ", "?", self.person(), "?", "?"
 	if row.info != nil {
-		changed := row.info.ModTime().In(self.zone)
+		changed := row.info.ModTime().In(self.call.zone())
 		layout := self.oldLayout
 		if self.now.Add(-monthsAgo).Before(changed) && !self.now.Before(changed) {
 			layout = self.recentLayout

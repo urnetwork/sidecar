@@ -215,7 +215,7 @@ func statText(layout string, field func(asked statLetter) string) (filled string
 // What stat says of a file. followed is set where a link was gone through, and isOwn for a form of stat's own, which has
 // quotes only around a name that needs them.
 func (self *Call) statField(ctx context.Context, name string, info fs.FileInfo, followed bool, isOwn bool) func(asked statLetter) string {
-	changed := info.ModTime().In(self.zone())
+	changed := info.ModTime()
 	kind := map[fs.FileMode]uint32{0: 0o100000, fs.ModeDir: 0o040000, fs.ModeSymlink: 0o120000, fs.ModeNamedPipe: 0o010000, fs.ModeDevice | fs.ModeCharDevice: 0o020000}[info.Mode().Type()]
 	quote := self.quoteFile
 	if isOwn {
@@ -278,7 +278,7 @@ func (self *Call) statField(ctx context.Context, name string, info fs.FileInfo, 
 			}
 			return text + "." + (fraction + strings.Repeat("0", asked.precision))[:asked.precision]
 		case 'y', 'x', 'z':
-			return changed.Format(timeLayoutFull)
+			return changed.In(self.zone()).Format(timeLayoutFull)
 		case 'W', 'd', 'D', 't', 'T', 'r', 'R':
 			return "0"
 		case 'w':

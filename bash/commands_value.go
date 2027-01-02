@@ -592,9 +592,9 @@ func date(ctx context.Context, call *Call) int {
 	if layout == "" {
 		layout = "%a %b %e %H:%M:%S %Z %Y"
 	}
-	zone := call.zone()
-	if parsed.has("u") {
-		zone = time.UTC
+	zone := time.UTC
+	if !parsed.has("u") {
+		zone = call.zone()
 	}
 	show := func(at time.Time) { call.print("%s\n", formatDate(layout, at.In(zone))) }
 	now := call.now().In(zone)
