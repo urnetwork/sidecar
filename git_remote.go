@@ -21,7 +21,7 @@ import (
 )
 
 // The scheme the one remote takes.
-const gitRemoteScheme = "ur://"
+const gitRemoteScheme = evsAddressScheme
 
 var (
 	// A remote of any kind but ur://: Q-GIT-2's answer.

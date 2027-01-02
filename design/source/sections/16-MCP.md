@@ -53,7 +53,7 @@ Tiers (16.6): **R** read, with `readOnlyHint`; **W** in-network write; **O** out
 | `harness_run_wait` | R | progress and prompts, with every returned result untrusted and tainting |
 | `harness_run`, `harness_run_steer` | W, O for tainted requests, including every MCP request and steer | a task or follow-up on the person’s own device, rule 17 and kind 24 (§16.6) |
 | `harness_run_stop` | W | withdraw a queued task or stop its running turn where supported |
-| `evs_repos`, `evs_list`, `evs_history`, `evs_read`, `evs_find`, `evs_rg`, `evs_drop_preview` | R | §11; `evs_repos` names each repo's `ur://<net>/<repo>` URL and its ref mode (11.7), git or file, so an agent clones a git repo and reads a file repo with `evs_read` (owner decision 819); untrusted content taints, a version's trust read from its push's sealed provenance (16.6's taint row); never a `secret` repo, nor the config repo, the team directory, a mailbox's `vault/` or `bw/` family or the search index's contents, `evs_repos` alone naming the config repo and `evs_list` omitting the `vault/` and `bw/` families (16.6); `evs_history` and `evs_read` report `drop_pending` and `dropped` with the drop's id and signer (§11.9); `evs_drop_preview` on admin-scoped sidecars only, within the repo's daily dry runs on the hosted store, reports what a drop would free and never drops (D-MCP-32); `evs_repos` also reports where the store lives, read-only; on Community, from the cache while the store's holder is unreachable (store and offline, below; owner decision 816). `evs_rg` searches only `ur://` paths and applies the same `private` mark as `evs_read`. It withholds untrusted writers' paths and lines unless `--ur-untrusted=include` is set, in which case it taints the run before returning them (DESIGN-COMPUTE.md §32.4). |
+| `evs_repos`, `evs_list`, `evs_history`, `evs_read`, `evs_find`, `evs_rg`, `evs_drop_preview` | R | §11; `evs_repos` names each repo as every tool takes it, with its folder `/evs/<repo>`, its id, its `ur://` URL and its ref mode (11.7), git or file, so an agent clones a git repo and reads a file repo with `evs_read` (owner decision 819); untrusted content taints, a version's trust read from its push's sealed provenance (16.6's taint row); never a `secret` repo, nor the config repo, the team directory, a mailbox's `vault/` or `bw/` family or the search index's contents, `evs_repos` alone naming the config repo and `evs_list` omitting the `vault/` and `bw/` families (16.6); `evs_history` and `evs_read` report `drop_pending` and `dropped` with the drop's id and signer (§11.9); `evs_drop_preview` on admin-scoped sidecars only, within the repo's daily dry runs on the hosted store, reports what a drop would free and never drops (D-MCP-32); `evs_repos` also reports where the store lives, read-only; on Community, from the cache while the store's holder is unreachable (store and offline, below; owner decision 816). `evs_rg` searches only paths of the network, `/evs/<repo>/<path>` or `ur://`, and applies the same `private` mark as `evs_read`. It withholds untrusted writers' paths and lines unless `--ur-untrusted=include` is set, in which case it taints the run before returning them (DESIGN-COMPUTE.md §32.4). |
 | `evs_write`, `evs_delete` | W; O for agent-config files in shared repos (CLAUDE.md, AGENTS.md, GEMINI.md, `.github/copilot-instructions.md`, `.mcp.json`, hooks, and any file in a `skills/`, `rules/` or `instructions/` directory under `.claude/`, `.agents/`, `.gemini/`, `.grok/`, `.cursor/` or `.github/`, at any depth, in any case and in any spelling that a member's disk opens as one, as Windows does `CLAUDE.md.`: each instructs other members' harnesses; sidecar/design/pitch5.html:737; owner decision 819), and for any file in `own/` of a `skills` repository, the person's own too (§11.12) | a signed push on either ref mode (below), this sidecar as committer (owner decision 81), its sealed provenance carrying the writing run's `tainted` bit (owner decision 245) and, where the session has an agent, its `agent_id` (owner decision 470); a conflict → FAILED_PRECONDITION; refuses repos of kind `config`, `mailcfg`, `secret` and `directory`, the search index's files (§11.14) and the vault’s daemon-owned `harness/`, `offers/` and `hosts/` paths (16.7); versioning off where §11.7 or a repo's lock refuses it → FAILED_PRECONDITION; on Community the push queues while the store's holder is unreachable, the result saying so (offline, below; owner decision 816) |
 | `mail_list`, `mail_read` | R | outside mail taints (§15) |
 | `mail_send` | W only when every non-member recipient has an approval record (§15.10's `rcpt/`; owner decision 280), the run is untainted and the person didn't take this very mail back (owner decision 1562); else O | an entry listing every recipient, BCC included; quota (§14, §20) |
@@ -1760,7 +1760,7 @@ regex       ur search --regex or MCP search with regex: true treats the query as
             Remote confirmation through SEARCH waits for its own protocol change (CO-66, Q-RG-7).
 scope       the breadth, §5.4's SearchBreadth (SearchBreadthRepo, SearchBreadthNetwork, SearchBreadthAll), apart
             from its SearchScope, which names partitions
-            repo: the repos named (config display names, or id:<repo_id>), on the default ref or a named ref
+            repo: the repos named (by name, id, /evs/<repo> or address), on the default ref or a named ref
             that has an index; network, the default: every repo of one network this sidecar reads by §8.6's
             local evaluation (D-ACL-14's RepoReaders), the team directory included (16.11), narrowed per agent
             (§5.5, §8.4), the network taken from the argument, .ur or the only one (§5.8); all: network scope in
@@ -1959,13 +1959,13 @@ search in     query (required unless filters are set), scope, network, repos, re
               latest, more, verify (local | none), untrusted (withhold | include), fuzzy, limit (hits 1-100,
               default 20; groups 1-50, default 10), wait_ms (0-25,000, default 2,000), cursor
 search out    structuredContent under a declared outputSchema (D-MCP-13):
-  hits        hit_id, repo_id, repo, network, ref, doc {type: file | message | entry | run | announcement, key},
+  hits        hit_id, repo, path, network, ref_id, doc {type: file | message | entry | run | announcement, key},
               version, time, kind, match (confirmed | possible | near), by (field | text), correction,
               partition (local | current | previous | older | all), trust, source (content | index), fields,
               snippet (<= 200 B), line, open {tool, arguments}
   groups      key, agent_label, agent_id, device, member, trust, stub, active, last_activity, runs, claims,
               hit_count, top
-  coverage    per repo, as above; mail for a mailbox or group inbox that was left out; left_out {text, before_ms,
+  coverage    per repo, as above; mail for a mailbox or group inbox that was left out; left_out {text, before,
               unread} for mail searched without an index: the text past a message's start, mail from before that
               time, mail that couldn't be read; counts {confirmed, possible, near, untrusted_withheld, masked,
               repos, excluded}
@@ -1984,6 +1984,9 @@ async         a call returns by wait_ms, inside 16.4's 30 s, with what has lande
               given a progressToken it reports phase 2 by progress notifications until it returns, and none after
               (https://modelcontextprotocol.io/specification/2025-06-18/basic/utilities/progress); the next call
               returns what landed meanwhile
+forms         a repository, a file, an id, a time and a size as every tool writes them (DESIGN-COMPUTE.md 31.5's
+              table): repo is its name or id:<id>, path /evs/<repo>/<path>. Each tool here takes them so, and an id,
+              an address or a repo and path apart as well
 search_status per repo in scope: index state, coverage, cache bytes, last sync and each exclusion's reason; on
               an indexer, also remote serving counters (pages, refusals by code, CPU), never a requester or query
 ```

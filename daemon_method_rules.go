@@ -546,6 +546,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"evs.mount.share":                   methodConfirm,
 	"evs.name":                          methodConfirm,
 	"evs.names":                         methodPlain,
+	"evs.places":                        methodPlain, // which repository a name means, as evs.names answers for all
 	"evs.rekey.start":                   methodConfirm,
 	"evs.rekey.status":                  methodPlain,
 	"evs.repair":                        methodPlain,

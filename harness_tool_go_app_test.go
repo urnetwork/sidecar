@@ -46,7 +46,11 @@ func newHarnessGoAppTestWorld(t *testing.T, program func(program *goAppTestProgr
 	world.device = world.apps.addDevice("laptop", world.apps.host())
 	specs := map[string]*HarnessToolSpec{}
 	for _, name := range []string{HarnessToolGoBuild, HarnessToolGoRun} {
-		specs[name] = harnessTestSpec(&harnessGoAppTool{name: name, settings: DefaultHarnessSettings(), apps: func() (*GoApps, error) { return world.device.apps, nil }}, true, HarnessProfileLocal)
+		spec := *harnessToolSpecs[name]
+		spec.New = func(*Harness) (HarnessTool, error) {
+			return &harnessGoAppTool{name: name, settings: DefaultHarnessSettings(), apps: func() (*GoApps, error) { return world.device.apps, nil }}, nil
+		}
+		specs[name] = &spec
 	}
 	for name, tier := range map[string]string{HarnessToolEvsRead: HarnessToolTierRead, HarnessToolEvsList: HarnessToolTierRead, HarnessToolEvsWrite: HarnessToolTierWrite, harnessMailSendName: HarnessToolTierOutward} {
 		specs[name] = harnessTestSpec(&goAppTestTool{name: name, tier: tier}, true, HarnessProfileLocal)
@@ -215,8 +219,8 @@ func TestHarnessGoAppCommands(t *testing.T) {
 		words []string
 		want  GoAppRunArgs
 	}{
-		"go build": {tool: HarnessToolGoBuild, words: []string{folder}, want: GoAppRunArgs{Repo: id.String(), Path: "apps/notes"}},
-		"go run":   {tool: HarnessToolGoRun, words: []string{folder, "--sha256", sha256, "--timeout-s", "5"}, want: GoAppRunArgs{Repo: id.String(), Path: "apps/notes", Sha256: sha256, TimeoutS: 5}},
+		"go build": {tool: HarnessToolGoBuild, words: []string{folder}, want: GoAppRunArgs{Path: folder}},
+		"go run":   {tool: HarnessToolGoRun, words: []string{folder, "--sha256", sha256, "--timeout-s", "5"}, want: GoAppRunArgs{Path: folder, Sha256: sha256, TimeoutS: 5}},
 	} {
 		commands := harnessUrCommands()
 		at := slices.IndexFunc(commands, func(command harnessUrCommand) bool { return command.name == name })

@@ -423,6 +423,8 @@ func (self *EvsRepo) HeldFileNames(ctx context.Context, refName []byte) (*FileNa
 
 // A caller must supply both the authenticated repo handle and its path guard.
 type FileFindRepo struct {
+	// Which repo it is, for FileFindInPlaces.
+	RepoId Id
 	Remote EvsRepoRemote
 	// The same repo by its network's canonical id (EvsRepoIdUrl), which a path may name it by; empty for none.
 	IdUrl string
@@ -436,6 +438,26 @@ type FileFindRepo struct {
 	// device that keeps every name.
 	Away     func(context.Context, []byte) string
 	Searched func(context.Context, []byte)
+	// What a result's path starts with in place of the address (FileFindInPlaces), "" for the address.
+	shown string
+}
+
+// What the path of the repo's file starts with, before a /, and where it is written otherwise, with it: the addresses are
+// known beside the name that the tools have, since a person's words and older ones have them.
+func (self *FileFindRepo) roots(ref string) (root string, otherRoots []string) {
+	branch := ""
+	if ref != "" {
+		branch = "@" + ref
+	}
+	if self.shown == "" {
+		return self.Remote.Url + branch, nil
+	}
+	for _, address := range []string{self.Remote.Url, self.IdUrl} {
+		if other := address + branch + "/"; address != "" && !slices.Contains(otherRoots, other) {
+			otherRoots = append(otherRoots, other)
+		}
+	}
+	return self.shown + branch, otherRoots
 }
 
 // Select a path only under a supplied canonical remote. A missing or refused
@@ -492,6 +514,10 @@ func fileRepoSets(ctx context.Context, args FileFindArgs, repos []*FileFindRepo)
 			}
 		}
 		selected = true
+		otherRoots := []string{}
+		if repo.shown != "" {
+			remote, otherRoots = repo.roots(string(ref))
+		}
 		if where := notHeld[repo]; where != "" && !args.More {
 			awayCount, awayWhere = awayCount+1, where
 			continue
@@ -539,6 +565,7 @@ func fileRepoSets(ctx context.Context, args FileFindArgs, repos []*FileFindRepo)
 			rows = append(rows, &fileCandidate{file: file, folded: fileFoldName(file.Path), repo: repo})
 		}
 		set := newFileNameSet(fileScope{where: 1, repoId: snapshot.RepoId, refId: snapshot.RefId}, remote+"/", rows...)
+		set.otherRoots = otherRoots
 		if under != "" {
 			set.under, set.prefix = under, set.prefix+under+"/"
 		}
@@ -556,6 +583,11 @@ func fileRepoSets(ctx context.Context, args FileFindArgs, repos []*FileFindRepo)
 		coverage = append([]string{fileOfflinePrefix + strings.Join(offline, ", ")}, coverage...)
 	}
 	return sets, coverage, away, nil
+}
+
+// Whether err says that a caller may not read what it searches, for one that has its own words for that.
+func IsFileFindRefused(err error) bool {
+	return errors.Is(err, errHarnessDesignNotAllowed)
 }
 
 // Shared terminal, device and external-harness entry point.
@@ -598,7 +630,7 @@ func harnessFindRepos(ctx context.Context, network harnessDesignNetwork, clock C
 		if !ok || kinds[id] != protocol.RepoKind_REPO_KIND_GENERAL {
 			continue
 		}
-		repo := &FileFindRepo{Remote: remote, IdUrl: EvsRepoIdUrl(network.Identity(), id), Names: reader.FileNames, Allow: func(name string) bool {
+		repo := &FileFindRepo{RepoId: id, Remote: remote, IdUrl: EvsRepoIdUrl(network.Identity(), id), Names: reader.FileNames, Allow: func(name string) bool {
 			if name != "" {
 				// the grant is of the whole repo, so it is asked once a reading and not once a name
 				return harnessGuard([]harnessGuardTarget{harnessEvsTarget(ctx, network, id, harnessRepoRead, name)}) == nil
@@ -619,7 +651,11 @@ func (self *harnessFindTool) repoNames(ctx context.Context, args FileFindArgs) (
 	if err != nil {
 		return nil, nil, err
 	}
-	sets, coverage, _, err := fileRepoSets(ctx, args, harnessFindRepos(ctx, network, self.harness.clock))
+	repos := harnessFindRepos(ctx, network, self.harness.clock)
+	if err := FileFindInPlaces(harnessPlacesOf(ctx, network, self.harness.clock.Now()), &args, repos, false); err != nil {
+		return nil, nil, err
+	}
+	sets, coverage, _, err := fileRepoSets(ctx, args, repos)
 	return sets, coverage, err
 }
 
@@ -640,6 +676,14 @@ func (self *Sidecar) FindFiles(ctx context.Context, args FileFindArgs, taint fun
 		return nil, err
 	}
 	repos := harnessFindRepos(ctx, network, self.clock)
+	if places := harnessPlacesOf(ctx, network, self.clock.Now()); args.places {
+		err = FileFindInPlaces(places, &args, repos, false)
+	} else {
+		err = args.findPlace(places, false)
+	}
+	if err != nil {
+		return nil, err
+	}
 	out, err := self.findFiles(ctx, args, repos, self.fileNow(), args.Untrusted == "include", true)
 	if err != nil {
 		return nil, err

@@ -53,7 +53,7 @@ func TestHarnessRgGnuIntegration(t *testing.T) {
 		},
 		{
 			id: "pi-search", tool: grep, input: `{"pattern":"NEEDLE","path":"docs/notes.txt","literal":true,"ignoreCase":true}`,
-			text: "notes.txt:2: needle\nnotes.txt:3: needle extra",
+			text: "docs/notes.txt:2: needle\ndocs/notes.txt:3: needle extra",
 		},
 		{
 			id: "rg-scope", tool: HarnessToolRg, input: `{"args":["--files","docs","ur://fixture/opaque"]}`,

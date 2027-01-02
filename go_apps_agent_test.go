@@ -456,21 +456,26 @@ func (self *goAppTestSlowBuilder) BuildGoApp(ctx context.Context, run *GoAppBuil
 // The two tools' arguments, and how a build reads.
 func TestGoAppAgentArgumentsAndTexts(t *testing.T) {
 	repo, sha256 := NewId().String(), strings.Repeat("a", 64)
-	if key, timeout, err := (&GoAppRunArgs{Repo: repo, Path: "apps/notes/", Sha256: sha256, TimeoutS: 5}).Read(ParseId); err != nil || !strings.HasSuffix(key, "apps/notes") || timeout != 5*time.Second {
+	if key, timeout, err := (&GoAppRunArgs{Repo: repo, Path: "apps/notes/", Sha256: sha256, TimeoutS: 5}).Read(NewEvsPlaces(&EvsPlacesArgs{})); err != nil || !strings.HasSuffix(key, "apps/notes") || timeout != 5*time.Second {
 		t.Errorf("read as %q, %s, %v", key, timeout, err)
 	}
 	for what, args := range map[string]*GoAppRunArgs{
 		"no repo": {Sha256: sha256}, "a path out of it": {Repo: repo, Path: "../other", Sha256: sha256}, "no hash": {Repo: repo}, "a short hash": {Repo: repo, Sha256: "aa"},
 		"a hash in capitals": {Repo: repo, Sha256: strings.Repeat("A", 64)}, "too long": {Repo: repo, Sha256: sha256, TimeoutS: 601}, "less than nothing": {Repo: repo, Sha256: sha256, TimeoutS: -1},
 	} {
-		if _, _, err := args.Read(ParseId); err == nil {
+		if _, _, err := args.Read(NewEvsPlaces(&EvsPlacesArgs{})); err == nil {
 			t.Errorf("%s is taken", what)
 		}
 	}
-	// a name is found as the evs tools find it
-	named := func(text string) (Id, error) { return map[string]Id{"plum": {1}}[text], nil }
-	if key, err := (&GoAppFolderArgs{Repo: "plum", Path: "apps/notes"}).Key(named); err != nil || key != GoAppKey(Id{1}, "apps/notes") {
-		t.Errorf("a repo by its name is read as %q, %v", key, err)
+	// a folder is named as the evs tools take it, but for a branch
+	for _, args := range []*GoAppFolderArgs{{Repo: "plum", Path: "apps/notes"}, {Path: "/evs/plum/apps/notes/"}, {Repo: Id{1}.String(), Path: "apps/notes"}} {
+		places := NewEvsPlaces(&EvsPlacesArgs{Names: func() (map[Id]string, error) { return map[Id]string{{1}: "plum"}, nil }})
+		if key, err := args.Key(places); err != nil || key != GoAppKey(Id{1}, "apps/notes") {
+			t.Errorf("%+v is read as %q, %v", args, key, err)
+		}
+		if _, err := (&GoAppFolderArgs{Path: "/evs/plum@draft/apps/notes"}).Key(places); !errors.Is(err, ErrGoAppRef) {
+			t.Errorf("a branch: %v", err)
+		}
 	}
 	for want, build := range map[string]*GoAppBuild{
 		"Built. sha256: " + sha256:                                      {Sha256: sha256},

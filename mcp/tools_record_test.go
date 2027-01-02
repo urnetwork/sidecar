@@ -305,12 +305,12 @@ func TestRecordAppendClaimOnAnAnnouncement(t *testing.T) {
 		{
 			result: &sidecar.RecordAppendResult{LogId: env.record.team, AnnouncementId: &announcementId, Version: 3},
 			want: mcpRecordAppendOut{
-				Log: hex.EncodeToString(env.record.team.Bytes()), AnnouncementId: hex.EncodeToString(announcementId.Bytes()), Version: 3,
+				Log: env.record.team.String(), AnnouncementId: announcementId.String(), Version: 3,
 			},
 		},
 		{
 			result: &sidecar.RecordAppendResult{Spooled: true, AnnouncementId: &announcementId, Version: 4},
-			want:   mcpRecordAppendOut{Spooled: true, AnnouncementId: hex.EncodeToString(announcementId.Bytes()), Version: 4},
+			want:   mcpRecordAppendOut{Spooled: true, AnnouncementId: announcementId.String(), Version: 4},
 		},
 	} {
 		func() {
@@ -338,14 +338,14 @@ func TestRecordAppendFilesThroughTheRecord(t *testing.T) {
 	testRecordToolData(t, env.callTool(conn, "2025-06-18", "record_append", map[string]any{
 		"kind":      "ask",
 		"action_id": actionId,
-		"targets":   []string{"agent:reviewer"},
+		"targets":   []string{"agent:reviewer", "member:" + env.runId.String()},
 		"text":      "who owns the retry path?",
 		"expires":   "2026-01-02T05:00:00Z",
 	}), out)
 	appended := env.record.appends()
 	if len(appended) != 1 || appended[0].Kind != sidecar.RecordKindAsk || appended[0].RunId == nil || *appended[0].RunId != env.runId ||
-		hex.EncodeToString(appended[0].ActionId) != actionId || appended[0].Targets[0] != "agent:reviewer" ||
-		appended[0].ExpiresMillis != 1767330000000 || out.EntryId == "" || out.Log != hex.EncodeToString(env.record.vault.Bytes()) {
+		hex.EncodeToString(appended[0].ActionId) != actionId || appended[0].Targets[0] != "agent:reviewer" || appended[0].Targets[1] != "member:"+hex.EncodeToString(env.runId.Bytes()) ||
+		appended[0].ExpiresMillis != 1767330000000 || out.EntryId == "" || out.Log != env.record.vault.String() {
 		t.Fatalf("appended %+v, out %+v", appended, out)
 	}
 	// the refused call is recorded too, as every W call is
@@ -544,8 +544,7 @@ func TestRecordQueryPageCutBeforeTheLimit(t *testing.T) {
 	}
 }
 
-// An agent asks after its request by the id its tool answered, which every outward tool writes with an id's dashes, and
-// by the id approval_status's own row has.
+// An agent asks after its request by the id its tool answered, however it writes it, and never by a part of it.
 func TestApprovalStatusTakesTheIdAnOutwardToolAnswered(t *testing.T) {
 	env := newTestRecordToolEnv(t)
 	waitingId := sidecar.NewId()
@@ -554,15 +553,15 @@ func TestApprovalStatusTakesTheIdAnOutwardToolAnswered(t *testing.T) {
 		{ApprovalId: waitingId, State: sidecar.ApprovalStatusPending, Uses: 1, Ledger: true},
 	}
 	conn := env.conn("2025-06-18")
-	for _, asked := range []string{waitingId.String(), mcpRecordHex(waitingId.Bytes())} {
+	for _, asked := range []string{waitingId.String(), mcpRecordHex(waitingId.Bytes()), strings.ToUpper(waitingId.String())} {
 		out := &mcpApprovalStatusOut{}
 		testRecordToolData(t, env.callTool(conn, "2025-06-18", "approval_status", map[string]any{"approval": asked}), out)
-		if len(out.Rows) != 1 || out.Rows[0].ApprovalId != mcpRecordHex(waitingId.Bytes()) || out.Rows[0].State != "pending" {
+		if len(out.Rows) != 1 || out.Rows[0].ApprovalId != waitingId.String() || out.Rows[0].State != "pending" {
 			t.Errorf("approval_status of %s answers %+v", asked, out.Rows)
 		}
 	}
-	for _, bad := range []string{strings.ToUpper(waitingId.String()), waitingId.String()[:35], "the first one"} {
-		wantMcpError(t, env.callTool(conn, "2025-06-18", "approval_status", map[string]any{"approval": bad}), McpCodeInvalidArguments, "32 lowercase hex")
+	for _, bad := range []string{waitingId.String()[:8], waitingId.String()[:35], "the first one"} {
+		wantMcpError(t, env.callTool(conn, "2025-06-18", "approval_status", map[string]any{"approval": bad}), McpCodeInvalidArguments, "approval takes the whole id of one, as a tool wrote it")
 	}
 }
 
@@ -596,7 +595,7 @@ func TestApprovalStatusNamesNoPersonForAnAutoDecision(t *testing.T) {
 				t.Fatalf("the automatic decision's approvers %v", row.Approvers)
 			}
 		case "device":
-			if len(row.Approvers) != 1 || row.Approvers[0] != mcpRecordHex(personId.Bytes()) {
+			if len(row.Approvers) != 1 || row.Approvers[0] != personId.String() {
 				t.Fatalf("the person's decision's approvers %v", row.Approvers)
 			}
 		default:

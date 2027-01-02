@@ -163,7 +163,7 @@ func (self *harnessAgent) checkItemUpdate(ctx context.Context, call *HarnessPiTo
 	if call.Name != AgentToolWorkItems || self.spec == nil || self.spec.programItemWindow <= 0 {
 		return nil, false
 	}
-	report, err := decodeAgentWorkUpdate(call.Name, call.Arguments, settings)
+	report, err := decodeAgentWorkUpdate(call.Name, call.workArguments(settings), settings)
 	if err != nil || report.Items == nil {
 		return nil, false
 	}

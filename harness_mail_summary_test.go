@@ -101,7 +101,7 @@ func TestHarnessMailSummaryCitedAndNot(t *testing.T) {
 	}
 	for i, message := range summary.Messages {
 		if message.Id != messages[i].Id || message.Subject != messages[i].Subject || message.Sender != messages[i].From ||
-			message.TimeMillis != messages[i].TimeMillis || message.Trust != string(MailTrustUntrusted) ||
+			ToolMillisText(int64(message.TimeMillis)) != messages[i].Time || message.Trust != string(MailTrustUntrusted) ||
 			message.Cited != slices.Contains(cited, message.Id) {
 			t.Errorf("message %d: %+v", i, message)
 		}

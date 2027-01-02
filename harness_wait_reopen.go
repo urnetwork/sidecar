@@ -242,7 +242,11 @@ func (self *harnessParkedCalls) restored(ctx context.Context, agent *harnessAgen
 		return entry
 	}
 	tool, spec, ok := agent.toolSet.tool(asked.Name)
-	args := []byte(asked.Arguments)
+	agent.readAgain(ctx, asked)
+	args, _, err := harnessJobArguments(asked)
+	if err != nil {
+		return entry
+	}
 	if ok && asked.Name == harnessToolUr {
 		command, err := agent.urInvocation(ctx, spec, args)
 		if err != nil {

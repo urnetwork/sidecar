@@ -160,6 +160,7 @@ func TestHarnessListLiveNamesTheVersion(t *testing.T) {
 	defer detach()
 	ctx := harnessCallContext(t.Context(), &HarnessCall{run: &HarnessRun{}, profile: HarnessProfileLocal, toolName: HarnessToolList})
 	result, err := (&harnessListTool{sidecar: core}).Execute(ctx, "1", []byte(`{"live":true}`), nil)
+	testHarnessAnswer(HarnessToolList, result)
 	if err != nil || !strings.Contains(result.Text, "harness ur 1.0, link up") || !strings.Contains(result.Text, "name: asked") || strings.Contains(result.Text, "builder") {
 		t.Fatalf("the live list: %+v, %v", result, err)
 	}

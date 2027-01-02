@@ -77,6 +77,9 @@ type HarnessToolSpec struct {
 	OfAgent bool
 	// Builds the tool for one Harness. An error leaves the tool out of that Harness, logged.
 	New func(harness *Harness) (HarnessTool, error)
+	// Sees each answer of the tool with its call, nil outside this package's tests, which hold them to the one form that
+	// every tool writes things in (DESIGN-COMPUTE §31.5).
+	observe func(call *HarnessCall, args []byte, result *HarnessToolResult)
 }
 
 // Every registration, by name, written only during the package's init.

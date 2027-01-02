@@ -339,8 +339,14 @@ func (self *script) readStatements(made *preparer, text string) (statements []*s
 		var parseErr error
 		statements = nil
 		for statement, err := range syntax.NewParser(syntax.Variant(syntax.LangBash)).StmtsSeq(strings.NewReader(text)) {
+			if err == nil {
+				err = functionWithoutName(statement)
+			}
 			if err != nil {
 				parseErr = err
+				break
+			}
+			if parseErr = badOperator(text, statement); parseErr != nil {
 				break
 			}
 			statements = append(statements, statement)
@@ -414,8 +420,8 @@ func repair(text string) string {
 		return `"` + strings.ReplaceAll(text, `"`, `\"`) + `"`
 	}
 	parses := func(text string) bool {
-		_, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(text), "")
-		return err == nil
+		file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(text), "")
+		return err == nil && badOperator(text, file) == nil
 	}
 	slices.SortStableFunc(reader.spans, func(x syntaxSpan, y syntaxSpan) int { return x.at - y.at })
 	done := 0
@@ -505,6 +511,19 @@ func repairReturns(text string) string {
 		}
 	}
 	return text
+}
+
+// The error of a statement that has `()a`, a function without a name. The parser takes it, as another shell does, and
+// bash doesn't. nil for any other statement.
+func functionWithoutName(statement *syntax.Stmt) error {
+	var found error
+	syntax.Walk(statement, func(node syntax.Node) bool {
+		if function, ok := node.(*syntax.FuncDecl); ok && function.Name == nil && found == nil {
+			found = syntax.ParseError{Pos: function.Pos(), Text: "a function without a name"}
+		}
+		return found == nil
+	})
+	return found
 }
 
 // A script that the parser doesn't take though bash may.

@@ -316,11 +316,11 @@ func mcpWebSearch(ctx context.Context, call *McpCall, in *mcpWebSearchIn, result
 	out := &mcpWebSearchOut{Engine: answer.Engine, PassedOver: answer.PassedOver, Text: answer.EngineText + "\n" + result.Fence(answer.Body), Results: answer.Results, PriceNanoUsd: answer.PriceNanoUsd}
 	stub, err := answer.Stub.Json()
 	if err != nil {
-		return nil, errMcpFailed
+		return nil, errMcpAnswerFailed
 	}
 	texts, err := mcpWebSearchServedTexts(result, out)
 	if err != nil {
-		return nil, errMcpFailed
+		return nil, errMcpAnswerFailed
 	}
 	// the served texts' hashes, durable before any of them returns; the payments' stub stands where they cannot be
 	if err := served.Serve(runId, texts, stub); err != nil {

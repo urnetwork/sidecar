@@ -171,6 +171,7 @@ func TestCalendarListModelFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	sidecar.ObserveHarnessToolAnswerForTest(sidecar.CalendarToolList, result)
 	listed := &sidecar.CalendarListResult{}
 	if err := json.Unmarshal(result.Details, listed); err != nil {
 		t.Fatal(err)

@@ -195,7 +195,7 @@ func (self *harnessAgent) urInvocation(ctx context.Context, spec *HarnessToolSpe
 			return nil, fmt.Errorf("Unavailable. Usage: %s", command.help())
 		}
 		remaining := words[len(prefix):]
-		data, err := command.arguments(ctx, self.harness, remaining, input.Stdin, compileHarnessToolSchema(shape), self.harness.settings.ToolRefusalByteCount)
+		data, err := command.arguments(ctx, self.harness, remaining, input.Stdin, compileHarnessToolSchema(shape).taking(command.tool), self.harness.settings.ToolRefusalByteCount)
 		if err != nil {
 			return nil, err
 		}
@@ -208,28 +208,51 @@ func (self *harnessAgent) urInvocation(ctx context.Context, spec *HarnessToolSpe
 	if help && len(lines) > 0 {
 		return &harnessUrInvocation{tool: &harnessUrTool{help: strings.Join(lines, "\n")}, spec: spec, args: args}, nil
 	}
-	if len(words) > 0 {
-		closest := ""
-		best := self.harness.settings.ToolRefusalByteCount
-		for _, command := range harnessUrCommands() {
-			prefix := strings.Fields(command.name)
-			typed := strings.Join(words[:min(len(prefix), len(words))], " ")
-			if len(typed) > len(command.name)+best {
-				continue
-			}
-			distance := harnessCommandDistance(typed, command.name)
-			if distance < best {
-				if _, _, ok := self.urTool(ctx, command); ok {
-					best = distance
-					closest = command.help()
-				}
-			}
+	return nil, errors.New(harnessUrUnknown(words, self.harness.settings.ToolRefusalByteCount, func(command harnessUrCommand) bool {
+		_, _, ok := self.urTool(ctx, command)
+		return ok
+	}))
+}
+
+// What ur answers to words that are no command of the run: the commands that begin with the same word, else the nearest
+// one, else where they are listed. Only those that the agent has are named, and nothing of the call but a word of theirs.
+func harnessUrUnknown(words []string, limit int, offered func(command harnessUrCommand) bool) string {
+	const unknown = "No such command in this run. "
+	if len(words) == 0 {
+		return unknown + "Try ur help."
+	}
+	begun, closest, best := []string{}, "", limit
+	searches := false
+	for _, command := range harnessUrCommands() {
+		prefix := strings.Fields(command.name)
+		typed := strings.Join(words[:min(len(prefix), len(words))], " ")
+		distance := best
+		if len(typed) <= len(command.name)+best {
+			distance = harnessCommandDistance(typed, command.name)
 		}
-		if closest != "" {
-			return nil, fmt.Errorf("No such command in this run. Did you mean %s?", closest)
+		begins := 1 < len(prefix) && prefix[0] == words[0]
+		if !begins && best <= distance && command.name != HarnessToolSearch || !offered(command) {
+			continue
+		}
+		searches = searches || command.name == HarnessToolSearch
+		if begins {
+			begun = append(begun, command.help())
+		}
+		if distance < best {
+			best, closest = distance, command.help()
 		}
 	}
-	return nil, errors.New("No such command in this run. Try ur help.")
+	switch {
+	case len(begun) != 0:
+		text := unknown + "ur " + words[0] + " has: " + strings.Join(begun, "; ") + "."
+		if searches && 1 < len(words) && words[1] == HarnessToolSearch {
+			text += " ur search <words> looks in files and mail."
+		}
+		return text
+	case closest != "":
+		return unknown + "Did you mean " + closest + "?"
+	}
+	return unknown + "Try ur help."
 }
 
 // The keys a call touches, a ur call's by the command it runs. A command that only reads names what it reads, so ur
@@ -296,7 +319,7 @@ func harnessUrCard(event *HarnessEvent, call *HarnessPiToolCall, commandTool str
 		var args struct {
 			Command string `json:"command"`
 		}
-		if json.Unmarshal(call.Arguments, &args) == nil {
+		if json.Unmarshal(call.readArguments(), &args) == nil {
 			event.SetField("command", args.Command)
 			event.SetField("commandTool", commandTool)
 		}
@@ -309,7 +332,7 @@ func (self *harnessAgent) toolStartEvent(ctx context.Context, call *HarnessPiToo
 	event := NewHarnessToolExecutionStartEvent(call.Id, call.Name, call.Arguments)
 	if call.Name == harnessToolUr {
 		if _, spec, ok := self.toolSet.tool(call.Name); ok {
-			if resolved, err := self.urInvocation(ctx, spec, call.Arguments); err == nil {
+			if resolved, err := self.urInvocation(ctx, spec, call.readArguments()); err == nil {
 				return harnessUrCard(event, call, resolved.spec.Name)
 			}
 		}

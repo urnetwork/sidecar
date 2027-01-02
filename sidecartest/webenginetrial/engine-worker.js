@@ -5,6 +5,7 @@
 // It is the trial's, not the product's: the product's adapter is written once the trial has passed.
 
 import {ActivationDataType, Backend, Engine, loadLiteRtLm, SamplerType, SpeculativeDecodingMode} from "@litert-lm/core";
+import {watch, watched} from "./gpu-watch.js";
 
 const chunkRetries = 2;
 const parallelChunks = 4;
@@ -25,6 +26,22 @@ for (const level of ["log", "info", "warn", "error", "debug"]) {
   console[level] = (...words) => {
     say({kind: "console", level, text: words.map(String).join(" ").slice(0, 2000)});
     written(...words);
+  };
+}
+
+// What the chip refuses and nobody asks about. In a browser LiteRT doesn't look (webgpu_oom_check.cc): a buffer that there is no memory
+// for is invalid, all that is handed over with it is dropped, and the engine goes on as if it had been computed.
+let chip = null;  // the device that the engine works on; only npm's JavaScript would name it
+let refusals = 0;
+if (self.GPUAdapter !== undefined) {
+  const request = GPUAdapter.prototype.requestDevice;
+  GPUAdapter.prototype.requestDevice = async function (...all) {
+    const device = chip = await request.apply(this, all);
+    device.addEventListener("uncapturederror", ({error}) => {
+      refusals++;
+      say({kind: "refused", name: error.constructor.name, text: error.message.slice(0, 500)});
+    });
+    return device;
   };
 }
 
@@ -156,33 +173,43 @@ async function download({api, sha256: name, indexSha256, stopAfter = Infinity}) 
   return {before, fetched, again, whole, chunkCount: done.length, milliseconds: performance.now() - start};
 }
 
-const modelFile = async (name) => (await (await modelFolder()).getFileHandle(name + ".part")).getFile();
+// Our own JavaScript takes the open file, and the engine reads the rows of its tables from it for as long as it lives; npm's
+// takes the file and loads it whole. A browser without modes (Safari) opens it for this Worker alone.
+let openModel = null;
+async function modelFile(name) {
+  const file = await (await modelFolder()).getFileHandle(name + ".part");
+  return OWN_JAVASCRIPT ? openModel = await file.createSyncAccessHandle({mode: "read-only"}) : file.getFile();
+}
+const closeModel = () => { openModel?.close(); openModel = null; };
 
 // ---- the engine
 
 const drafterModes = {off: SpeculativeDecodingMode.OFF, on: SpeculativeDecodingMode.ON, adaptive: SpeculativeDecodingMode.ADAPTIVE};
 
-async function load({sha256: name, tokens, drafter = "off", backend, activations}) {
-  const model = await modelFile(name);
+async function load({sha256: name, tokens, drafter = "off", backend, activations, sampler, turns}) {
+  const model = await modelFile(name), byteCount = OWN_JAVASCRIPT ? model.getSize() : model.size;
   const start = performance.now();
   engine = await Engine.create({
     model, maxNumTokens: tokens, benchmarkEnabled: true, modelCache: false,
     ...(backend && {backend: Backend[backend]}), ...(activations && {activationDataType: ActivationDataType[activations]}),
-    speculativeDecodingConfig: {mode: drafterModes[drafter]},
+    ...(sampler && {samplerBackend: Backend[sampler]}),
+    speculativeDecodingConfig: {mode: drafterModes[drafter]}, ...(turns && {turns}),
   });
+  if (turns && engine.turns === undefined) throw new Error("this build of the engine answers one conversation at a time");
   const settled = engine.settings;
-  return {milliseconds: performance.now() - start, byteCount: model.size, heap: wasmHeap(),
+  return {milliseconds: performance.now() - start, byteCount, ownJavaScript: OWN_JAVASCRIPT, heap: wasmHeap(),
     backend: Object.entries(Backend).find(([, value]) => value === settled.backend)?.[0], tokens: settled.maxNumTokens, activations: settled.activationDataType};
 }
 
 // k: 1 beside GREEDY, since 0.21.0 samples with the model's own k otherwise (LiteRT-LM #5293)
-async function create({key, system, tools, messages, read = true, most = 256, drafter}) {
+async function create({key, system, tools, messages, read = true, most = 256, drafter, group, priority, template}) {
   const start = performance.now();
-  conversations.set(key, await engine.createConversation({
+  conversations.set(key, await (engine.turns ?? engine).createConversation({
     ...(system && {systemMessage: system}), ...(tools && {tools, automaticToolCalling: false, enableConstrainedDecoding: true}),
-    ...(messages && {initialMessages: messages}),
+    ...(messages && {initialMessages: messages}), ...(template !== undefined && {promptTemplate: template}),
     prefillPrefaceOnInit: read, thinkingConfig: {enableThinking: false},
     sessionConfig: {samplerParams: {type: SamplerType.GREEDY, k: 1}, maxOutputTokens: most,
+      ...(group !== undefined && {group}), ...(priority !== undefined && {priority}),
       ...(drafter && {speculativeDecodingConfig: {mode: drafterModes[drafter]}})},
   }));
   return {milliseconds: performance.now() - start, tokens: await conversations.get(key).getTokenCount()};
@@ -190,12 +217,17 @@ async function create({key, system, tools, messages, read = true, most = 256, dr
 
 const textOf = (content) => typeof content === "string" ? content : (content ?? []).map((part) => part.text ?? "").join("");
 
+// An answer is whole once the chip is through with all that was handed over for it: what it refused has been told by then, in the order in
+// which it was asked. So `doubtful` is known before anybody takes the answer, and holds for every later one of this engine; settled is what
+// the wait costs.
 async function send({key, message, cancelAfter, loseAfter}) {
   const start = performance.now();
   const answer = {role: "assistant", content: "", tool_calls: []};
-  let first, count = 0, last = start, longest = 0;
+  let first, count = 0, reading = 0, last = start, longest = 0;
   for await (const chunk of conversations.get(key).sendMessageStream(message)) {
     const now = performance.now();
+    // a sign of life while the message is read, from conversations that take turns
+    if (chunk.executor_stats && !chunk.finish_reason && !textOf(chunk.content) && !chunk.tool_calls?.length) { reading++; continue; }
     if (chunk.finish_reason) { answer.finish_reason = chunk.finish_reason; answer.stats = chunk.executor_stats; continue; }
     if (first === undefined) first = now - start; else longest = Math.max(longest, now - last);
     last = now;
@@ -204,9 +236,24 @@ async function send({key, message, cancelAfter, loseAfter}) {
     answer.tool_calls.push(...(chunk.tool_calls ?? []));
     say({kind: "chunk", key, count});
     if (count === cancelAfter) conversations.get(key).cancel();
-    if (count === loseAfter) engine.webGpuDevice.destroy();
+    if (count === loseAfter) chip.destroy();
   }
-  return {answer, first, chunks: count, longestPause: longest, milliseconds: performance.now() - start};
+  const milliseconds = performance.now() - start;
+  await chip.queue.onSubmittedWorkDone();
+  return {answer, first, chunks: count, reading, longestPause: longest, milliseconds, settled: performance.now() - start - milliseconds, ...(refusals !== 0 && {doubtful: true})};
+}
+
+// The score of each token of a reply that is given. Only our own build of the engine can say it, and npm's JavaScript doesn't know
+// of it, so this asks the program itself.
+async function scores({prompt, reply}) {
+  const session = await engine.createSession({applyPromptTemplateInSession: false});
+  try {
+    await session.runPrefill([prompt]);
+    if (session.session.runTextScoring === undefined) throw new Error("this build of the engine gives no scores");
+    const given = await session.session.runTextScoring(reply);
+    if (given instanceof Error) throw given;
+    return {scores: given};
+  } finally { await session.close(); }
 }
 
 async function clone({key, to}) {
@@ -237,20 +284,56 @@ async function kept() {
     buckets: await navigator.storageBuckets?.keys(), locks: (await navigator.locks?.query())?.held.map(({name}) => name), usage: (await navigator.storage.estimate()).usage};
 }
 
+// From here on the chip gives no buffer of that size or more for what stays on it: what the engine gets is invalid, as it is where memory
+// is missing. A buffer that the processor reads or writes isn't touched: the engine hears of that one by itself, since it can't be mapped.
+let starved;
+function starve({atLeast}) {
+  const make = GPUDevice.prototype.createBuffer, mapped = GPUBufferUsage.MAP_READ | GPUBufferUsage.MAP_WRITE;
+  starved = {count: 0, bytes: 0};
+  GPUDevice.prototype.createBuffer = function (wanted) {
+    if (wanted.size < atLeast || wanted.usage & mapped || wanted.mappedAtCreation) return make.call(this, wanted);
+    starved.count++; starved.bytes += wanted.size;
+    // a bit that WebGPU doesn't know makes it invalid, and it still names the uses that were asked for
+    return make.call(this, {size: wanted.size, usage: wanted.usage | 1 << 15});
+  };
+  return {};
+}
+
+// Who answers the device's error scopes, in which an engine asks after each step whether the chip refused any of it: the GPU's process as
+// always, or this Worker at once, as if nothing was refused. The engine does the same but for that one way. Gives how many were asked for
+// since the last time.
+let scopes;
+function answerScopes({here}) {
+  if (scopes === undefined) {
+    scopes = {asked: 0};
+    const push = GPUDevice.prototype.pushErrorScope, pop = GPUDevice.prototype.popErrorScope;
+    GPUDevice.prototype.pushErrorScope = function (filter) { if (!scopes.here) push.call(this, filter); };
+    GPUDevice.prototype.popErrorScope = function () { scopes.asked++; return scopes.here ? Promise.resolve(null) : pop.call(this); };
+  }
+  const {asked} = scopes;
+  Object.assign(scopes, {asked: 0, here});
+  return {asked};
+}
+
 const operations = {
-  probe, control, runtime, download, load, create, send, clone, close, kept,
+  answerScopes, starve, starved: () => starved, probe, control, runtime, download, load, create, send, scores, clone, close, kept,
   cancel: ({key}) => { conversations.get(key).cancel(); return {}; },
   tokens: async ({key}) => ({tokens: await conversations.get(key).getTokenCount()}),
   benchmark: ({key}) => conversations.get(key).getBenchmarkInfo(),
   heap: () => ({heap: wasmHeap()}),
+  watch: () => { watch(); return {}; },
+  watched: () => watched() ?? {},
   unload: async () => {
     for (const key of [...conversations.keys()]) await close({key});
     await engine.close();
     engine = null;
+    closeModel();
     return {};
   },
   forget: async () => { await (await modelRoot()).removeEntry("models", {recursive: true}); return {}; },
 };
+
+Error.stackTraceLimit = 50;  // Chromium keeps 10: too few to see who waited for the chip and through what
 
 addEventListener("message", ({data, ports}) => {
   if (data !== "port" || port !== null) return;
@@ -259,7 +342,7 @@ addEventListener("message", ({data, ports}) => {
     try {
       port.postMessage({id, result: await operations[op](args ?? {})});
     } catch (error) {
-      port.postMessage({id, error: {name: error?.name, code: error?.code, message: String(error?.message ?? error), stack: String(error?.stack ?? "").slice(0, 1500)}});
+      port.postMessage({id, error: {name: error?.name, code: error?.code, message: String(error?.message ?? error), stack: String(error?.stack ?? "").slice(0, 6000)}});
     }
   };
   port.start();

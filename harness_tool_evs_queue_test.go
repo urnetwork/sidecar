@@ -44,7 +44,7 @@ func TestHarnessEvsWriteQueuesWhileTheHolderIsAway(t *testing.T) {
 	}
 	read := &harnessEvsReadOut{}
 	harnessDesignTestEnvelope(t, result, read)
-	if read.State != "queued" || read.QueueId != first.QueueId || read.Version != 0 || read.TimeMillis != 0 || !world.run.Tainted() {
+	if read.State != "queued" || read.QueueId != first.QueueId || read.Version != 0 || read.Time != "" || !world.run.Tainted() {
 		t.Fatalf("the queued write reads back as %+v, tainted %t", read, world.run.Tainted())
 	}
 

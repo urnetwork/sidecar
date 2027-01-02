@@ -136,7 +136,7 @@ func mcpServiceError(err error) error {
 	}
 	switch {
 	case errors.Is(err, sidecar.ErrServiceToolArgs):
-		return errMcpServiceArguments
+		return mcpRefusalSaid(err, errMcpServiceArguments)
 	case errors.Is(err, sidecar.ErrHumanInputUnavailable):
 		return NewMcpError(McpCodeUnavailable, err.Error(), false)
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
@@ -255,7 +255,7 @@ func addConnectionsTools(catalog *McpCatalog) {
 		}
 		listed := &sidecar.ServiceConnectionsList{}
 		if err := json.Unmarshal(answer.Details, listed); err != nil {
-			return nil, errMcpFailed
+			return nil, errMcpAnswerFailed
 		}
 		return listed, nil
 	})

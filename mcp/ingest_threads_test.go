@@ -197,6 +197,30 @@ func TestThreadFileSaysWhenItsSessionBegan(t *testing.T) {
 	if result, err := testToolHandle(t, NewDaemonMcpCatalog(env.server, nil), call, sidecar.HarnessToolThreadFile, arguments); err != nil || result.IsError {
 		t.Fatalf("thread_file answered %+v: %v", result, err)
 	}
+	// a filing that can't stand says why, and one from no session of a harness says what is missing (SKL-19)
+	for _, c := range []struct {
+		filing mcpThreadFiling
+		want   string
+	}{
+		{filing: mcpThreadFiling{Kind: "task", Title: "t", Why: "w", Next: "n"}, want: "nothing was filed: a thread's kind is question or work"},
+		{filing: mcpThreadFiling{Kind: "work", Title: " ", Why: "w", Next: "n"}, want: "nothing was filed: a thread needs a title and a why"},
+		{filing: mcpThreadFiling{Kind: "work", Title: "t", Why: "w", Next: "n", Where: &mcpThreadWhere{Repository: "/etc"}},
+			want: "nothing was filed: where.repository takes a folder of this session's own, or is left out"},
+	} {
+		arguments, err := json.Marshal(&mcpThreadFile{Threads: []mcpThreadFiling{c.filing}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = testToolHandle(t, NewDaemonMcpCatalog(env.server, nil), call, sidecar.HarnessToolThreadFile, arguments)
+		if err == nil || !strings.HasSuffix(err.Error(), c.want) {
+			t.Errorf("thread_file of %+v answered %v, not %q", c.filing, err, c.want)
+		}
+	}
+	alone := env.call(env.server.newSession(claude.RelayHello("builder")))
+	alone.Network, alone.RunId = call.Network, sidecar.NewId()
+	if _, err := testToolHandle(t, NewDaemonMcpCatalog(env.server, nil), alone, sidecar.HarnessToolThreadsList, nil); err == nil || !strings.HasSuffix(err.Error(), errMcpThreadsFolder.Message) {
+		t.Errorf("a session whose folder isn't recorded is answered %v", err)
+	}
 	for _, c := range []struct {
 		version *sidecar.ThreadVersion
 		kept    bool

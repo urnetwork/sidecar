@@ -204,7 +204,7 @@ func (self *AgentsTools) promptElsewhere(ctx context.Context, caller *AgentsTool
 	if err != nil {
 		return nil, err
 	}
-	return self.promptAnswer(ctx, caller, sent, false), nil
+	return self.shown(ctx, self.promptAnswer(ctx, caller, sent, false)), nil
 }
 
 // What a prompt to an agent elsewhere answers the caller: what became of it there (see the file header's answer row).

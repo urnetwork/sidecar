@@ -43,6 +43,15 @@ func (self *fakeCall) text(name string, otherwise string) string {
 	return otherwise
 }
 
+// The file of the notes that a call names, as the evs tools answer it.
+func fakePath(call *fakeCall, otherwise string) string {
+	path := call.text("path", otherwise)
+	if strings.HasPrefix(path, "/evs") {
+		return path
+	}
+	return strings.TrimSuffix("/evs/notes/"+path, "/")
+}
+
 func (self *fakeCall) ago(age time.Duration) time.Time {
 	return self.now.Add(-age).UTC().Truncate(time.Second)
 }
@@ -101,7 +110,7 @@ func fakeId(number int) string {
 	return fmt.Sprintf("019a0000-0000-7000-8000-%012d", number)
 }
 
-// The same id where the release writes one without its dashes.
+// Thirty-two digits for what isn't an id of one thing, and as a grant's.
 func fakeHex(number int) string {
 	return strings.ReplaceAll(fakeId(number), "-", "")
 }
@@ -128,7 +137,7 @@ func fakeWaits(source string, state string, more fakeObject) *toolFake {
 // A message an agent sent.
 func fakeSent(kind string, to func(call *fakeCall) string) *toolFake {
 	return &toolFake{source: "agents", trust: mcp.McpTrustOwn, data: func(call *fakeCall) fakeObject {
-		return fakeObject{"id": fakeId(fakeMessage), "thread": call.text("thread", fakeId(fakeThread)), "repo": fakeId(fakeAgents), "seq": 4, "kind": kind, "to": to(call)}
+		return fakeObject{"id": fakeId(fakeMessage), "thread": call.text("thread", fakeId(fakeThread)), "repo": "id:" + fakeId(fakeAgents), "seq": 4, "kind": kind, "to": to(call)}
 	}}
 }
 
@@ -150,7 +159,7 @@ func fakeCounts(confirmed int, repos int) fakeObject {
 
 // One session's work, as a search over the agents shows it.
 func fakeAgentGroup(call *fakeCall) fakeObject {
-	return fakeObject{"key": fakeHex(fakeAgent), "agent_label": fakeAgentN, "agent_id": fakeHex(fakeAgent), "device": fakeId(fakeLaptop), "member": fakeId(fakeSam),
+	return fakeObject{"key": fakeHex(fakeAgent), "agent_label": fakeAgentN, "agent_id": fakeId(fakeAgent), "device": fakeId(fakeLaptop), "member": fakeId(fakeSam),
 		"trust": "own", "active": false, "last_activity": call.stamp(21 * time.Minute), "hit_count": 1, "runs": fakeList{
 			fakeObject{"run_id": fakeId(fakeRun), "title": "tidy the plum page", "started": call.stamp(26 * time.Hour), "ended": call.stamp(25 * time.Hour)}}}
 }
@@ -191,7 +200,7 @@ var toolFakes = map[string]*toolFake{
 	}},
 	"agent_inbox": {source: "agents", trust: mcp.McpTrustMember, data: func(call *fakeCall) fakeObject {
 		return fakeObject{"untrusted": false, "messages": fakeList{
-			fakeObject{"thread": fakeId(fakeThread), "repo": fakeId(fakeAgents), "id": fakeId(fakeMessage), "seq": 3, "kind": "message", "from": fakeAgentN,
+			fakeObject{"thread": fakeId(fakeThread), "repo": "id:" + fakeId(fakeAgents), "id": fakeId(fakeMessage), "seq": 3, "kind": "message", "from": fakeAgentN,
 				"trust": "member_run", "from_verified": true, "to": "*", "subject": "plum", "body": "The styles are done. The page still needs its pictures.",
 				"created": call.stamp(25 * time.Hour), "taints": false}}}
 	}},
@@ -199,7 +208,7 @@ var toolFakes = map[string]*toolFake{
 		return fakeObject{"agents": fakeList{fakeAgentCard(call)}, "untrusted_withheld": 0, "untrusted": false}
 	}},
 	"agent_register": {source: "agents", trust: mcp.McpTrustOwn, data: func(call *fakeCall) fakeObject {
-		return fakeObject{"name": call.text("name", "sam-plum"), "agents_repo": fakeId(fakeAgents)}
+		return fakeObject{"name": call.text("name", "sam-plum"), "agents_repo": "id:" + fakeId(fakeAgents)}
 	}},
 	"agent_send": fakeSent("message", func(call *fakeCall) string { return call.text("to", fakeAgentN) }),
 	"agent_summary": {source: "agents", trust: mcp.McpTrustOwn, data: func(*fakeCall) fakeObject {
@@ -207,9 +216,9 @@ var toolFakes = map[string]*toolFake{
 	}},
 	"approval_status": {source: "record:approvals", trust: mcp.McpTrustOwn, data: func(call *fakeCall) fakeObject {
 		return fakeObject{"rows": fakeList{
-			fakeObject{"approval_id": fakeHex(fakeApproval), "run_id": fakeHex(fakeRun), "state": "spent", "used_count": 1, "uses": 1,
-				"channels": fakeList{"app"}, "approver_member_ids": fakeList{fakeHex(fakeSam)}, "not_after": call.stamp(24 * time.Hour), "ledger": true},
-			fakeObject{"approval_id": fakeHex(fakeEarlierApproval), "run_id": fakeHex(fakeEarlierRun), "state": "expired", "used_count": 0, "uses": 1,
+			fakeObject{"approval_id": fakeId(fakeApproval), "run_id": fakeId(fakeRun), "state": "spent", "used_count": 1, "uses": 1,
+				"channels": fakeList{"app"}, "approver_member_ids": fakeList{fakeId(fakeSam)}, "not_after": call.stamp(24 * time.Hour), "ledger": true},
+			fakeObject{"approval_id": fakeId(fakeEarlierApproval), "run_id": fakeId(fakeEarlierRun), "state": "expired", "used_count": 0, "uses": 1,
 				"channels": fakeList{}, "approver_member_ids": fakeList{}, "not_after": call.stamp(3 * fakeDay), "ledger": true}}}
 	}},
 	"bridge_close": {source: "bridge:close", trust: mcp.McpTrustOwn, data: func(*fakeCall) fakeObject {
@@ -252,15 +261,15 @@ var toolFakes = map[string]*toolFake{
 	"directory_list": {source: "directory:announcements", trust: mcp.McpTrustMember, data: func(call *fakeCall) fakeObject {
 		return fakeObject{"announcements": fakeList{
 			fakeObject{"announcement_id": fakeId(fakeEntry), "kind": "worker", "version": 3, "display": "active", "sidecar_id": fakeId(fakeOffice), "member_id": fakeId(fakeInes),
-				"tainted": false, "renewed_millis": call.ago(time.Hour).UnixMilli(), "expires_millis": call.ago(-23 * time.Hour).UnixMilli(), "requests": "open",
+				"tainted": false, "renewed_time": call.stamp(time.Hour), "expires": call.stamp(-23 * time.Hour), "requests": "open",
 				"identifier_trust": "member", "identifiers": fakeObject{"name": "office"}, "untrusted_withheld": 0}},
 			"untrusted_withheld": 0, "coverage": fakeObject{"cards_version": 12, "sequence": 40, "stream_count": 2}}
 	}},
 	"directory_request": fakeWaits("directory:request", "state", nil),
 	"directory_requests": {source: "directory:requests", trust: mcp.McpTrustMember, data: func(call *fakeCall) fakeObject {
 		return fakeObject{"untrusted_withheld": 1, "requests": fakeList{
-			fakeObject{"request_id": fakeId(fakeEarlierEntry), "requester_sidecar_id": fakeId(fakeOffice), "state": "approved", "target_kind": "repo", "target": fakeId(fakeNotes),
-				"subject": fakeId(fakeInes), "subject_is_member": true, "access": "reader", "not_after_millis": call.ago(4 * fakeDay).UnixMilli(), "filed_by": "person",
+			fakeObject{"request_id": fakeId(fakeEarlierEntry), "requester_sidecar_id": fakeId(fakeOffice), "state": "approved", "target_kind": "repo", "target": "notes",
+				"subject": fakeId(fakeInes), "subject_is_member": true, "access": "reader", "not_after": call.stamp(4 * fakeDay), "filed_by": "person",
 				"tainted": false, "mine": false, "decidable": false, "untrusted_withheld": 1}}}
 	}},
 	"dns_delete": fakeWaits("dns:records", "status", nil),
@@ -286,40 +295,44 @@ var toolFakes = map[string]*toolFake{
 	"enclave_stop": {source: "enclave", trust: mcp.McpTrustOwn, data: func(*fakeCall) fakeObject {
 		return fakeObject{"requested": true}
 	}},
-	"evs_delete": fakeWaits("evs:"+fakeId(fakeNotes), "status", nil),
-	"evs_drop_preview": {source: "evs:" + fakeId(fakeNotes), trust: mcp.McpTrustOwn, data: func(*fakeCall) fakeObject {
-		return fakeObject{"preview_id": fakeHex(fakePreview), "versions": 2, "frees_bytes": 148, "shared_bytes": 0, "inline_bytes": 148, "young": 0, "list_match": true}
+	"evs_delete": fakeWaits("evs:"+fakeId(fakeNotes), "status", fakeObject{"repo": "notes", "path": "/evs/notes/todo.md"}),
+	"evs_drop_preview": {source: "evs:" + fakeId(fakeNotes), trust: mcp.McpTrustOwn, data: func(call *fakeCall) fakeObject {
+		return fakeObject{"repo": "notes", "path": fakePath(call, "todo.md"), "preview_id": fakeId(fakePreview), "versions": 2, "frees_bytes": 148, "shared_bytes": 0, "inline_bytes": 148, "young": 0, "list_match": true}
 	}},
-	"evs_find": {source: "evs:find", trust: mcp.McpTrustMember, data: func(*fakeCall) fakeObject {
-		return fakeObject{"files": fakeList{fakeObject{"path": "notes/todo.md", "kind": "file", "why": "the name holds the words", "changed_seconds": 93600},
-			fakeObject{"path": "notes/trip.md", "kind": "file", "why": "the text holds the words", "changed_seconds": 777600}}}
+	"evs_find": {source: "evs:find", trust: mcp.McpTrustMember, data: func(call *fakeCall) fakeObject {
+		return fakeObject{"files": fakeList{fakeObject{"path": "/evs/notes/todo.md", "kind": "file", "why": "the name holds the words", "time": call.stamp(26 * time.Hour)},
+			fakeObject{"path": "/evs/notes/trip.md", "kind": "file", "why": "the text holds the words", "time": call.stamp(9 * fakeDay)}}}
 	}},
 	"evs_history": {source: "evs:" + fakeId(fakeNotes), trust: mcp.McpTrustMember, data: func(call *fakeCall) fakeObject {
 		version := func(number int, age time.Duration) fakeObject {
 			return fakeObject{"version": number, "commit_version": 20 + number, "push_id": fakeId(fakePush), "signer_id": fakeId(fakeLaptop),
-				"time_millis": call.ago(age).UnixMilli(), "versioning": "on", "state": "kept"}
+				"time": call.stamp(age), "versioning": "on", "state": "kept"}
 		}
-		return fakeObject{"path": call.text("path", "todo.md"), "head_version": 24, "versions": fakeList{version(fakeTodoVersion, 26*time.Hour), version(2, 6*fakeDay)}}
+		return fakeObject{"repo": "notes", "path": fakePath(call, "todo.md"), "repo_version": 24, "versions": fakeList{version(fakeTodoVersion, 26*time.Hour), version(2, 6*fakeDay)}}
 	}},
 	"evs_list": {source: "evs:" + fakeId(fakeNotes), trust: mcp.McpTrustMember, data: func(call *fakeCall) fakeObject {
-		return fakeObject{"path": call.text("path", ""), "head_version": 24, "entries": fakeList{
+		return fakeObject{"repo": "notes", "path": fakePath(call, ""), "repo_version": 24, "entries": fakeList{
 			fakeObject{"name": "todo.md", "kind": "file", "versioning": "on"}, fakeObject{"name": "trip.md", "kind": "file", "versioning": "on"}}}
 	}},
 	"evs_read": {source: "evs:" + fakeId(fakeNotes), trust: mcp.McpTrustMember, data: func(call *fakeCall) fakeObject {
-		return fakeObject{"path": call.text("path", "todo.md"), "version": fakeTodoVersion, "commit_version": 23, "signer_id": fakeId(fakeLaptop),
-			"time_millis": call.ago(26 * time.Hour).UnixMilli(), "size": len(fakeTodo), "encoding": "utf-8", "content": fakeTodo, "versioning": "on", "state": "kept"}
+		return fakeObject{"repo": "notes", "path": fakePath(call, "todo.md"), "version": fakeTodoVersion, "commit_version": 23, "signer_id": fakeId(fakeLaptop),
+			"time": call.stamp(26 * time.Hour), "size": len(fakeTodo), "encoding": "utf-8", "content": fakeTodo, "versioning": "on", "state": "kept"}
 	}},
 	"evs_repos": {source: "evs:repos", trust: mcp.McpTrustOwn, data: func(*fakeCall) fakeObject {
 		return fakeObject{"repos": fakeList{
-			fakeObject{"repo_id": fakeId(fakeProject), "kind": "general", "write": true, "url": "ur://plum-home/id:" + fakeId(fakeProject), "ref_mode": "git"},
-			fakeObject{"repo_id": fakeId(fakeNotes), "kind": "vault", "write": true, "url": "ur://plum-home/id:" + fakeId(fakeNotes), "ref_mode": "file"}},
+			fakeObject{"repo": "plum", "path": "/evs/plum", "id": fakeId(fakeProject), "kind": "general", "write": true, "url": "ur://plum-home/id:" + fakeId(fakeProject), "ref_mode": "git"},
+			fakeObject{"repo": "notes", "path": "/evs/notes", "id": fakeId(fakeNotes), "kind": "vault", "write": true, "url": "ur://plum-home/id:" + fakeId(fakeNotes), "ref_mode": "file"}},
 			"store": fakeObject{"mode": "hosted", "reachable": true, "queued": 0, "full": false}}
 	}},
-	"evs_rg": {source: "evs:rg", trust: mcp.McpTrustMember, data: func(*fakeCall) fakeObject {
-		return fakeObject{"text": "notes/todo.md:1:- order lamp oil\n", "exit_code": 0}
+	// the skills of these runs are read by skill_read, and nobody here wrote one of their own
+	"skill_find": {source: "skills", trust: mcp.McpTrustOwn, data: func(*fakeCall) fakeObject {
+		return fakeObject{"text": "No skill fits. Go on without one."}
 	}},
-	"evs_write": {source: "evs:" + fakeId(fakeNotes), trust: mcp.McpTrustOwn, data: func(*fakeCall) fakeObject {
-		return fakeObject{"status": "written", "version": fakeTodoVersion + 1, "push_id": fakeId(fakePush)}
+	"evs_rg": {source: "evs:rg", trust: mcp.McpTrustMember, data: func(*fakeCall) fakeObject {
+		return fakeObject{"text": "/evs/notes/todo.md:1:- order lamp oil\n", "exit_code": 0}
+	}},
+	"evs_write": {source: "evs:" + fakeId(fakeNotes), trust: mcp.McpTrustOwn, data: func(call *fakeCall) fakeObject {
+		return fakeObject{"status": "written", "repo": "notes", "path": fakePath(call, "todo.md"), "version": fakeTodoVersion + 1, "push_id": fakeId(fakePush)}
 	}},
 	"go_build": {source: "goapp", trust: mcp.McpTrustOwn, data: func(*fakeCall) fakeObject {
 		return fakeObject{"text": "Built. sha256: " + fakeGoAppSha256, "sha256": fakeGoAppSha256}
@@ -362,8 +375,8 @@ var toolFakes = map[string]*toolFake{
 	}},
 	"mail_list": {source: "mail:" + fakeId(fakeMailbox), trust: mcp.McpTrustUntrusted, data: func(call *fakeCall) fakeObject {
 		message := func(id int, age time.Duration, from string, subject string, snippet string, seen bool) fakeObject {
-			return fakeObject{"id": call.ago(age).Format("200601") + "/" + fakeId(id), "repo": fakeId(fakeMailbox), "address": call.fence("sam@" + fakeApex),
-				"time_millis": call.ago(age).UnixMilli(), "from": call.fence(from), "subject": call.fence(subject), "snippet": call.fence(snippet), "size": 2140,
+			return fakeObject{"id": call.ago(age).Format("200601") + "/" + fakeId(id), "repo": "id:" + fakeId(fakeMailbox), "address": call.fence("sam@" + fakeApex),
+				"time": call.stamp(age), "from": call.fence(from), "subject": call.fence(subject), "snippet": call.fence(snippet), "size": 2140,
 				"attachment_count": 0, "seen": seen, "flagged": false, "spam": false, "labels": fakeList{}, "trust": "untrusted", "tls_label": "validated"}
 		}
 		return fakeObject{"unreadable": 0, "messages": fakeList{
@@ -375,49 +388,49 @@ var toolFakes = map[string]*toolFake{
 		header := func(name string, value string) fakeObject {
 			return fakeObject{"name": name, "value": call.fence(value)}
 		}
-		return fakeObject{"id": call.text("id", call.ago(14*time.Hour).Format("200601")+"/"+fakeId(fakeMail)), "repo": fakeId(fakeMailbox), "address": call.fence("sam@" + fakeApex),
-			"time_millis": call.ago(14 * time.Hour).UnixMilli(), "headers": fakeList{header("From", "Ines <ines@plum.example>"), header("To", "sam@"+fakeApex), header("Subject", "Saturday")},
+		return fakeObject{"id": call.text("id", call.ago(14*time.Hour).Format("200601")+"/"+fakeId(fakeMail)), "repo": "id:" + fakeId(fakeMailbox), "address": call.fence("sam@" + fakeApex),
+			"time": call.stamp(14 * time.Hour), "headers": fakeList{header("From", "Ines <ines@plum.example>"), header("To", "sam@"+fakeApex), header("Subject", "Saturday")},
 			"text": call.fence(text), "attachments": fakeList{}, "attachment_count": 0, "seen": true, "flagged": false, "spam": false, "labels": fakeList{}, "trust": "untrusted",
 			"tls_label": "validated", "tls_statement": "The last hop to this network used a validated certificate.", "start": 0, "total_chars": len(text)}
 	}},
 	"mail_send": fakeWaits("mail:send", "status", fakeObject{"recipients": fakeList{}, "sent_copy": false}),
 	"record_append": {source: "record:append", trust: mcp.McpTrustOwn, data: func(*fakeCall) fakeObject {
-		return fakeObject{"entry_id": fakeHex(fakeEntry), "log": "device/" + fakeId(fakeLaptop)}
+		return fakeObject{"entry_id": fakeId(fakeEntry), "log": "device/" + fakeId(fakeLaptop)}
 	}},
 	"record_query": {source: "record:device/" + fakeId(fakeLaptop), trust: mcp.McpTrustOwn, data: func(call *fakeCall) fakeObject {
 		row := func(entry int, kind string, run int, age time.Duration, body fakeObject) fakeObject {
-			return fakeObject{"entry_id": fakeHex(entry), "log": "device/" + fakeId(fakeLaptop), "kind": kind, "time": call.stamp(age), "writer": fakeHex(fakeLaptop),
-				"agent_id": fakeHex(fakeAgent), "agent_label": fakeAgentN, "run_id": fakeHex(run), "source": "observed", "tainted": false, "trust": "own", "state": "verified", "body": body}
+			return fakeObject{"entry_id": fakeId(entry), "log": "device/" + fakeId(fakeLaptop), "kind": kind, "time": call.stamp(age), "writer": fakeId(fakeLaptop),
+				"agent_id": fakeId(fakeAgent), "agent_label": fakeAgentN, "run_id": fakeId(run), "source": "observed", "tainted": false, "trust": "own", "state": "verified", "body": body}
 		}
 		return fakeObject{"untrusted_withheld": 0, "rows": fakeList{
 			row(fakeEntry, "change", fakeRun, 25*time.Hour, fakeObject{"path": "plum/style.css", "operation": "write"}),
-			row(fakeEarlierEntry, "approval_use", fakeEarlierRun, 3*fakeDay, fakeObject{"approval_id": fakeHex(fakeApproval), "tool": "mail_send"})}}
+			row(fakeEarlierEntry, "approval_use", fakeEarlierRun, 3*fakeDay, fakeObject{"approval_id": fakeId(fakeApproval), "tool": "mail_send"})}}
 	}},
 	"run_coverage": {source: "record:coverage", trust: mcp.McpTrustOwn, data: func(call *fakeCall) fakeObject {
-		return fakeObject{"rows": fakeList{fakeObject{"run_id": fakeHex(fakeRun), "log": "device/" + fakeId(fakeLaptop), "harness": "ur", "sources": fakeList{"observed"}, "gaps": fakeList{},
+		return fakeObject{"rows": fakeList{fakeObject{"run_id": fakeId(fakeRun), "log": "device/" + fakeId(fakeLaptop), "harness": "ur", "sources": fakeList{"observed"}, "gaps": fakeList{},
 			"first_seq": 1, "last_seq": 38, "ended": true, "time": call.stamp(25 * time.Hour), "trust": "own"}}}
 	}},
 	"run_restore": {source: "restore:" + fakeId(fakeRun), trust: mcp.McpTrustOwn, data: func(*fakeCall) fakeObject {
-		return fakeObject{"status": "preview", "preview_id": fakeHex(fakePreview), "restored": fakeList{}, "conflicts": fakeList{}, "diff": fakeList{
+		return fakeObject{"status": "preview", "preview_id": fakeId(fakePreview), "restored": fakeList{}, "conflicts": fakeList{}, "diff": fakeList{
 			fakeObject{"path": "style.css", "from": fakeObject{"kind": "file", "mode": "100644", "size": 812}, "to": fakeObject{"kind": "file", "mode": "100644", "size": 640}}}}
 	}},
 	"search": {source: "search", trust: mcp.McpTrustOwn, data: func(call *fakeCall) fakeObject {
 		return fakeObject{"hits": fakeList{
-			fakeObject{"hit_id": fakeHex(fakeNotes), "repo_id": fakeId(fakeNotes), "network": "plum-home", "doc": fakeObject{"type": "file", "key": fakeHex(fakeNotes)}, "version": fakeTodoVersion,
+			fakeObject{"hit_id": fakeHex(fakeNotes), "repo": "notes", "path": "/evs/notes/todo.md", "network": "plum-home", "doc": fakeObject{"type": "file", "key": fakeId(fakeNotes)}, "version": fakeTodoVersion,
 				"time": call.stamp(26 * time.Hour), "match": "possible", "partition": "current", "trust": "own", "source": "index", "fields": fakeObject{"path": "todo.md"},
-				"snippet": "- order lamp oil", "open": fakeObject{"tool": "evs_read", "arguments": fakeObject{"repo": fakeId(fakeNotes), "path": "todo.md"}}}},
-			"coverage": fakeList{fakeObject{"repo_id": fakeId(fakeNotes), "indexed_through": 24, "state": "searched"}}, "counts": fakeCounts(0, 2),
+				"snippet": "- order lamp oil", "open": fakeObject{"tool": "evs_read", "arguments": fakeObject{"path": "/evs/notes/todo.md", "version": fakeTodoVersion}}}},
+			"coverage": fakeList{fakeObject{"repo": "notes", "indexed_through": 24, "state": "searched"}}, "counts": fakeCounts(0, 2),
 			"status": fakeObject{"complete": true, "tainted": false, "trust": "own", "metered_bytes": 0}}
 	}},
 	"search_agents": {source: "search_agents", trust: mcp.McpTrustOwn, data: func(call *fakeCall) fakeObject {
-		return fakeObject{"groups": fakeList{fakeAgentGroup(call)}, "coverage": fakeList{fakeObject{"repo_id": fakeId(fakeAgents), "indexed_through": 24, "state": "searched"}},
+		return fakeObject{"groups": fakeList{fakeAgentGroup(call)}, "coverage": fakeList{fakeObject{"repo": "id:" + fakeId(fakeAgents), "indexed_through": 24, "state": "searched"}},
 			"counts": fakeCounts(1, 2), "complete": true, "tainted": false, "trust": "own"}
 	}},
 	"search_status": {source: "search_status", trust: mcp.McpTrustOwn, data: func(*fakeCall) fakeObject {
-		repo := func(id int) fakeObject {
-			return fakeObject{"repo_id": fakeId(id), "index_on": true, "format_supported": true, "all_cached_bytes": 40960, "all_missing_bytes": 0, "uncovered": 0}
+		repo := func(name string) fakeObject {
+			return fakeObject{"repo": name, "index_on": true, "format_supported": true, "all_cached_bytes": 40960, "all_missing_bytes": 0, "uncovered": 0}
 		}
-		return fakeObject{"repos": fakeList{repo(fakeProject), repo(fakeNotes)}}
+		return fakeObject{"repos": fakeList{repo("plum"), repo("notes")}}
 	}},
 	"service_call": {source: "service", trust: mcp.McpTrustUntrusted, data: func(call *fakeCall) fakeObject {
 		if method := strings.ToUpper(call.text("method", "GET")); method != "GET" && method != "HEAD" {
@@ -437,11 +450,11 @@ var toolFakes = map[string]*toolFake{
 	}},
 	"support_list": {source: "support:urnetwork", trust: mcp.McpTrustOwn, data: func(call *fakeCall) fakeObject {
 		return fakeObject{"items": fakeList{fakeObject{"entry": fakeId(fakeSupport), "status": "received", "final": false, "senders": fakeList{fakeAgentN}, "messages": 1, "replies": 0,
-			"unread_replies": 0, "first_ms": call.ago(3 * fakeDay).UnixMilli(), "updated_ms": call.ago(3 * fakeDay).UnixMilli()}}}
+			"unread_replies": 0, "first_time": call.stamp(3 * fakeDay), "time": call.stamp(3 * fakeDay)}}}
 	}},
 	"support_read": {source: "support:urnetwork", trust: mcp.McpTrustOwn, data: func(call *fakeCall) fakeObject {
 		return fakeObject{"entry": call.text("entry", fakeId(fakeSupport)), "status": "received", "final": false, "messages": fakeList{
-			fakeObject{"seq": 1, "from": fakeAgentN, "text": "A file name with a space in it isn't shown whole in the list.", "at_ms": call.ago(3 * fakeDay).UnixMilli(), "reply": false}}}
+			fakeObject{"seq": 1, "from": fakeAgentN, "text": "A file name with a space in it isn't shown whole in the list.", "time": call.stamp(3 * fakeDay), "reply": false}}}
 	}},
 	"support_send": {source: "support:urnetwork", trust: mcp.McpTrustOwn, data: func(*fakeCall) fakeObject {
 		return fakeObject{"outcome": fakePending, "client_ref": fakeId(fakeMessage), "approval_id": fakeId(fakeWaiting)}
@@ -460,10 +473,10 @@ var toolFakes = map[string]*toolFake{
 			fakeObject{"member_id": fakeId(fakeInes), "role": "member", "devices": fakeList{device(fakeOffice)}}}}
 	}},
 	"thread_file": {source: "open threads", trust: mcp.McpTrustOwn, data: func(*fakeCall) fakeObject {
-		return fakeObject{"threads": fakeList{fakeHex(fakeThread)}}
+		return fakeObject{"threads": fakeList{fakeId(fakeThread)}}
 	}},
 	"threads_list": {source: "open threads", trust: mcp.McpTrustUntrusted, data: func(*fakeCall) fakeObject {
-		return fakeObject{"threads": fakeList{fakeHex(fakeThread) + " | work | The plum page still needs its pictures | next: ask for them | where: plum | age: 1d | source: agent"}}
+		return fakeObject{"threads": fakeList{fakeId(fakeThread) + " | work | The plum page still needs its pictures | next: ask for them | where: plum | age: 1d | source: agent"}}
 	}},
 	"tls_publish": fakeWaits("tls:publish", "status", fakeObject{"serving": false}),
 	"tls_unpublish": {source: "tls:unpublish", trust: mcp.McpTrustOwn, data: func(*fakeCall) fakeObject {

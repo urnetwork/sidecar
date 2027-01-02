@@ -181,7 +181,7 @@ func TestHarnessEvsReposUrlAndMode(t *testing.T) {
 		return remotes
 	}
 	row := func(repoId Id, kind string, write bool, url string, mode string) string {
-		text := `{"repo_id":"` + repoId.String() + `","kind":"` + kind + `","write":` + strconv.FormatBool(write)
+		text := `{"repo":"id:` + repoId.String() + `","path":"/evs/id:` + repoId.String() + `","id":"` + repoId.String() + `","kind":"` + kind + `","write":` + strconv.FormatBool(write)
 		if url != "" {
 			text += `,"url":"` + url + `"`
 		}
@@ -221,7 +221,7 @@ func TestHarnessEvsReposUrlAndMode(t *testing.T) {
 			row(fileId, "general", false, url(fileId), mode(fileId)),
 			row(noMainId, "general", true, url(noMainId), ""),
 			row(configId, "config", true, "", ""),
-			`{"repo_id":"` + secretId.String() + `","kind":"secret","write":false,"locked":true}`,
+			`{"repo":"id:` + secretId.String() + `","id":"` + secretId.String() + `","kind":"secret","write":false,"locked":true}`,
 		}
 		if len(out.Repos) != len(want) || strings.Contains(result.Text, unreadableId.String()) {
 			t.Fatalf("evs_repos for %q: %s", name, result.Text)

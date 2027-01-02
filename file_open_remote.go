@@ -113,8 +113,11 @@ func (self *Sidecar) nameFileSession(host string, agentId Id) {
 
 // Leads a file of an attached agent's to the agent's host. A repo's file is the same from every host, and stays here.
 func (self *Sidecar) fileHostArgs(args FileOpenArgs) FileOpenArgs {
+	if args.Host == "" {
+		args.Path = self.fileAddress(context.Background(), args.Path)
+	}
 	id, err := ParseId(args.AgentId)
-	if err != nil || args.Host != "" || args.Node != "" || strings.HasPrefix(args.Path, "ur://") {
+	if err != nil || args.Host != "" || args.Node != "" || strings.HasPrefix(args.Path, gitRemoteScheme) {
 		return args
 	}
 	registry := self.editors()

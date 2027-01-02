@@ -25,11 +25,11 @@ import (
 )
 
 const (
-	harnessGoBuildSchema = `{"type":"object","properties":{"repo":{"type":"string","description":"The repo's name or id"},` +
-		`"path":{"type":"string","description":"The folder in it, left out for its root"}},"required":["repo"],"additionalProperties":false}`
-	harnessGoRunSchema = `{"type":"object","properties":{"repo":{"type":"string","description":"The repo's name or id"},` +
-		`"path":{"type":"string","description":"The folder in it, left out for its root"},"sha256":{"type":"string","description":"The file's, from go_build"},` +
-		`"timeout_s":{"type":"integer","minimum":1,"maximum":600}},"required":["repo","sha256"],"additionalProperties":false}`
+	harnessGoBuildSchema = `{"type":"object","properties":{"repo":{"type":"string","description":"The repo's name or id."},` +
+		`"path":{"type":"string","description":"The folder, as /evs/<repo>/<path> or inside repo; empty for its root."}},"additionalProperties":false}`
+	harnessGoRunSchema = `{"type":"object","properties":{"repo":{"type":"string","description":"The repo's name or id."},` +
+		`"path":{"type":"string","description":"The folder, as /evs/<repo>/<path> or inside repo; empty for its root."},"sha256":{"type":"string","description":"The file's, from go_build"},` +
+		`"timeout_s":{"type":"integer","minimum":1,"maximum":600}},"required":["sha256"],"additionalProperties":false}`
 )
 
 var (
@@ -42,9 +42,9 @@ type harnessGoAppTool struct {
 	name string
 	// what outputs are cut to
 	settings *HarnessSettings
-	// knows the repos' names
-	network harnessDesignNetwork
-	apps    func() (*GoApps, error)
+	// what the calls name, nil where nothing has a name
+	places func(ctx context.Context) *EvsPlaces
+	apps   func() (*GoApps, error)
 }
 
 // Registers both.
@@ -58,7 +58,9 @@ func init() {
 				if harness == nil || harness.settings == nil {
 					return nil, errors.New("a Go app's tool needs the Harness's settings")
 				}
-				return &harnessGoAppTool{name: name, settings: harness.settings, network: harness.network, apps: func() (*GoApps, error) {
+				return &harnessGoAppTool{name: name, settings: harness.settings, places: func(ctx context.Context) *EvsPlaces {
+					return harnessPlacesOf(ctx, harness.network, harness.clock.Now())
+				}, apps: func() (*GoApps, error) {
 					network, ok := harness.network.(*harnessSidecarNetwork)
 					if !ok || network == nil || network.sidecar == nil {
 						return nil, errHarnessGoAppUnavailable
@@ -120,14 +122,17 @@ func (self *harnessGoAppTool) Execute(ctx context.Context, callId string, args [
 	if !apps.ServesAgents() {
 		return nil, errHarnessGoAppUnavailable
 	}
-	named := func(text string) (Id, error) { return harnessEvsRepoId(ctx, self.network, text) }
+	places := NewEvsPlaces(&EvsPlacesArgs{})
+	if self.places != nil {
+		places = self.places(ctx)
+	}
 	text := ""
 	if self.name == HarnessToolGoBuild {
 		in := &GoAppFolderArgs{}
 		if err := harnessToolArgs(args, in); err != nil {
 			return nil, err
 		}
-		key, err := in.Key(named)
+		key, err := in.Key(places)
 		if err != nil {
 			return nil, err
 		}
@@ -141,7 +146,7 @@ func (self *harnessGoAppTool) Execute(ctx context.Context, callId string, args [
 		if err := harnessToolArgs(args, in); err != nil {
 			return nil, err
 		}
-		key, timeout, err := in.Read(named)
+		key, timeout, err := in.Read(places)
 		if err != nil {
 			return nil, err
 		}

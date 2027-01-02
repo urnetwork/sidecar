@@ -9,7 +9,7 @@ import (
 
 // Ignore files leave files out of a GNU search as they do for rg, so the description says so (DESIGN-COMPUTE §32.4's
 // risks: "the tool's description says so; rg --no-ignore searches them").
-const harnessGnuGrepDescription = "Search workspace and readable ur:// paths. Give pattern with the other Pi search fields, or give " +
+const harnessGnuGrepDescription = "Search the workspace and the network's files, at /evs/<repo>/<path>. Give pattern with the other Pi search fields, or give " +
 	"args alone: GNU grep's arguments as an array, without the program name. GNU grep requires a path. " +
 	"Unlike GNU grep, it skips files that .gitignore, .ignore and .rgignore rules exclude; rg --no-ignore searches them."
 

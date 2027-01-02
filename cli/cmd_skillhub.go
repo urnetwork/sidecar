@@ -56,7 +56,7 @@ func runUrSkillhub(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		if reply.Absent {
 			// the first look brings the library, which stays then
 			fmt.Fprintln(cli.stderr, "Getting SkillHub's library, about 50 MB. It stays on this device until ur skillhub delete.")
-			if err := cli.callDaemon(ctx, sidecar.DaemonMethodSkillsUpdate, &sidecar.DaemonSkillsLibraryParams{Network: network}, false, &sidecar.SkillsView{}); err != nil {
+			if err := cli.awaitDaemon(ctx, sidecar.DaemonMethodSkillsUpdate, &sidecar.DaemonSkillsLibraryParams{Network: network}, false, &sidecar.SkillsView{}); err != nil {
 				return err
 			}
 			reply = &sidecar.DaemonSkillsFindReply{}

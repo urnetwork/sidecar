@@ -3,6 +3,10 @@
 //
 //   node standin.mjs ["&cases=context,traces"]
 //   node standin.mjs "&cases=digits&faulty"       a stand-in that doubles digits in long texts as #3913 has it: digits has to FAIL
+//   node standin.mjs "&cases=drafter&faulty"      with the drafter on, its seventh copy fails as in #5301: drafter has to say so
+//   node standin.mjs "&cases=waiting&faulty"      a stand-in that gives one conversation another's text: waiting has to say so
+//   node standin.mjs "&cases=checked&faulty"      an engine that doesn't ask the chip: checked has to say so
+//   node standin.mjs "&cases=anew&faulty"         a conversation that goes on has read less than one that is opened anew: anew has to say so
 
 import {readFileSync} from "node:fs";
 
@@ -34,14 +38,19 @@ globalThis.Worker = class {
   control() { this.say({kind: "violation", directive: "connect-src"}); return {fetch: true, eval: true, importScripts: true}; }
   runtime() { return {instantiatedOurs: true}; }
   download({stopAfter = Infinity}) { const before = part.size; let fetched = 0; for (let n = 0; n < 143 && fetched < stopAfter; n++) if (!part.has(n)) { part.add(n); fetched++; } const again = damaged ? 0 : 1; damaged = true; return {before, fetched, again, whole: part.size === 143, chunkCount: 143}; }
-  load({activations}) { this.lost = false; this.whole = activations === "FLOAT32"; return {milliseconds: 5, heap: 1}; }
-  create({key, system = "", messages = []}) { this.talks.set(key, {system, said: messages.map(({content}) => content)}); return {milliseconds: 1, tokens: system.split(" ").length}; }
-  clone({key, to}) { const t = this.talks.get(key); if (!t) throw new Error("no conversation " + key); this.talks.set(to, {system: t.system, said: [...t.said]}); return {}; }
+  load({activations, drafter}) { this.lost = false; this.drafter = drafter; this.copies = 0; this.whole = activations === "FLOAT32"; return {milliseconds: 5, heap: 1}; }
+  create({key, system = "", messages = []}) { this.talks.set(key, {system, said: messages.map(({content}) => content)}); return {milliseconds: 1, tokens: system.split(" ").length + 60}; }
+  scores({reply}) { return {scores: reply.trim().split(/\s+/).map(() => -1)}; }
+  clone({key, to}) { const t = this.talks.get(key); if (!t) throw new Error("no conversation " + key); if (query.includes("&faulty") && this.drafter === "on" && ++this.copies === 7) throw new Error("Cannot auto-resize tensor"); this.talks.set(to, {system: t.system, said: [...t.said]}); return {}; }
   close({key}) { if (!this.talks.delete(key)) throw new Error("no conversation " + key); return {}; }
   cancel({key}) { this.talks.get(key).cut = true; return {}; }
-  tokens() { return {tokens: 1}; }
+  tokens({key}) { return {tokens: query.includes("&faulty") && key === "kept" ? 1 : 2}; }
   copy(text, line) { const value = text.match(line)[1]; return query.includes("&faulty") && !this.whole && 2048 < text.split(" ").length ? value.replace(/(\d)$/, "$1$1") : value; }
   benchmark() { return {lastDecodeTokensPerSecond: 50}; }
+  heap() { return {heap: 1}; }
+  watch() { return {}; }
+  answerScopes() { return {asked: query.includes("&faulty") ? 0 : 3 * 256}; }
+  watched() { return query.includes("&watch") ? {aliveBytes: 2 ** 30 + this.talks.size * 2 ** 28} : {}; }
   unload() { this.talks.clear(); return {}; }
   forget() { return {}; }
   kept() { return {files: [], databases: [], caches: [], buckets: []}; }
@@ -57,9 +66,9 @@ globalThis.Worker = class {
     }
     let answer = {content: "ok", tool_calls: []};
     if (byAsk.has(text)) answer = answerOf(byAsk.get(text));
-    else if (message.role === "tool") answer = answerOf(byResult.get(text));
+    else if (byResult.has(text)) answer = answerOf(byResult.get(text));
     else if (text.includes("my boat called")) answer.content = all.match(/heliotrope-\d+/)?.[0] ?? "none";
-    else if (text.includes("What is my secret word")) answer.content = all.match(/zinnia-\d+/g)?.at(-1) ?? "none";
+    else if (text.includes("What is my secret word")) answer.content = (query.includes("&faulty") && key === "agent0" && this.talks.has("agent1") ? this.talks.get("agent1").system : all).match(/zinnia-\d+/g)?.at(-1) ?? "none";
     else if (text.includes("17 and 25")) answer.content = "42";
     else if (text.includes("the payment id")) answer.content = this.copy(all, /Payment id: (\S+)/);
     else if (text.includes("the amount due")) answer.content = this.copy(all, /Amount due: (\S+)/);

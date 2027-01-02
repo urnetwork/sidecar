@@ -1,12 +1,9 @@
 //go:build !ios_extension && !sidecar_http
 
-// The Harness first-write rule and the Work plan content it requires (DESIGN-COMPUTE §33.6).
+// The Harness first-write rule (DESIGN-COMPUTE §33.6). What the plan has to say is harnessFirstPlanMissing's.
 package sidecar
 
-import (
-	"errors"
-	"strings"
-)
+import "errors"
 
 // The strong prompt's paragraph on the person's intent (§33.6) and on what a final message says (§33.10). The first-write
 // rule holds without it, but refuses only a plan that says nothing, never one that repeats the prompt.
@@ -32,10 +29,4 @@ func harnessCheckWriteWithoutIntent(dispatched *inferDispatchedCall, tier string
 		return nil
 	}
 	return errHarnessIntentPlanRequired
-}
-
-// Checks the content of an accepted native Work plan. The caller proves that
-// its receipt committed on the current prompt before using this result.
-func harnessWorkPlanHasIntent(goal string, intent *agentWorkIntent) bool {
-	return intent != nil && strings.TrimSpace(goal) != "" && strings.TrimSpace(intent.Done) != ""
 }

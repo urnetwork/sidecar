@@ -86,3 +86,72 @@ func TestToolErrorAfterALockSaysTheKeychainIsLocked(t *testing.T) {
 		}
 	}
 }
+
+// SKL-19. A failure that nobody can explain says where the call stood and whether to send it again: a read may be, once,
+// and a write only after a look at what stands. Its words are constant.
+func TestToolFailureSaysWhetherToTryAgain(t *testing.T) {
+	const again = "Nothing was changed: send the same call once more"
+	const look = "A part of it may be done: read what stands before you send it again"
+	cause := errors.New("a private name")
+	for _, c := range []struct {
+		err       error
+		tier      McpTier
+		starts    string
+		advice    string
+		retryable bool
+	}{
+		{err: cause, tier: McpTierRead, starts: "the tool failed. ", advice: again, retryable: true},
+		{err: cause, tier: McpTierWrite, starts: "the tool failed. ", advice: look},
+		{err: cause, tier: McpTierOutward, starts: "the tool failed. ", advice: look},
+		{err: errMcpAnswerFailed, tier: McpTierRead, starts: "the tool failed at writing its answer. ", advice: again, retryable: true},
+		{err: errMcpAnswerFailed, tier: McpTierWrite, starts: "the tool failed at writing its answer. ", advice: look},
+		{err: errMcpReasonSecret, tier: McpTierRead, starts: "the tool failed, and its reason holds a credential", advice: again, retryable: true},
+	} {
+		answer := mcpTierError(c.err, c.tier)
+		if code, retryable := mcpErrorCode(t, answer); code != McpCodeFailed || retryable != c.retryable {
+			t.Errorf("%v of tier %d answers %d, retryable %t", c.err, c.tier, code, retryable)
+		}
+		if text := answer.Error(); !strings.Contains(text, c.starts) || !strings.Contains(text, c.advice) || strings.Contains(text, "private name") {
+			t.Errorf("%v of tier %d reads %q", c.err, c.tier, text)
+		}
+	}
+	// what is explained already keeps its own words
+	if answer := mcpTierError(errMcpLocked, McpTierWrite); strings.Contains(answer.Error(), look) {
+		t.Errorf("a lock reads %q", answer)
+	}
+	env := newTestToolEnv(t)
+	wantMcpError(t, env.callTool(env.conn("2025-06-18"), "2025-06-18", "test_fail", map[string]any{"text": "a private name"}), McpCodeFailed, again)
+}
+
+// SKL-19. A refused argument is named with what it takes, never with its value.
+func TestToolRefusalNamesTheArgument(t *testing.T) {
+	const given = "0123-not-an-id"
+	for want, err := range map[string]error{
+		"since: a time is like 2026-12-29T15:12:00Z": func() error {
+			_, err := mcpRecordTime(given, false)
+			return mcpRefusalNaming(err, errMcpRecordArgument, "since", sidecar.ToolTakesTime)
+		}(),
+		"member takes an id as a tool wrote it": func() error {
+			_, err := mcpIdFilter(given)
+			return mcpRefusalNaming(err, errMcpTeamFilter, "member", sidecar.ToolTakesId)
+		}(),
+		"cursor takes an earlier page's next_cursor": func() error {
+			_, _, _, err := mcpDirectoryPage(given, 3, DefaultMcpDirectorySettings())
+			return err
+		}(),
+		"untrusted takes include, or is left out": func() error { _, err := mcpDirectoryInclude(given); return err }(),
+		"repos: no repository has this name or id: evs_repos lists them": func() error {
+			_, err := mcpSearchAccess(&McpCall{}, []string{given})
+			return err
+		}(),
+	} {
+		answer := mcpWireError(err)
+		if code, _ := mcpErrorCode(t, answer); code != McpCodeInvalidArguments || !strings.HasSuffix(answer.Error(), want) {
+			t.Errorf("answered %d %q, not %q", code, answer, want)
+		}
+	}
+	// another error is not reworded
+	if err := mcpRefusalNaming(errMcpLocked, errMcpRecordArgument, "since", sidecar.ToolTakesTime); err != errMcpLocked {
+		t.Errorf("a lock was reworded: %v", err)
+	}
+}

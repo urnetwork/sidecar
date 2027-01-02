@@ -19,4 +19,9 @@ export const limits = {
   secondsToRecover: 30,          // after a cancel: the next right answer from the saved messages
   secondsToNoticeLoss: 5,
   quietSeconds: 30,              // with no event is a failed engine, as the design has it
+  drafterCopies: 60,             // no limit: how many copies the drafter is asked with, which is only written down
 };
+
+// The same with no limit of time or speed: what passes these alone was missed by time, on a computer that did other work
+export const limitsButTime = {...limits, secondsToLoad: Infinity, tokensASecond: 0, secondsToFirstWord: Infinity, keptOpeningShare: Infinity,
+  secondsToCancel: Infinity, secondsToRecover: Infinity, secondsToNoticeLoss: Infinity};

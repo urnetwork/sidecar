@@ -77,6 +77,13 @@ func harnessLiftThread(thread uintptr) func() {
 	}
 }
 
+// Takes the calling thread back to QOS_CLASS_DEFAULT.
+func harnessRaiseThread() {
+	if set := harnessDarwinQos(); set != nil {
+		set(0x15, 0)
+	}
+}
+
 // QOS_CLASS_UTILITY and QOS_CLASS_BACKGROUND from the system QoS ABI.
 func harnessInstallPriority(priority harnessWorkPriority) {
 	if set := harnessDarwinQos(); set != nil {

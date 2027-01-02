@@ -9656,3 +9656,26 @@ These answer questions that building and running the tests of INTEGRATION.md's s
 1717. **Does what an agent asks of the person's agent on another device or cloud computer start a turn there?**
     - Answer: Yes, where the person started the session that asks: "Have the agent in build1 run the tests and tell me" are the owner's own words (CO-23), and without this they did nothing where that agent was idle. The asking session is untainted and on a device of the person's, which the receiving core reads from the signed push. Such a turn counts against the wake limits, isn't the person's word and approves nothing. The prompt goes through the agent's inbox alone: the command over the management link isn't built in this release. Every other message of an agent waits for the next turn. Amends 1477. DESIGN-COMPUTE.md §7.10 and §20.7 carry it.
     - Taken by the lead, 2026-12-30.
+
+1718. **Does `ur tun` get a helper, so that `ur` needs no special rights?**
+    - Question: the owner's, 2026-12-29: “I have one question, how does tun ask for root privilieges to install the tun device?” It didn't ask: opening a tunnel takes root on macOS, CAP_NET_ADMIN on Linux and an administrator on Windows, and ur's daemon runs as the person. Offered was “a small helper that asks once”.
+    - Answer: “ok let's go the helper direction. `ur setup` can just preinstall the helper also”. §17.11.1 is its design, and DESIGN-COMPUTE.md §38.7 has it in `ur setup`.
+    - Statement: the owner's own answer, 2026-12-29.
+
+1719. **Does all internet traffic through `ur tun`'s root helper need a yes of its own?**
+    - Question: the helper runs as root and opens ur's tunnel. Should a network that sends all internet traffic of the computer through its exits need a second yes, apart from installing the helper? Recommended was yes.
+    - Answer: “No, one yes covers all”. The one question at the installation says that the tunnel can carry all internet traffic of the computer, other accounts' too.
+    - Statement: the owner's own answer, 2026-12-29.
+
+1720. **Does the whole first release of `ur` wait for the review of `ur tun`'s root helper, and who reviews it?**
+    - Question: the helper runs as root, so it should be reviewed before it ships. Recommended was that each system's helper comes after its own review and no release waits. Asked next was who should review it, about 1,100 lines for the Mac now, then roughly 700 for Linux and 1,300 for Windows.
+    - Answer: “Yes, wait for the review”, and then “we will review in house”.
+    - Statement: the owner's own answer, 2026-12-29.
+
+1721. **Is `ur tun`'s root helper ever replaced without a password?**
+    - Answer: No, by our release signatures alone it isn't. It comes along where ur's own update runs as root anyway. Elsewhere the person is asked once more, and only when the helper itself must change.
+    - Taken by the lead as recommended, 2026-12-29.
+
+1722. **Does the Windows helper of `ur tun` bring `wintun.dll`?**
+    - Answer: Yes, the pinned one, once counsel has read its license. Until then a person fetches it, as owner decision 222 has it, and no release waits for counsel.
+    - Taken by the lead as recommended, 2026-12-29.

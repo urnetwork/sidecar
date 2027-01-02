@@ -217,7 +217,9 @@ type SearchLeftOut struct {
 	Text bool `json:"text,omitempty"`
 	// Mail received before this time wasn't searched, or not all of it, ms since the epoch: the search stopped at its
 	// bound. 0 where none was left out for its age.
-	BeforeMillis int64 `json:"before_ms,omitempty"`
+	BeforeMillis int64 `json:"before_ms,omitempty" tool:"-"`
+	// The same as every tool writes a time, in a tool's answer alone.
+	Before string `json:"before,omitempty"`
 	// Some mail couldn't be read.
 	Unread bool `json:"unread,omitempty"`
 }

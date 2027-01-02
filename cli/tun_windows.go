@@ -995,7 +995,7 @@ func (self *urTunWindowsInterface) SetExits(exits bool) (bool, error) {
 		// before the halves, so no lookup of a carved address meets one: IPv6's go by the IPv6 default route, so a host
 		// with none, whose IPv6 halves may stay off, takes none
 		_ = self.setHostRoutesWithLock(urTunWindowsHostRoutes(self.carvedAddrs, table, adapters, self.luid, self.routes,
-			self.hostRoutes))
+			self.hostRoutes), table)
 		for _, half := range urTunExitsHalves() {
 			if slices.Contains(self.exitsHalves, half) {
 				continue
@@ -1054,7 +1054,7 @@ func (self *urTunWindowsInterface) SetCarved(addresses []netip.Addr) error {
 	self.carvedAddrs = carvedAddrs
 	ipv4, ipv6 := self.halvesWithLock(true), self.halvesWithLock(false)
 	if !ipv4 && !ipv6 {
-		return self.setHostRoutesWithLock(nil)
+		return self.setHostRoutesWithLock(nil, nil)
 	}
 	if len(carvedAddrs) == 0 && len(self.hostRoutes) == 0 {
 		return nil
@@ -1069,12 +1069,12 @@ func (self *urTunWindowsInterface) SetCarved(addresses []netip.Addr) error {
 		return fmt.Errorf("the routes did not read (%v)", err)
 	}
 	return self.setHostRoutesWithLock(urTunStandingHostRoutes(
-		urTunWindowsHostRoutes(carvedAddrs, table, adapters, self.luid, self.routes, self.hostRoutes), ipv4, ipv6))
+		urTunWindowsHostRoutes(carvedAddrs, table, adapters, self.luid, self.routes, self.hostRoutes), ipv4, ipv6), table)
 }
 
-// Sets the host routes to wanted (urTunSetHostRoutes): none for nil. Answers what would not go on or come off, kept as
-// it is for the next call.
-func (self *urTunWindowsInterface) setHostRoutesWithLock(wanted []urTunHostRoute) error {
+// Sets the host routes to wanted (urTunSetHostRoutes): none for nil. table is the routes wanted was made from, nil where
+// wanted only leaves some out. Answers what would not go on or come off, kept as it is for the next call.
+func (self *urTunWindowsInterface) setHostRoutesWithLock(wanted []urTunHostRoute, table []urTunWindowsRoute) error {
 	ipHelper := self.system.ipHelper
 	var err error
 	self.hostRoutes, err = urTunSetHostRoutes(self.hostRoutes, wanted, &urTunHostRouteCalls{
@@ -1090,6 +1090,11 @@ func (self *urTunWindowsInterface) setHostRoutesWithLock(wanted []urTunHostRoute
 		gone: func(err error) bool {
 			return errors.Is(err, windows.ERROR_NOT_FOUND)
 		},
+		there: func(hostRoute urTunHostRoute) bool {
+			return table == nil || slices.ContainsFunc(table, func(held urTunWindowsRoute) bool {
+				return held.dst.IsSingleIP() && held.dst.Addr() == hostRoute.address && held.luid == hostRoute.link
+			})
+		},
 	})
 	return err
 }
@@ -1101,7 +1106,7 @@ func (self *urTunWindowsInterface) setHostRoutesWithLock(wanted []urTunHostRoute
 func (self *urTunWindowsInterface) clearExitsWithLock() error {
 	clearErr := self.clearHalvesWithLock(self.exitsHalves)
 	clearErr = errors.Join(clearErr, self.setHostRoutesWithLock(urTunStandingHostRoutes(self.hostRoutes,
-		self.halvesWithLock(true), self.halvesWithLock(false))))
+		self.halvesWithLock(true), self.halvesWithLock(false)), nil))
 	if self.exitsBound && len(self.exitsHalves) == 0 {
 		self.system.setEgressInterface(0, 0)
 		self.exitsBound, self.boundIndex4, self.boundIndex6 = false, 0, 0
@@ -1168,7 +1173,7 @@ func (self *urTunWindowsInterface) Close() error {
 		closeErr = errors.Join(closeErr, self.device.Close())
 		// no half outlives the adapter, so none of these is needed after it
 		self.exitsHalves = nil
-		closeErr = errors.Join(closeErr, self.setHostRoutesWithLock(nil))
+		closeErr = errors.Join(closeErr, self.setHostRoutesWithLock(nil, nil))
 	}()
 	<-self.eventsDone
 	return closeErr

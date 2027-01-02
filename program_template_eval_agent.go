@@ -472,7 +472,7 @@ func (self *templateEvalAttempt) read(agent *harnessAgent) uint64 {
 		fmt.Fprintf(words, "%s: %s\n", message.Role(), message.Text())
 		for _, call := range message.ToolCalls() {
 			arguments := struct{ Command string }{}
-			if json.Unmarshal(call.Arguments, &arguments) == nil && arguments.Command != "" {
+			if json.Unmarshal(call.recordedArguments(), &arguments) == nil && arguments.Command != "" {
 				fmt.Fprintf(words, "$ %s\n", arguments.Command)
 			}
 		}

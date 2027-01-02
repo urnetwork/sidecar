@@ -15,7 +15,6 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
-	"time"
 
 	"github.com/docopt/docopt-go"
 
@@ -119,7 +118,7 @@ func printUrRepos(cli *urCli, view *sidecar.GitRepositoriesView, asJson bool) er
 	for _, repository := range view.Repositories {
 		name := repository.Name
 		if name == "" {
-			name = repository.RepoId.String()
+			name = "id:" + repository.RepoId.String()
 		}
 		fields := []string{name}
 		if repository.Address != "" {
@@ -129,7 +128,7 @@ func printUrRepos(cli *urCli, view *sidecar.GitRepositoriesView, asJson bool) er
 			fields = append(fields, notes)
 		}
 		if 0 < repository.MadeMs {
-			fields = append(fields, time.UnixMilli(repository.MadeMs).Local().Format("2006-01-02"))
+			fields = append(fields, sidecar.ToolMillisText(repository.MadeMs))
 		}
 		cli.printf("%s\n", sidecar.HarnessSanitizeLine(strings.Join(fields, "  ")))
 	}

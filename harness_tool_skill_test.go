@@ -96,7 +96,11 @@ func testDispatchSkillRead(t *testing.T, args *HarnessArgs, profile HarnessProfi
 	run := newHarnessTestRun(t, runs, nil)
 	return func(args string) (*harnessToolCallResult, error) {
 		call := NewHarnessCall(&HarnessCallArgs{Run: run, Profile: profile, ToolName: HarnessToolSkillRead})
-		return harnessRunToolCall(t.Context(), call, spec, tool, []byte(args), nil)
+		ran, err := harnessRunToolCall(t.Context(), call, spec, tool, []byte(args), nil)
+		if err == nil {
+			testHarnessAnswer(HarnessToolSkillRead, ran.result)
+		}
+		return ran, err
 	}
 }
 

@@ -24,7 +24,13 @@ export function broken(answer, {tools, marks}) {
   if (callsOf(answer).length === 0 && textOf(answer).trim() === "") return "empty";
 }
 
-const holds = (text, word) => text.toLowerCase().includes(word.toLowerCase());
+// a name counts with or without its capitals, everywhere
+export const holds = (text, word) => text.toLowerCase().includes(word.toLowerCase());
+
+// An answer in words says a number only where that is the whole number: 425 and 42.5 aren't 42. A number in letters counts where the
+// question's list of right words has it, as "three" beside "3".
+export const says = (text, word) => /^\d+$/.test(word)
+  ? (text.match(/(?<![A-Za-z0-9])(?:(?<!\d\s*)-)?\d+(?:[.,:]\d+)*(?![A-Za-z0-9])/g) ?? []).includes(word) : holds(text, word);
 
 function fits(want, have) {
   if (!isObject(want)) return want === have;
@@ -35,7 +41,7 @@ function fits(want, have) {
 }
 
 export function right(want, answer) {
-  if (want.words !== undefined) return callsOf(answer).length === 0 && want.words.some((word) => holds(textOf(answer), word));
+  if (want.words !== undefined) return callsOf(answer).length === 0 && want.words.some((word) => says(textOf(answer), word));
   const left = [...want.calls];
   for (const [name, values] of callsOf(answer)) {
     const found = left.findIndex((call) => call.name === name && isObject(values)

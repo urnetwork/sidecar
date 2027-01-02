@@ -272,7 +272,7 @@ func (self *urFileEditor) askNumber(ctx context.Context, question string, count 
 // enrollment, membership in the names index and current access.
 func (self *urFileEditor) selectFile(ctx context.Context, cwd, words string) (*sidecar.FileCard, error) {
 	candidate := words
-	uri := strings.HasPrefix(words, "ur://")
+	uri := strings.HasPrefix(words, urUrlScheme) || words == "/evs" || strings.HasPrefix(words, "/evs/")
 	if !uri && self.host == "" {
 		if !filepath.IsAbs(candidate) {
 			candidate = filepath.Join(cwd, words)

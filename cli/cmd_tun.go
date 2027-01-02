@@ -14,6 +14,8 @@
 //	                                          from then on, kept by the daemon and planned again at once on a tun
 //	                                          already up, with no restart; it yields to an app's bridge
 //	ur tun down                               ends it, removing its routes
+//	ur tun helper [install | remove]          the root helper that opens the tun for a daemon that runs as the person
+//	                                          (cmd_tun_helper.go); ur tun offers it where it is missing
 //	ur tun ip [<ip> | auto] [--network=<name>]
 //	                                          shows this host's overlay address and the block, or claims an address in
 //	                                          the block's lower /17, which BridgeFiler.ClaimAddress files for a
@@ -80,6 +82,9 @@ func init() {
 		usage: strings.Join([]string{
 			"  ur tun [--network=<name>] [--default-egress=<on_off>] [--route-local=<on_off>]",
 			"  ur tun down",
+			"  ur tun helper",
+			"  ur tun helper install [--for=<account>] [--yes] [--dry-run]",
+			"  ur tun helper remove [--for=<account>] [--yes] [--dry-run]",
 			"  ur tun ip [<ip> | auto] [--device=<device>] [--network=<name>]",
 		}, "\n"),
 		summary: "carry the network's private addresses through an OS tun (Linux, macOS, Windows)",
@@ -351,6 +356,8 @@ func runUrTun(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	switch {
 	case options["down"] == true:
 		return runUrTunDown(ctx, cli)
+	case options["helper"] == true:
+		return runUrTunHelper(ctx, cli, options)
 	case options["ip"] == true:
 		address, _ := options.String("<ip>")
 		if urOptionBool(options, urTunIpAuto) {
@@ -379,7 +386,14 @@ func runUrTunUp(ctx context.Context, cli *urCli, params *urTunParams) error {
 		return errUrTunPlatform
 	}
 	status := &urTunStatus{}
-	if err := cli.callDaemon(ctx, urMethodTunUp, params, true, status); err != nil {
+	err := cli.callDaemon(ctx, urMethodTunUp, params, true, status)
+	if err != nil {
+		if again, err := offerUrTunHelper(ctx, cli, err); !again {
+			return err
+		}
+		err = cli.callDaemon(ctx, urMethodTunUp, params, true, status)
+	}
+	if err != nil {
 		return err
 	}
 	printUrTunStatus(cli, status)

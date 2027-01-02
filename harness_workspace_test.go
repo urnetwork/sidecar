@@ -124,6 +124,86 @@ func TestHarnessWorkspaceRefusesSymlinkOut(t *testing.T) {
 	}
 }
 
+// A link that a repository brought, or a script made, is no way to write what git keeps: a config there runs programs.
+func TestHarnessWorkspaceWritesNothingOfGitsThroughALink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symbolic links need privileges on windows")
+	}
+	workspace := newHarnessTestWorkspace(t, 1024*1024)
+	clone := filepath.Join(workspace.HostPath(), "lamp")
+	config := filepath.Join(clone, ".git", "config")
+	if err := errors.Join(os.MkdirAll(filepath.Join(clone, ".git", "info"), 0o700), os.Mkdir(filepath.Join(clone, "sub"), 0o700), os.WriteFile(config, []byte("[core]\n"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	for name, target := range map[string]string{"notes.md": ".git/config", "more.md": "notes.md", "g": ".git", "sub/up": "../.git/info", "sub/around": "../sub/../g", "here": "."} {
+		if err := os.Symlink(target, filepath.Join(clone, filepath.FromSlash(name))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"lamp/notes.md", "lamp/more.md", "lamp/g/config", "lamp/sub/up/attributes", "lamp/sub/around/hooks/post-checkout", "lamp/here/.git/config", "lamp/here/g/config"} {
+		if _, err := workspace.WriteFile(name, []byte("x")); !errors.Is(err, ErrHarnessWorkspacePath) || strings.Contains(err.Error(), workspace.HostPath()) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	held, err := os.ReadFile(config)
+	_, attributesErr := os.Stat(filepath.Join(clone, ".git", "info", "attributes"))
+	_, hooksErr := os.Stat(filepath.Join(clone, ".git", "hooks"))
+	if err != nil || string(held) != "[core]\n" || !errors.Is(attributesErr, os.ErrNotExist) || !errors.Is(hooksErr, os.ErrNotExist) {
+		t.Errorf("git's config holds %q, %v; attributes: %v; hooks: %v", held, err, attributesErr, hooksErr)
+	}
+	// a clone that brings such a link is read as ever
+	if data, _, err := workspace.ReadFile("lamp/more.md", 1024); err != nil || string(data) != "[core]\n" {
+		t.Errorf("read through a link: %q, %v", data, err)
+	}
+}
+
+// A link that git turns while a file is written by it never takes the write to git's own files.
+func TestHarnessWorkspaceWritesWhereItLooked(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symbolic links need privileges on windows")
+	}
+	workspace := newHarnessTestWorkspace(t, 1024*1024)
+	config := filepath.Join(workspace.HostPath(), "lamp", ".git", "config")
+	if err := errors.Join(os.MkdirAll(filepath.Dir(config), 0o700), os.Mkdir(filepath.Join(workspace.HostPath(), "lamp", "sub"), 0o700), os.WriteFile(config, []byte("[core]\n"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	files, closeFiles, err := newGitWorkspaceFileSystem(workspace, "lamp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeFiles()
+	turn := func(target string) error {
+		return errors.Join(files.Symlink(target, "next"), files.Rename("next", "g"))
+	}
+	if err := turn("sub"); err != nil {
+		t.Fatal(err)
+	}
+	turned := make(chan error, 1)
+	go func() {
+		for round := range 400 {
+			if err := turn([]string{".git", "sub"}[round%2]); err != nil {
+				turned <- err
+				return
+			}
+		}
+		turned <- nil
+	}()
+	for done := false; !done; {
+		select {
+		case err := <-turned:
+			if err != nil {
+				t.Fatal(err)
+			}
+			done = true
+		default:
+			_, _ = workspace.WriteFile("lamp/g/config", []byte("x"))
+		}
+	}
+	if held, err := os.ReadFile(config); err != nil || string(held) != "[core]\n" {
+		t.Errorf("git's config holds %q, %v", held, err)
+	}
+}
+
 // Absolute host paths, drive letters, UNC paths, alternate data streams and a home directory are refused.
 func TestHarnessWorkspaceRefusesAbsoluteAndWindowsPaths(t *testing.T) {
 	workspace := newHarnessTestWorkspace(t, 1024*1024)

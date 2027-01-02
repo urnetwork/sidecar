@@ -100,11 +100,14 @@ func (self *workspaceNames) rememberRepos(sets []*fileNameSet) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.remotes == nil {
-		self.remotes = map[string]*fileCandidate{}
+		self.remotes, self.remoteRoots = map[string]*fileCandidate{}, map[string]string{}
 	}
 	for _, set := range sets {
 		if set.scope.where != 1 {
 			continue
+		}
+		for _, root := range set.otherRoots {
+			self.remoteRoots[root] = set.full("")
 		}
 		for _, layout := range set.layouts {
 			for _, row := range layout.rows {
@@ -150,7 +153,6 @@ func harnessEvsActivity(ctx context.Context, call *HarnessCall, network harnessD
 	var branch []byte
 	if ref != "" {
 		branch = []byte(ref)
-		remote.Url += "@" + ref
 	}
 	snapshot, err := source.FileNames(ctx, branch, remote.RefMode == "git")
 	if err != nil || snapshot.RepoId != repoId {
@@ -160,7 +162,10 @@ func harnessEvsActivity(ctx context.Context, call *HarnessCall, network harnessD
 		if file.Path != name || file.Version != version || file.FileId == (Id{}) {
 			continue
 		}
-		set := newFileNameSet(fileScope{where: 1, repoId: repoId, refId: snapshot.RefId}, remote.Url+"/", &fileCandidate{file: file, folded: fileFoldName(name)})
+		repo := &FileFindRepo{Remote: remote, IdUrl: EvsRepoIdUrl(network.Identity(), repoId), shown: harnessPlacesOf(ctx, network, clockOrReal(nil).Now()).Path(repoId, "")}
+		root, otherRoots := repo.roots(ref)
+		set := newFileNameSet(fileScope{where: 1, repoId: repoId, refId: snapshot.RefId}, root+"/", &fileCandidate{file: file, folded: fileFoldName(name)})
+		set.otherRoots = otherRoots
 		call.workspace.names.rememberRepos([]*fileNameSet{set})
 		call.noteFileActivity(&call.workspace.names, &protocol.FileLink{Kind: kind, Who: 2, AgentId: call.AgentId().Bytes(), Where: 1, RepoId: repoId.Bytes(), RefId: snapshot.RefId.Bytes(), FileId: file.FileId.Bytes(), Written: name, Path: name, Version: version})
 		return
@@ -196,7 +201,7 @@ func (self *harnessRecorder) fileActivity(node *HarnessJournalNode, agentId Id, 
 	return links, paths
 }
 
-// Text links to a file no tool has been to yet: by a ur:// name a message writes out, and by a bare name such as
+// Text links to a file no tool has been to yet: by a path of /evs or an address a message writes out, and by a bare name such as
 // budget.md in the person's own words. Read the refs' names for it first, under the agent's own access. A name that does
 // not read, or not in time, is text with no link. An agent's bare names link only what its session has met, so its every
 // message does not wait for the repos.
@@ -206,7 +211,7 @@ func (self *harnessAgent) rememberMentions(ctx context.Context, entry *HarnessPi
 		return
 	}
 	item, err := json.Marshal(entry)
-	if err != nil || message.Role() == HarnessPiRoleAssistant && !bytes.Contains(item, []byte("ur://")) {
+	if err != nil || message.Role() == HarnessPiRoleAssistant && !bytes.Contains(item, []byte(gitRemoteScheme)) && !bytes.Contains(item, []byte(evsPlaceRoot+"/")) {
 		return
 	}
 	settings := DefaultFileFindSettings()
@@ -217,16 +222,27 @@ func (self *harnessAgent) rememberMentions(ctx context.Context, entry *HarnessPi
 	limit, cancel := context.WithTimeout(ctx, settings.MentionTimeout)
 	defer cancel()
 	repos := harnessFindRepos(limit, self.harness.network, self.harness.clock)
+	places := harnessPlacesOf(limit, self.harness.network, self.harness.clock.Now())
 	for _, name := range written {
-		sets, _, _, err := fileRepoSets(limit, FileFindArgs{Path: name}, repos)
-		if err != nil {
-			continue
-		}
-		for _, set := range sets {
-			// A set that is still under the name has a folder's names, and the text names no one file.
-			if set.under == "" {
-				names.rememberRepos([]*fileNameSet{set})
+		args := FileFindArgs{Path: name.name}
+		if err := FileFindInPlaces(places, &args, repos, false); err == nil {
+			sets, _, _, err := fileRepoSets(limit, args, repos)
+			if err != nil {
+				continue
 			}
+			for _, set := range sets {
+				// A set that is still under the name has a folder's names, and the text names no one file.
+				if set.under == "" {
+					if place, err := places.Place("", name.name); err == nil && place.Path != "" {
+						// as the text spells the repo
+						set.otherRoots = append(set.otherRoots, strings.TrimSuffix(name.name, place.Path))
+					}
+					names.rememberRepos([]*fileNameSet{set})
+				}
+			}
+		}
+		if !names.remembers(name.name) {
+			names.rememberRepos(fileSpacedNames(limit, repos, name.line))
 		}
 	}
 	if 0 < len(bare) {
@@ -234,18 +250,25 @@ func (self *harnessAgent) rememberMentions(ctx context.Context, entry *HarnessPi
 	}
 }
 
-// The names in words that the session has not met: the ur:// names written out, and the bare file names of the
+// A name of the network that a text writes out, and the rest of its line with it, since a name may hold a space.
+type fileWrittenName struct {
+	name string
+	line string
+}
+
+// The names in words that the session has not met: the names of the network written out, and the bare file names of the
 // person's words.
-func (self *workspaceNames) unknownMentions(words []fileWords, limit int) (written []string, bare map[string]bool) {
+func (self *workspaceNames) unknownMentions(words []fileWords, limit int) (written []fileWrittenName, bare map[string]bool) {
 	var known *FileLinkIndex
 	bare = map[string]bool{}
 	for _, part := range words {
-		for _, token := range fileMentionPattern.FindAllString(part.text, limit) {
-			token = strings.TrimRight(token, ".:")
+		for _, at := range fileMentionPattern.FindAllStringIndex(part.text, limit) {
+			token := strings.TrimRight(part.text[at[0]:at[1]], ".:")
 			name, explicit := strings.CutPrefix(token, "@")
-			if strings.HasPrefix(name, "ur://") {
-				if !self.remembers(name) && !slices.Contains(written, name) {
-					written = append(written, name)
+			if isEvsPlaceText(name) {
+				line, _, _ := strings.Cut(strings.TrimPrefix(part.text[at[0]:], "@"), "\n")
+				if found := (fileWrittenName{name: name, line: line}); !self.remembers(name) && !slices.Contains(written, found) {
+					written = append(written, found)
 				}
 				continue
 			}
@@ -293,8 +316,7 @@ func fileBareNames(ctx context.Context, repos []*FileFindRepo, bare map[string]b
 			if !bare[base] || file.Kind == "folder" || !indexNameAllowed(file.Path) || !repo.Allow(file.Path) {
 				continue
 			}
-			found[base] = append(found[base], newFileNameSet(fileScope{where: 1, repoId: snapshot.RepoId, refId: snapshot.RefId}, repo.Remote.Url+"/",
-				&fileCandidate{file: file, folded: fileFoldName(file.Path)}))
+			found[base] = append(found[base], repo.fileSet(snapshot, file))
 		}
 	}
 	sets := []*fileNameSet{}
@@ -306,26 +328,56 @@ func fileBareNames(ctx context.Context, repos []*FileFindRepo, bare map[string]b
 	return sets
 }
 
+// A set of one file of the repo's main ref.
+func (self *FileFindRepo) fileSet(snapshot *FileNames, file *FileName) *fileNameSet {
+	root, otherRoots := self.roots("")
+	set := newFileNameSet(fileScope{where: 1, repoId: snapshot.RepoId, refId: snapshot.RefId}, root+"/", &fileCandidate{file: file, folded: fileFoldName(file.Path)})
+	set.otherRoots = otherRoots
+	return set
+}
+
+// The file that line begins with the path of, where its name or its repo's holds a space. The longest name is meant.
+func fileSpacedNames(ctx context.Context, repos []*FileFindRepo, line string) []*fileNameSet {
+	if !strings.Contains(line, " ") {
+		return nil
+	}
+	for _, repo := range repos {
+		root, _ := repo.roots("")
+		rest, ok := strings.CutPrefix(line, root+"/")
+		if !ok || repo.Remote.Url == "" || !repo.Allow("") {
+			continue
+		}
+		snapshot, err := repo.Names(ctx, nil, repo.Remote.RefMode == "git")
+		if err != nil || !repo.Allow("") {
+			return nil
+		}
+		var named *FileName
+		for _, file := range snapshot.Files {
+			if strings.HasPrefix(rest, file.Path) && (named == nil || len(named.Path) < len(file.Path)) && file.Kind != "folder" && indexNameAllowed(file.Path) && repo.Allow(file.Path) {
+				named = file
+			}
+		}
+		if named == nil {
+			return nil
+		}
+		return []*fileNameSet{repo.fileSet(snapshot, named)}
+	}
+	return nil
+}
+
 // Whether a name written out in full is known already.
 func (self *workspaceNames) remembers(name string) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.remotes[name] != nil
+	return self.remotes[fileRemoteName(self.remoteRoots, name)] != nil
 }
 
-// A canonical uri is a distinct exact spelling. The basename participates
+// A whole path of the network is a distinct exact spelling. The basename participates
 // in the same ambiguity rule as local files.
 func (self *FileLinkIndex) addRemote(row *fileCandidate) {
-	if !strings.HasPrefix(row.file.Path, "ur://") {
-		return
-	}
 	file := *row.file
-	_, inside, ok := strings.Cut(strings.TrimPrefix(file.Path, "ur://"), "/")
-	if !ok {
-		return
-	}
-	_, relative, ok := strings.Cut(inside, "/")
-	if !ok || !indexNameAllowed(relative) {
+	relative := evsPlaceInside(file.Path)
+	if relative == "" || !indexNameAllowed(relative) {
 		return
 	}
 	if self.paths == nil {
