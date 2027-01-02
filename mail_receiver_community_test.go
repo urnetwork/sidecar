@@ -129,6 +129,17 @@ func (self *mailCommunityTestList) awaitListed(sidecarId Id, listed bool) {
 	}
 }
 
+// Until sidecarId is listed as serving. Its listener serves a moment before the list has it.
+func (self *mailCommunityTestList) awaitServing(sidecarId Id) {
+	for {
+		_, notify := self.changes.Get()
+		if listed, serving := self.listed(sidecarId); listed && serving {
+			return
+		}
+		<-notify
+	}
+}
+
 // A registration on the shared list: the world's listener, listed while open.
 type mailCommunityTestListener struct {
 	*mailReceiverTestListener
@@ -357,10 +368,7 @@ func TestMailReceiverCommunityHigherIdWithdraws(t *testing.T) {
 	}
 	a.world.clock.awaitWaitAt(start.Add(600 * time.Second))
 	a.world.clock.Advance(600 * time.Second)
-	a.world.listener.awaitServing(true)
-	if listed, serving := list.listed(a.sidecarId); !listed || !serving {
-		t.Fatalf("a listed %v, serving %v", listed, serving)
-	}
+	list.awaitServing(a.sidecarId)
 }
 
 // A newcomer that read no listener but finds a serving receiver once registered withdraws before its own key goes

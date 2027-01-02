@@ -93,6 +93,15 @@ type ApprovalRenderField struct {
 	Value string
 }
 
+// The preview of an agent's mail, whose card says one thing a line: what the yes covers, from whom and to whom, the
+// subject, the files, the text (mailAgentSend.action). Each line is escaped. Nil for any other preview.
+func (self *ApprovalRender) agentMailLines() []string {
+	if self.Kind != SidecarActionMail || self.Version != canonicalActionVersionAgentMail || self.mailPreview == "" {
+		return nil
+	}
+	return ApprovalUntrustedLines(self.mailPreview)
+}
+
 // What an approver's device shows of one request.
 type ApprovalRender struct {
 	ApprovalId Id
@@ -587,6 +596,11 @@ func (self *ApprovalRender) Text() string {
 		if parts := parseMailSendPreview(self.mailPreview); parts != nil {
 			for _, line := range parts.texts() {
 				lines = append(lines, "  "+line)
+			}
+		} else if agent := self.agentMailLines(); agent != nil {
+			lines = append(lines, "  preview, each line after a bar:")
+			for _, line := range agent {
+				lines = append(lines, "    | "+line)
 			}
 		} else if self.Preview != "" {
 			lines = append(lines, "  preview: "+self.Preview)

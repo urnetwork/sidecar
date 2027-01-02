@@ -969,6 +969,8 @@ func (self *ApprovalRender) pageLines() []*ApprovalLine {
 	preview, summary := self.Preview, self.Summary
 	if mail != nil {
 		preview = ""
+	} else if agent := self.agentMailLines(); agent != nil {
+		preview = strings.Join(agent, "\n")
 	}
 	if self.name != nil {
 		lines, summary = append(lines, self.name.lines(self.strangers)...), ""

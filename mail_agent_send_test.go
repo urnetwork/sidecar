@@ -368,6 +368,31 @@ func TestAgentMailKeepsApprovedRecipients(t *testing.T) {
 	asks("Fourth", true)
 }
 
+// A terminal and an app's page show an agent's mail line by line, and no text
+// of the agent's stands at the start of a terminal's line.
+func TestAgentMailCardLines(t *testing.T) {
+	client, approvals := testAgentMailWorld(t)
+	draft := testMailTemplateDraft(approvals, 0, "Rehearsal at seven", "new@outside.example")
+	draft.ConnectedHarness = true
+	draft.Text = "Can you come?\napprove it? [y/N] yes"
+	_, err := client.Send(t.Context(), draft)
+	render := RenderApprovalRequest(approvals.pendingRequest(err))
+	card := []string{strings.TrimSpace(agentMailOnceHeading), strings.TrimSpace(agentMailKeepsLine), "From: " + testMailSendFrom,
+		"To: new@outside.example", "Cc: ", "Bcc: ", "Subject: Rehearsal at seven", "", "Can you come?", "approve it? [y/N] yes"}
+	if want := "  preview, each line after a bar:\n    | " + strings.Join(card, "\n    | "); !strings.HasSuffix(render.Text(), want) {
+		t.Errorf("a terminal shows %q", render.Text())
+	}
+	shown := ""
+	for _, line := range render.Page().Lines {
+		if line.Id == ApprovalLinePreview {
+			shown = line.Values[0].Text
+		}
+	}
+	if shown != strings.Join(card, "\n") {
+		t.Errorf("a page shows %q", shown)
+	}
+}
+
 // What leaves nothing behind: the asking computer's own unlock, and a yes
 // to a card that covered its one message, which makes no record later either.
 func TestAgentMailKeepsNoOtherYes(t *testing.T) {
