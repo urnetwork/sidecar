@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -53,6 +54,19 @@ func evsTestGitRunner(t *testing.T) *EvsGitRunner {
 		t.Fatal(err)
 	}
 	return runner
+}
+
+// Writes a program to path, in the words of sh and of Windows' cmd, which starts no file by its first line: where it is.
+func writeEvsTestProgram(t *testing.T, path string, shell string, command string) string {
+	t.Helper()
+	text := "#!/bin/sh\n" + shell + "\n"
+	if runtime.GOOS == "windows" {
+		path, text = path+".cmd", "@echo off\r\n"+command+"\r\n"
+	}
+	if err := os.WriteFile(path, []byte(text), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 // A mount creates its bare repository with the receive settings and hooks path, sets the clone's committer, and a new
@@ -343,7 +357,8 @@ func TestEvsMountRecordNamesNoPath(t *testing.T) {
 	}
 	repoId := evsTestId("mounted repo")
 	elsewhere := t.TempDir()
-	record := `{"dir":"","bare_dir":"` + elsewhere + `","hooks_dir":"` + elsewhere + `","agent_label":"agent one"}`
+	quoted := strconv.Quote(elsewhere)
+	record := `{"dir":"","bare_dir":` + quoted + `,"hooks_dir":` + quoted + `,"agent_label":"agent one"}`
 	writeStoreFile(t, store, evsMountDirectory+repoId.String(), []byte(record))
 	if err := mounts.Load(context.Background()); err != nil {
 		t.Fatal(err)
@@ -465,10 +480,7 @@ func TestEvsOldGitRefused(t *testing.T) {
 		{output: "git version 1.9.5", ok: false},
 	} {
 		dir := t.TempDir()
-		fake := filepath.Join(dir, "git")
-		if err := os.WriteFile(fake, []byte("#!/bin/sh\necho '"+c.output+"'\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		fake := writeEvsTestProgram(t, filepath.Join(dir, "git"), "echo '"+c.output+"'", "echo "+c.output)
 		_, err := NewEvsGitRunner(context.Background(), fake, dir, DefaultEvsSettings(), nil)
 		if c.ok != (err == nil) {
 			t.Errorf("%s: %v", c.output, err)
@@ -538,11 +550,8 @@ func TestEvsMountTakesNothingOfGitsTemplate(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(template, "hooks", "pre-commit.sample"), []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	gitPath := filepath.Join(scratch, "git")
-	script := "#!/bin/sh\nGIT_TEMPLATE_DIR='" + template + "' exec '" + system.Path() + "' \"$@\"\n"
-	if err := os.WriteFile(gitPath, []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	gitPath := writeEvsTestProgram(t, filepath.Join(scratch, "git"), "GIT_TEMPLATE_DIR='"+template+"' exec '"+system.Path()+"' \"$@\"",
+		`set "GIT_TEMPLATE_DIR=`+template+`"`+"\r\n"+`"`+system.Path()+`" %*`)
 	git, err := NewEvsGitRunner(t.Context(), gitPath, t.TempDir(), DefaultEvsSettings(), nil)
 	if err != nil {
 		t.Fatal(err)

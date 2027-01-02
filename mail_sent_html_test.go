@@ -172,9 +172,10 @@ func TestMailSentHtmlBounds(t *testing.T) {
 			t.Errorf("%s: %d blocks, %d pictures, left out %+v, broken %t", name, len(message.Blocks), len(message.Pictures), *message.LeftOut, message.Broken)
 		}
 	}
+	// "slow" is past its time before it begins: a clock may stand for milliseconds
 	for name, message := range map[string]*MailSentMessage{
 		"deep":    testMailSentHtml("<p>first</p>"+strings.Repeat("<div>", 600)+"x", DefaultMailSentSettings()),
-		"slow":    testMailSentHtml(many, bound(func(s *MailSentSettings) { s.Duration = time.Nanosecond })),
+		"slow":    testMailSentHtml(many, bound(func(s *MailSentSettings) { s.Duration = -time.Nanosecond })),
 		"nothing": testMailSentHtml("<style>a</style><div style=display:none>x</div><hr>", DefaultMailSentSettings()),
 	} {
 		if !message.Broken || !message.Html || len(message.Blocks) != 0 || len(message.Links) != 0 || len(message.Pictures) != 0 {

@@ -28,7 +28,7 @@ func (self *Takeout) DirPlace(dir string) (*TakeoutPlace, error) {
 		}
 		return nil, &TakeoutError{Problem: problem, Err: err}
 	}
-	if !info.IsDir() {
+	if !info.IsDir() || !PinFileInfo(info) {
 		return nil, &TakeoutError{Problem: TakeoutProblemFolder}
 	}
 	folder, err := NewStorageDirFolder(dir)

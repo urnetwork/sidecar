@@ -267,8 +267,15 @@ func TestEvsExportLeavesAFolderToTheExportThatWritesIt(t *testing.T) {
 	refs.other("topic")
 	parent := t.TempDir()
 	dir, link := filepath.Join(parent, "whole.git"), filepath.Join(parent, "link.git")
+	// the folder stands while the link is made: Windows has links to directories and links to files
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Symlink(dir, link); err != nil {
 		t.Skip("no links on this disk")
+	}
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
 	}
 	begun := atomic.Bool{}
 	seconds := make(chan error, 2)

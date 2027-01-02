@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sync"
 	"time"
@@ -193,6 +194,24 @@ type Fs98World struct {
 	hosts     []*Fs98Host
 }
 
+// A temporary directory of a short path, since a unix socket's is bounded. Windows has no /tmp.
+func makeShortTempDirectory(prefix string) (string, error) {
+	parent := "/tmp"
+	if runtime.GOOS == "windows" {
+		parent = ""
+	}
+	return os.MkdirTemp(parent, prefix)
+}
+
+// Where a daemon whose state is in directory listens: on a socket in there, or on Windows, where it is a pipe and lies in
+// no directory, on one of the directory's name.
+func testDaemonSocketPath(directory string) string {
+	if runtime.GOOS == "windows" {
+		return `\\.\pipe\` + filepath.Base(filepath.Dir(directory)) + "-" + filepath.Base(directory)
+	}
+	return filepath.Join(directory, "s")
+}
+
 // A world on net's tier, its network bootstrapped by its owner's first device, a fixture; settings nil for
 // DefaultFs98Settings. The caller closes it. The network answers Pro's tier: its hosts post their statements to the
 // log at api, a hosted network's, and every device learns its tier at its first generation (QD-1887), so a Community
@@ -206,8 +225,7 @@ func NewFs98World(t AdmissionT, net *Net, settings *Fs98Settings) *Fs98World {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// a short path, since a unix socket's is bounded
-	directory, err := os.MkdirTemp("/tmp", "ur-fs98-")
+	directory, err := makeShortTempDirectory("ur-fs98-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,7 +353,7 @@ func (self *Fs98World) AddHost(name string, memberId sidecar.Id, admitter *Admis
 	if err := os.Mkdir(directory, 0o700); err != nil {
 		self.t.Fatal(err)
 	}
-	socketPath := filepath.Join(directory, "s")
+	socketPath := testDaemonSocketPath(directory)
 	daemon, err := sidecar.NewDaemon(admission.ctx, &sidecar.DaemonSettings{
 		Instance:       "test",
 		StateDirectory: directory,

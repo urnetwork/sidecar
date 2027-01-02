@@ -15,6 +15,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -372,7 +373,11 @@ func (self *fileFolder) observe(ctx context.Context, clock Clock, store SidecarS
 	if err != nil {
 		return
 	}
-	defer root.Close()
+	defer func() {
+		if root != nil {
+			root.Close()
+		}
+	}()
 	before, err := root.Stat(".")
 	if err != nil || self.anchor != nil && !os.SameFile(before, self.anchor) {
 		return
@@ -398,6 +403,29 @@ func (self *fileFolder) observe(ctx context.Context, clock Clock, store SidecarS
 	// The first scan, and each one that repairs a gap, says how far it is.
 	tell := true
 	var repair <-chan time.Time
+	// Waits until the next scan is due: false once the watch ends.
+	wait := func() bool {
+		if repair == nil {
+			repair = clock.After(settings.FolderRescanInterval)
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-repair:
+			repair = nil
+			dir = "."
+			tell = batch.missed()
+		case <-batch.pending:
+			select {
+			case <-ctx.Done():
+				return false
+			case <-clock.After(settings.FolderRefreshDelay):
+				tell = batch.missed()
+				dir = batch.take()
+			}
+		}
+		return true
+	}
 	for ctx.Err() == nil && current() {
 		var commitCursor func()
 		if checkpoint != nil {
@@ -406,6 +434,19 @@ func (self *fileFolder) observe(ctx context.Context, clock Clock, store SidecarS
 		live, err := os.Lstat(path)
 		if err != nil || !os.SameFile(before, live) {
 			return
+		}
+		if root == nil {
+			if root, err = os.OpenRoot(path); err != nil {
+				// another program has it for this moment
+				self.status(false, "Folder unavailable")
+				if !wait() {
+					return
+				}
+				continue
+			}
+			if opened, err := root.Stat("."); err != nil || !os.SameFile(before, opened) {
+				return
+			}
 		}
 		self.scanning()
 		workspace := &harnessWorkspace{root: root}
@@ -446,24 +487,14 @@ func (self *fileFolder) observe(ctx context.Context, clock Clock, store SidecarS
 				commitCursor()
 			}
 		}
-		if repair == nil {
-			repair = clock.After(settings.FolderRescanInterval)
+		if runtime.GOOS == "windows" {
+			// Windows renames and removes no folder that is open, so its person's is open only while it is scanned.
+			// Elsewhere it stays open, which keeps its inode from a folder made later at the same path.
+			root.Close()
+			root = nil
 		}
-		select {
-		case <-ctx.Done():
+		if !wait() {
 			return
-		case <-repair:
-			repair = nil
-			dir = "."
-			tell = batch.missed()
-		case <-batch.pending:
-			select {
-			case <-ctx.Done():
-				return
-			case <-clock.After(settings.FolderRefreshDelay):
-				tell = batch.missed()
-				dir = batch.take()
-			}
 		}
 	}
 }

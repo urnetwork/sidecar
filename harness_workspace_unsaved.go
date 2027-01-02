@@ -186,7 +186,6 @@ func (self *SidecarInstance) workspaceDevicesStanding(document *sidecarStateDocu
 		if !isLock || !harnessWorkspaceFolderName(name) {
 			continue
 		}
-		// one that a session of this process holds doesn't read on Windows: it is the device's of now, which its record names
 		mark, err := readHarnessFolderMark(parent, name)
 		if err == nil && document.workspaceOf(mark, networkId) && mark.Device != "" && !slices.Contains(devices, mark.Device) {
 			devices = append(devices, mark.Device)

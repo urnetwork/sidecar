@@ -13,7 +13,9 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -872,6 +874,44 @@ func TestTakeoutNoRoom(t *testing.T) {
 	}
 }
 
+// A disk as the takeout sees one, and what takes it out while files on it are open, leaving the folder that it was mounted
+// at where that stays. On Windows, where a folder with an open file in it is not renamed, the disk has a drive letter,
+// which another and empty disk has afterwards where the mount point stays.
+func newTestTakeoutDisk(t *testing.T) (string, func(mountPointStays bool) error) {
+	t.Helper()
+	base := t.TempDir()
+	disk, other := filepath.Join(base, "disk"), filepath.Join(base, "other")
+	if err := os.Mkdir(disk, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" {
+		return disk, func(mountPointStays bool) error {
+			if err := os.Rename(disk, filepath.Join(base, "taken out")); err != nil || !mountPointStays {
+				return err
+			}
+			return os.Mkdir(disk, 0o700)
+		}
+	}
+	if err := os.Mkdir(other, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for letter := 'Z'; 'D' <= letter; letter-- {
+		drive := string(letter) + ":"
+		if _, err := os.Stat(drive + `\`); err == nil || exec.Command("subst", drive, disk).Run() != nil {
+			continue
+		}
+		t.Cleanup(func() { exec.Command("subst", drive, "/D").Run() })
+		return drive + `\`, func(mountPointStays bool) error {
+			if err := exec.Command("subst", drive, "/D").Run(); err != nil || !mountPointStays {
+				return err
+			}
+			return exec.Command("subst", drive, other).Run()
+		}
+	}
+	t.Fatal("no drive letter is free")
+	return "", nil
+}
+
 // A disk that is taken out leaves the folder it was mounted at, on the computer's own disk: nothing is written there.
 func TestTakeoutStopsWhereThePlaceIsGone(t *testing.T) {
 	for _, mountPointStays := range []bool{false, true} {
@@ -880,23 +920,14 @@ func TestTakeoutStopsWhereThePlaceIsGone(t *testing.T) {
 			files := newTestTakeoutSection(TakeoutPartFiles, map[string]string{"a": "a", "b": "b", "c": "c"})
 			world := newTestTakeoutWorld(t, files)
 			takeout := world.takeout()
-			base := t.TempDir()
-			dir := filepath.Join(base, "disk")
-			if err := os.Mkdir(dir, 0o700); err != nil {
-				t.Fatal(stays+":", err)
-			}
+			dir, takeOut := newTestTakeoutDisk(t)
 			files.onWrite = func(key string) {
 				if key != "a" {
 					return
 				}
 				files.onWrite = nil
-				if err := os.Rename(dir, filepath.Join(base, "taken out")); err != nil {
+				if err := takeOut(mountPointStays); err != nil {
 					t.Error(stays+":", err)
-				}
-				if mountPointStays {
-					if err := os.Mkdir(dir, 0o700); err != nil {
-						t.Error(stays+":", err)
-					}
 				}
 			}
 			if err := takeout.Begin(context.Background(), &TakeoutArgs{Place: testTakeoutPlace(t, takeout, dir), Consent: TakeoutConsentUnlock}); err != nil {
@@ -913,6 +944,31 @@ func TestTakeoutStopsWhereThePlaceIsGone(t *testing.T) {
 				t.Errorf("%s: the place was made again: %v", stays, err)
 			}
 		}()
+	}
+}
+
+// The place is the folder that was picked: another one that stands at its path before the first file, as on a disk put in
+// since, takes nothing.
+func TestTakeoutPlaceIsTheFolderPicked(t *testing.T) {
+	world := newTestTakeoutWorld(t, newTestTakeoutSection(TakeoutPartFiles, map[string]string{"a": "a"}))
+	takeout := world.takeout()
+	dir := filepath.Join(t.TempDir(), "disk")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	place := testTakeoutPlace(t, takeout, dir)
+	if err := errors.Join(os.Rename(dir, dir+" taken out"), os.Mkdir(dir, 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	err := takeout.Begin(context.Background(), &TakeoutArgs{Place: place, Consent: TakeoutConsentUnlock})
+	if err == nil {
+		err = takeout.Wait(context.Background())
+	}
+	if TakeoutProblemOf(err) != TakeoutProblemFolderGone {
+		t.Errorf("it ended with %v", err)
+	}
+	if left := testTakeoutFiles(t, dir); len(left) != 0 {
+		t.Errorf("the other folder has %v", slices.Sorted(maps.Keys(left)))
 	}
 }
 

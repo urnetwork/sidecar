@@ -9,7 +9,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"path/filepath"
+	"path"
+	"strings"
 )
 
 // One choice on a thread of an open run, as another of the person's devices sends it. With no digest it is a preview.
@@ -43,9 +44,15 @@ func threadHolder(version *ThreadVersion) Id {
 	return version.WriterSidecarId
 }
 
-// Whether t is work in a folder of this machine, which another of the person's devices may hold other work at.
+// Whether t is work in a folder of one machine, which another of the person's devices may hold other work at.
 func threadLocalWork(t *Thread) bool {
-	return t.Kind == ThreadKindWork && filepath.IsAbs(t.Where.Repository)
+	return t.Kind == ThreadKindWork && threadFolderPath(t.Where.Repository)
+}
+
+// Whether name is a folder's full path on the system it was written on, which may be another than this one: a thread
+// reaches a Windows computer from a Mac or a container, and the other way.
+func threadFolderPath(name string) bool {
+	return path.IsAbs(name) || strings.HasPrefix(name, `\\`) || 2 < len(name) && name[1] == ':' && (name[2] == '\\' || name[2] == '/')
 }
 
 // Whether version's work is in a folder of another device than device. What stands at that path here says nothing of it.

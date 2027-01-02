@@ -201,6 +201,10 @@ func (self *storageOsRoot) OpenFile(name string) (StorageFile, error) {
 // A new file, refused when the name is taken.
 func (self *storageOsRoot) CreateFile(name string) (StorageFile, error) {
 	file, err := self.root.OpenFile(storageOsName(name), os.O_RDWR|os.O_CREATE|os.O_EXCL, storageOsFileMode)
+	if errors.Is(err, syscall.EISDIR) {
+		// what Windows says of a directory of that name
+		return nil, fmt.Errorf("storage: %w", fs.ErrExist)
+	}
 	if err != nil {
 		return nil, storageFsError(err)
 	}

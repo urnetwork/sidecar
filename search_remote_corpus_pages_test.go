@@ -9,11 +9,22 @@ package sidecar
 import (
 	"fmt"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
+
+// A CPU meter that moves with each reading: this system's clock may stand for milliseconds.
+type testMeterClock struct {
+	RealClock
+	nanos atomic.Int64
+}
+
+func (self *testMeterClock) Now() time.Time {
+	return time.Unix(0, self.nanos.Add(1))
+}
 
 // Opens a view of a repo with one new document and shardCount shards of all, each with one document that matches, served
 // from text or from the index, and gives pages whose budget is spent by their first step.
@@ -50,7 +61,7 @@ func newTestRemoteArchiveView(t *testing.T, shardCount int, text bool) (view *se
 	}
 	settings := DefaultSidecarSettings().Search
 	settings.PageCpu = time.Nanosecond
-	budget, err := NewSidecarRemoteBudget(settings, nil)
+	budget, err := newSidecarRemoteBudget(settings, nil, &testMeterClock{})
 	if err != nil {
 		t.Fatal(err)
 	}

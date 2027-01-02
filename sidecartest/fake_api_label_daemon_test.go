@@ -136,8 +136,7 @@ func TestFakeApiLabelFilesEachHostedNetworksNames(t *testing.T) {
 		}
 	}
 
-	// a short path, since a Unix socket's name is bounded
-	directory, err := os.MkdirTemp("/tmp", "ur-labels-")
+	directory, err := makeShortTempDirectory("ur-labels-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +145,7 @@ func TestFakeApiLabelFilesEachHostedNetworksNames(t *testing.T) {
 	daemon, err := sidecar.NewDaemon(ctx, &sidecar.DaemonSettings{
 		Instance:       "test",
 		StateDirectory: directory,
-		SocketPath:     filepath.Join(directory, "s"),
+		SocketPath:     testDaemonSocketPath(directory),
 		Local:          sidecar.DefaultSidecarSettings().LocalSettings,
 		Ingest:         IngestFrom(os.Getpid()),
 		Version:        sidecar.Version,

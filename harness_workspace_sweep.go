@@ -160,7 +160,7 @@ func (self *harnessFolderSweep) missed(parent *os.Root, name string, err error) 
 	case readErr == nil && self.fate(mark) == harnessFolderErased:
 		return err
 	case readErr != nil && self.erasedOnly && !errors.Is(err, errHarnessFolderHeld):
-		// whose it is can't be told. One that is held and doesn't read is a session's at work, on Windows
+		// whose it is can't be told. One that is held and doesn't read is a session's that is just being made
 		return err
 	}
 	return nil

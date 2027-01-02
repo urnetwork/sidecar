@@ -7,6 +7,7 @@ package sidecar
 import (
 	"errors"
 	"os"
+	"runtime"
 	"testing"
 )
 
@@ -157,9 +158,12 @@ func TestASignOutSaysThatAFolderIsLeft(t *testing.T) {
 	component.harness.workspaceParent = starts.parent
 	networkId := world.sidecar.Identity().NetworkId
 	mine := starts.unsaved(world.sidecar.workspaceOwners().owner)
-	// the directory of the folders doesn't list just now
+	// the directory of the folders doesn't list just now: a file is in its place, of which Windows says that nothing is there
 	aside := starts.parent + ".aside"
-	if err := errors.Join(os.Rename(starts.parent, aside), os.WriteFile(starts.parent, nil, 0o600)); err != nil {
+	allow := func() {}
+	if runtime.GOOS == "windows" {
+		allow = denyTestDirectory(t, starts.parent)
+	} else if err := errors.Join(os.Rename(starts.parent, aside), os.WriteFile(starts.parent, nil, 0o600)); err != nil {
 		t.Fatal(err)
 	}
 	if err := world.sidecar.Logout(t.Context()); !errors.Is(err, ErrSidecarErasePending) || !errors.Is(err, errSessionFolderLeft) {
@@ -168,7 +172,10 @@ func TestASignOutSaysThatAFolderIsLeft(t *testing.T) {
 	if networks := world.instance.Networks(); len(networks) != 0 || world.instance.networkErasePending(networkId) {
 		t.Errorf("the device is still in %v", networks)
 	}
-	if err := errors.Join(os.Remove(starts.parent), os.Rename(aside, starts.parent)); err != nil {
+	allow()
+	if runtime.GOOS == "windows" {
+		// it lists again
+	} else if err := errors.Join(os.Remove(starts.parent), os.Rename(aside, starts.parent)); err != nil {
 		t.Fatal(err)
 	}
 	if !starts.stands(mine) {
