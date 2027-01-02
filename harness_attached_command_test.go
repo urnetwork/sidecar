@@ -70,7 +70,7 @@ func TestAttachedSessionCommands(t *testing.T) {
 		if err := d.host.SubmitSession(ctx, d.relay, row.Session, row.Path, owner); err == nil {
 			t.Fatal("relative program")
 		}
-		owner.path = "/synthetic/" + test.program
+		owner.path = testRootedPath("/synthetic/" + test.program)
 		if err := d.host.SubmitSession(ctx, d.relay, "another", row.Path, owner); err == nil {
 			t.Fatal("other conversation")
 		}
@@ -102,8 +102,8 @@ func TestAttachedAppWatch(t *testing.T) {
 	if err := d.local.publish(ctx, "laptop", []*attachedSession{row}); err != nil {
 		t.Fatal(err)
 	}
-	d.session.hook.Directory = "/synthetic/project"
-	owner := &testAttachedCommand{process: d.relay.Process, path: "/synthetic/agentapi", session: row.Session, directory: d.session.hook.Directory}
+	d.session.hook.Directory = testRootedPath("/synthetic/project")
+	owner := &testAttachedCommand{process: d.relay.Process, path: testRootedPath("/synthetic/agentapi"), session: row.Session, directory: d.session.hook.Directory}
 	if _, err := d.host.BeginAppWatch(ctx, d.relay, "", owner); err == nil {
 		t.Fatal("open release admitted")
 	}
@@ -122,7 +122,7 @@ func TestAttachedAppWatch(t *testing.T) {
 	if task, err := watch.Next(ctx); err == nil || task != nil {
 		t.Fatal("companion leaked task text")
 	}
-	owner.path = "/replacement/agentapi"
+	owner.path = testRootedPath("/replacement/agentapi")
 	if ok, err := watch.Submit(ctx); err == nil || ok || len(d.origins) != 0 {
 		t.Fatal("executable changed")
 	}

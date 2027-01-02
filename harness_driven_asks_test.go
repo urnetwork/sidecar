@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -27,7 +28,12 @@ func newHarnessDrivenAskTest(t *testing.T, name string, settings *HarnessDrivenS
 		writer.Close()
 	})
 	// an answer that never comes fails the test
-	if err := reader.SetReadDeadline(time.Now().Add(testScaled(60 * time.Second))); err != nil {
+	limit := testScaled(60 * time.Second)
+	if err := reader.SetReadDeadline(time.Now().Add(limit)); errors.Is(err, os.ErrNoDeadline) {
+		// as on Windows: the read ends with its writer
+		timer := time.AfterFunc(limit, func() { writer.Close() })
+		t.Cleanup(func() { timer.Stop() })
+	} else if err != nil {
 		t.Fatal(err)
 	}
 	world := newHarnessTestWorld(t, nil, nil, nil)

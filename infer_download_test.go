@@ -17,6 +17,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -1174,15 +1175,19 @@ func TestModelDownloadVolumeFillsMidway(t *testing.T) {
 	world.settings.ModelChunkFetchConcurrency = 1
 	download := world.newDownload(t, world.directory)
 	const fullAtOffset = 4 * 1024
-	full := true
+	full, diskFull := true, syscall.ENOSPC
+	if runtime.GOOS == "windows" {
+		// ERROR_DISK_FULL
+		diskFull = syscall.Errno(112)
+	}
 	download.writeChunkAt = func(part *os.File, data []byte, offset int64) (int, error) {
 		if full && fullAtOffset <= offset {
-			return 0, &os.PathError{Op: "write", Path: part.Name(), Err: syscall.ENOSPC}
+			return 0, &os.PathError{Op: "write", Path: part.Name(), Err: diskFull}
 		}
 		return part.WriteAt(data, offset)
 	}
 	_, err := download.Fetch(context.Background(), world.file, nil)
-	if !errors.Is(err, ErrInferDownloadNoSpace) || !errors.Is(err, syscall.ENOSPC) {
+	if !errors.Is(err, ErrInferDownloadNoSpace) || !errors.Is(err, diskFull) {
 		t.Fatalf("a volume that filled answered %v", err)
 	}
 	shown := InferPullErrorOf(err)

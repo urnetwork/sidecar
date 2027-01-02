@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -18,6 +19,9 @@ import (
 func TestComputeOperatorSignatureTakesUrSigns(t *testing.T) {
 	directory := t.TempDir()
 	urSign := filepath.Join(directory, "ur-sign")
+	if runtime.GOOS == "windows" {
+		urSign += ".exe"
+	}
 	build := exec.Command("go", "build", "-o", urSign, "./cmd/ur-sign")
 	build.Env = append(os.Environ(), "GOWORK=off", "CGO_ENABLED=0")
 	if output, err := build.CombinedOutput(); err != nil {

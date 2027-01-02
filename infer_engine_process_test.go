@@ -641,7 +641,14 @@ func TestEngineProcessPassesOnlyItsEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, variable := range environment {
-		name, _, _ := strings.Cut(variable, "=")
+		name, value, _ := strings.Cut(variable, "=")
+		if runtime.GOOS == "windows" && slices.Contains([]string{"LOCALAPPDATA", "TEMP", "TMP"}, strings.ToUpper(name)) {
+			// Windows gives every process of an AppContainer these, each in the container's own folder
+			if !strings.Contains(strings.ToLower(value), `\packages\`) || strings.EqualFold(value, os.Getenv(name)) {
+				t.Errorf("the helper sees the daemon's %s", name)
+			}
+			continue
+		}
 		confinement := []string{inferEngineEnvEngineDirectory, inferEngineEnvModelDirectory, inferEngineEnvDeniedDirectory}
 		if name != testInferEngineHelperVariable && !slices.Contains(confinement, name) &&
 			!(runtime.GOOS == "windows" && strings.EqualFold(name, "SYSTEMROOT")) {

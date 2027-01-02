@@ -88,6 +88,10 @@ func TestRequestTimeoutNamesTheEndThatStands(t *testing.T) {
 	if end, bounded := ctx.Deadline(); bounded {
 		t.Fatalf("a waiting request names an end: %v", end)
 	}
+	// Windows' clock stands still for milliseconds, and a wait of none moves no end
+	for waiting := time.Now(); time.Since(waiting) <= 0; {
+		time.Sleep(time.Millisecond)
+	}
 	resume()
 	if second, bounded := ctx.Deadline(); !bounded || !second.After(first) {
 		t.Fatalf("after its wait the request ends at %v (bounded %t), before it at %v", second, bounded, first)

@@ -20,7 +20,7 @@ func testAgyConversation(t *testing.T, path string) (*testAttachedDispatch, *tes
 	d := testAttachedDispatchFor(t, row)
 	d.session.registration = testConfigId("app")
 	d.relay.Process = ProcessIdentity{Pid: 3, StartMillis: 15}
-	d.session.hook.Directory = "/synthetic/project"
+	d.session.hook.Directory = testRootedPath("/synthetic/project")
 	d.session.hook.Model = "current"
 	for _, pin := range d.local.paths.Paths {
 		if pin.Binary == row.Harness && pin.Version == row.Version && pin.Path == path {
@@ -30,7 +30,7 @@ func testAgyConversation(t *testing.T, path string) (*testAttachedDispatch, *tes
 	if err := d.local.publish(t.Context(), "laptop", []*attachedSession{row}); err != nil {
 		t.Fatal(err)
 	}
-	owner := &testAttachedCommand{process: d.relay.Process, path: "/synthetic/agentapi", session: "session", directory: "/synthetic/project"}
+	owner := &testAttachedCommand{process: d.relay.Process, path: testRootedPath("/synthetic/agentapi"), session: "session", directory: testRootedPath("/synthetic/project")}
 	return d, owner
 }
 
@@ -44,7 +44,7 @@ func TestAgySidecarSendsByConversationId(t *testing.T) {
 	}
 	for _, change := range []func(*testAttachedCommand){
 		func(c *testAttachedCommand) { c.session = "other" },
-		func(c *testAttachedCommand) { c.directory = "/synthetic/other" },
+		func(c *testAttachedCommand) { c.directory = testRootedPath("/synthetic/other") },
 	} {
 		c := *owner
 		change(&c)
